@@ -1,0 +1,33 @@
+name: Jellyfin servers
+
+on:
+  pull_request:
+    paths:
+      - 'Packages/KinofinKit/Sources/KinofinKit/**'
+      - 'Packages/KinofinKit/Tests/KinofinKitTests/LiveServerTests.swift'
+      - 'scripts/live-server.sh'
+      - 'scripts/login-proxy.py'
+      - '.github/workflows/servers.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live-server:
+    strategy:
+      fail-fast: false
+      matrix:
+        jellyfin: ['10.10.7', '10.11.11', '12.0', '12.4']
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install ffmpeg
+        run: command -v ffmpeg >/dev/null || brew install ffmpeg
+
+      - name: Test Jellyfin ${{ matrix.jellyfin }}
+        run: scripts/live-server.sh '${{ matrix.jellyfin }}'

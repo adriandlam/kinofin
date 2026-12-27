@@ -1,0 +1,2 @@
+[{"Name":"alex","ServerId":"s1","Id":"u1","PrimaryImageTag":"p1","HasPassword":true,"HasConfiguredPassword":true,"EnableAutoLogin":false},
+ {"Name":"sam","ServerId":"s1","Id":"u2","HasPassword":false,"HasConfiguredPassword":false,"EnableAutoLogin":false}]

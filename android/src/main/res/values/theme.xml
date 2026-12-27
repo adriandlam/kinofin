@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Ink.page: the first thing on the screen while the app starts. -->
+    <color name="page">#0F0F10</color>
+    <style name="Kinofin" parent="@android:style/Theme.Material.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@color/page</item>
+    </style>
+</resources>

@@ -1,0 +1,37 @@
+[
+  {
+    "Id": "c0ffee00c0ffee00c0ffee00c0ffee00",
+    "UserId": "u1", "DeviceId": "mac-1", "DeviceName": "Den Mac", "Client": "Kinofin",
+    "SupportsRemoteControl": true,
+    "Capabilities": {"SupportedCommands": ["Play", "PlayState", "SetAudioStreamIndex", "SetSubtitleStreamIndex", "SetVolume", "ToggleMute", "DisplayContent", "DisplayMessage"]},
+    "PlayState": {"CanSeek": false, "IsPaused": false, "IsMuted": false, "RepeatMode": "RepeatNone"}
+  },
+  {
+    "Id": "11111111111111111111111111111111",
+    "UserId": "u1", "DeviceId": "tv-1", "DeviceName": "Living Room", "Client": "Kinofin TV",
+    "SupportsRemoteControl": true,
+    "Capabilities": {"SupportedCommands": ["Play", "PlayState", "DisplayContent"]},
+    "PlayState": {"CanSeek": false, "IsPaused": false, "IsMuted": false}
+  },
+  {
+    "Id": "22222222222222222222222222222222",
+    "UserId": "u1", "DeviceId": "web-1", "DeviceName": "Safari on MacBook", "Client": "Jellyfin Web",
+    "SupportsRemoteControl": true,
+    "Capabilities": {"SupportedCommands": ["Play", "PlayState"]}
+  },
+  {
+    "Id": "33333333333333333333333333333333",
+    "UserId": "someone-else", "DeviceId": "other-user", "DeviceName": "Private TV", "Client": "Kinofin TV",
+    "SupportsRemoteControl": true
+  },
+  {
+    "Id": "44444444444444444444444444444444",
+    "UserId": "u1", "DeviceId": "phone-1", "DeviceName": "This phone", "Client": "Kinofin iPhone",
+    "SupportsRemoteControl": true
+  },
+  {
+    "Id": "55555555555555555555555555555555",
+    "UserId": "u1", "DeviceId": "closed", "DeviceName": "Closed player", "Client": "Kinofin",
+    "SupportsRemoteControl": false
+  }
+]

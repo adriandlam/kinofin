@@ -1,0 +1,5 @@
+[
+  {"id": 12, "name": "Adventure", "backdrops": ["/ridge.jpg", "/river.jpg"]},
+  {"id": 16, "name": "Animation", "backdrops": []},
+  {"id": 99, "name": "Documentary", "backdrops": ["//unrelated.example/ridge.jpg"]}
+]

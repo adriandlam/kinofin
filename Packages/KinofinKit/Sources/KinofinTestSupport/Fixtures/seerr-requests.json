@@ -1,0 +1,42 @@
+{
+  "pageInfo": {
+    "pages": 1,
+    "pageSize": 100,
+    "results": 2,
+    "page": 1
+  },
+  "results": [
+    {
+      "id": 40,
+      "status": 2,
+      "is4k": true,
+      "createdAt": "2026-11-30T18:00:00.000Z",
+      "media": {
+        "tmdbId": 812,
+        "mediaType": "movie",
+        "status": 1,
+        "downloadStatus": [],
+        "status4k": 3,
+        "downloadStatus4k": [
+          {
+            "estimatedCompletionTime": "2026-12-01T20:15:00.000Z",
+            "size": 8000000000,
+            "sizeLeft": 2000000000
+          }
+        ]
+      }
+    },
+    {
+      "id": 41,
+      "status": 2,
+      "is4k": false,
+      "createdAt": "2026-11-29T12:00:00.000Z",
+      "media": {
+        "tmdbId": 900,
+        "mediaType": "movie",
+        "status": 3,
+        "downloadStatus": []
+      }
+    }
+  ]
+}

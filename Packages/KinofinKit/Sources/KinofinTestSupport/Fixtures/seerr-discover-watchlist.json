@@ -1,0 +1,9 @@
+{
+  "page": 1,
+  "totalPages": 2,
+  "totalResults": 21,
+  "results": [
+    {"id": 97, "tmdbId": 603, "mediaType": "movie", "title": ""},
+    {"id": 98, "tmdbId": 605, "type": "show", "title": "North Light", "media": {"status": 5}}
+  ]
+}

@@ -1,0 +1,211 @@
+name: Kinofin
+options:
+  # The bundle IDs are registered with Apple and fixed.
+  bundleIdPrefix: com.kinofin
+  deploymentTarget:
+    macOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: 0.1.0
+    CURRENT_PROJECT_VERSION: 1
+    ARCHS: arm64
+    # The Makefile passes the signing identity and team.
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    DEVELOPMENT_TEAM: ""
+    # The Trakt app's client ID comes from local.mk, never from Git; empty builds without Trakt sign-in.
+    TRAKT_CLIENT_ID: ""
+    TRAKT_REDIRECT_URI: kinofin://trakt
+  configs:
+    Release:
+      # Without this, `xcodebuild build` signs Release with get-task-allow (debuggable).
+      CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+      ENABLE_HARDENED_RUNTIME: YES
+packages:
+  KinofinKit:
+    path: Packages/KinofinKit
+  # Updates the released Mac app. Only that target links it, never the package, which the iPhone app shares.
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.11.0
+targets:
+  Kinofin:
+    type: application
+    platform: macOS
+    sources:
+      - App
+      # The same Icon Composer document as the iPhone target (Icon/README.txt).
+      - path: Icon/AppIcon.icon
+    dependencies:
+      - package: KinofinKit
+        product: KinofinUI
+      - package: KinofinKit
+        product: KinofinMPV
+      - package: Sparkle
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.entertainment
+        # Home servers are often reached over plain http, by an address no exception list could name.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        CFBundleDisplayName: $(KINOFIN_NAME)
+        CFBundleName: $(KINOFIN_NAME)
+        NSLocalNetworkUsageDescription: Kinofin finds Jellyfin servers on your local network and connects to them.
+        # kinofin://item/<server>/<item> and kinofin://play/<server>/<item> (KinofinLink). The test app takes
+        # kinofin.debug instead, so links always open the released one. Its Trakt sign-in still works: the answer comes
+        # back to the sign-in window, which no other app can take it from.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.kinofin.links
+            CFBundleURLSchemes: ["kinofin$(KINOFIN_ID_SUFFIX)"]
+        TraktClientID: $(TRAKT_CLIENT_ID)
+        TraktRedirectURI: $(TRAKT_REDIRECT_URI)
+        # Sparkle (App/Updates.swift). SUEnableAutomaticChecks stays out: without it Sparkle asks before it contacts
+        # GitHub by itself. The feed and the disk image must both carry the key's signature, checked before the image is opened.
+        SUFeedURL: https://github.com/adriandlam/kinofin/releases/latest/download/appcast.xml
+        SUPublicEDKey: $(SPARKLE_PUBLIC_KEY)
+        SUVerifyUpdateBeforeExtraction: true
+        SURequireSignedFeed: true
+        SURequireFeedBundleIdentifier: true
+        SUAllowsPackageUpdates: false
+        # Else Sparkle's window offers to install every later version unasked, and nothing in Settings turns that off.
+        SUAllowsAutomaticUpdates: false
+    settings:
+      base:
+        # Debug, `make run` and `make frametest` build Kinofin Dev, a separate app with its own data (KinofinInfo).
+        KINOFIN_ID_SUFFIX: ""
+        KINOFIN_NAME: Kinofin
+        PRODUCT_BUNDLE_IDENTIFIER: com.kinofin.Kinofin$(KINOFIN_ID_SUFFIX)
+        PRODUCT_NAME: $(KINOFIN_NAME)
+        PRODUCT_MODULE_NAME: Kinofin
+        # Empty, so nothing updates itself, except in `make release-mac-signed` (Makefile).
+        SPARKLE_PUBLIC_KEY: ""
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      configs:
+        Debug:
+          KINOFIN_ID_SUFFIX: .debug
+          KINOFIN_NAME: Kinofin Dev
+  Kinofin-iOS:
+    type: application
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - App-iOS
+      # The app icon, an Icon Composer document (Icon/README.txt). The Mac target takes the same file.
+      - path: Icon/AppIcon.icon
+    dependencies:
+      - package: KinofinKit
+        product: KinofinTouch
+      - package: KinofinKit
+        product: KinofinMPV
+      - package: KinofinKit
+        product: KinofinWidgetsKit
+      - target: KinofinWidgets
+        embed: true
+    info:
+      path: App-iOS/Info.plist
+      properties:
+        CFBundleDisplayName: Kinofin
+        # The name in the system's own questions, such as the sign-in window's.
+        CFBundleName: Kinofin
+        NSSupportsLiveActivities: true
+        AVInitialRouteSharingPolicy: LongFormVideo
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # Home servers are often reached over plain http, by an address no exception list could name.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSLocalNetworkUsageDescription: Kinofin finds Jellyfin servers on your local network and connects to them.
+        # Export compliance: the app's only encryption is TLS, from iOS and from the gnutls that mpv bundles. App Store
+        # Connect asks for no documents for that while the app is not distributed in France (docs/licensing.md).
+        ITSAppUsesNonExemptEncryption: false
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          # An attached display gets only the picture; the iPad keeps the controls.
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleExternalDisplayNonInteractive:
+              - UISceneConfigurationName: Kinofin Video
+                UISceneDelegateClassName: KinofinExternalSceneDelegate
+        CFBundleURLTypes:
+          - CFBundleURLName: com.kinofin.links
+            CFBundleURLSchemes: [kinofin]
+        CADisableMinimumFrameDurationOnPhone: true
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        TraktClientID: $(TRAKT_CLIENT_ID)
+        TraktRedirectURI: $(TRAKT_REDIRECT_URI)
+        # The player's sound plays on behind the lock screen and other apps, and in Picture in Picture.
+        UIBackgroundModes: [audio, processing]
+        BGTaskSchedulerPermittedIdentifiers:
+          - "$(PRODUCT_BUNDLE_IDENTIFIER).downloads"
+          - "$(PRODUCT_BUNDLE_IDENTIFIER).downloads.*"
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    # Settings sync (SettingsSync.swift). The Mac app has the code but not the entitlement: with Developer ID it needs a
+    # provisioning profile for it, and macOS won't open an app that carries it without one. Given the same identifier
+    # there, the two share one store.
+    entitlements:
+      path: App-iOS/Kinofin.entitlements
+      properties:
+        com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)com.kinofin.Kinofin
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kinofin.Kinofin
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: Apple Development
+  KinofinWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - App-Widgets
+    dependencies:
+      - package: KinofinKit
+        product: KinofinWidgetsKit
+    info:
+      path: App-Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Kinofin Remote
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kinofin.Kinofin.Widgets
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: Apple Development
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+schemes:
+  Kinofin:
+    build:
+      targets:
+        Kinofin: all
+    test:
+      targets:
+        - package: KinofinKit/KinofinKitTests
+        - package: KinofinKit/KinofinModelsTests
+        - package: KinofinKit/KinofinMPVTests
+        - package: KinofinKit/KinofinUITests
+  Kinofin-iOS:
+    build:
+      targets:
+        Kinofin-iOS: all

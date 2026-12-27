@@ -1,0 +1,15 @@
+{"Name":"The Long Voyage","ServerId":"s1","Id":"m1","Type":"Movie","ProductionYear":2026,"RunTimeTicks":103800000000,
+ "OfficialRating":"14A","CommunityRating":8.0,"Genres":["Adventure","Drama"],"Overview":"A sailor tries to get home.",
+ "Studios":[{"Name":"North Coast Pictures"}],
+ "ProviderIds":{"Tmdb":"1","Imdb":"tt0000001"},"ImageTags":{"Primary":"pt","Logo":"lt"},"BackdropImageTags":["bt"],
+ "DateCreated":"2026-11-30T21:04:11.1234567Z",
+ "UserData":{"PlaybackPositionTicks":12000000000,"PlayCount":0,"IsFavorite":false,"Played":false,"LastPlayedDate":"2026-11-29T20:00:00.0000000Z","Key":"1"},
+ "People":[{"Name":"Ada Example","Id":"p1","Role":"Penelope","Type":"Actor","PrimaryImageTag":"ap"},{"Name":"Sam Director","Id":"p2","Type":"Director"}],
+ "MediaSources":[{"Protocol":"File","Id":"ms1","Container":"mkv","Size":4400000000,"Bitrate":20800000,"RunTimeTicks":103800000000,
+   "Path":"/media/movies/The Long Voyage (2026)/The Long Voyage (2026) 2160p.mkv","SupportsDirectPlay":true,"SupportsDirectStream":true,"SupportsTranscoding":true,
+   "MediaStreams":[
+     {"Codec":"hevc","Type":"Video","Index":0,"Width":3840,"Height":2160,"VideoRange":"HDR","VideoRangeType":"DOVIWithHDR10","IsDefault":true,"IsForced":false,
+      "Profile":"Main 10","BitRate":20000000,"AverageFrameRate":23.976025,"RealFrameRate":23.976025,"BitDepth":10,"ColorSpace":"bt2020nc","AspectRatio":"16:9"},
+     {"Codec":"truehd","Language":"eng","DisplayTitle":"English - TRUEHD - 7.1 - Default","Type":"Audio","Index":1,"Channels":8,"IsDefault":true,"IsForced":false,"BitRate":4100000,"SampleRate":48000,"ChannelLayout":"7.1"},
+     {"Codec":"eac3","Language":"eng","DisplayTitle":"English - Dolby Digital+ - 5.1","Type":"Audio","Index":2,"Channels":6,"IsDefault":false,"IsForced":false,"BitRate":640000,"SampleRate":48000,"ChannelLayout":"5.1"},
+     {"Codec":"PGSSUB","Language":"eng","DisplayTitle":"English - PGS","Type":"Subtitle","Index":3,"IsDefault":false,"IsForced":false}]}]}

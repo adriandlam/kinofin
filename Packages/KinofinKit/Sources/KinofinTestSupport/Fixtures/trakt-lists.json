@@ -1,0 +1,15 @@
+[
+  {
+    "name": "Friday Films",
+    "description": "Movies for Friday",
+    "privacy": "private",
+    "item_count": 3,
+    "ids": { "trakt": 101, "slug": "friday-films" }
+  },
+  {
+    "name": "Weekend Watch",
+    "privacy": "friends",
+    "item_count": 0,
+    "ids": { "trakt": 102, "slug": "weekend-watch" }
+  }
+]

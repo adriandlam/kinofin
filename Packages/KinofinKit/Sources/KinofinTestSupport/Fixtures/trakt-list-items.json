@@ -1,0 +1,30 @@
+[
+  {
+    "rank": 1,
+    "id": 5001,
+    "listed_at": "2026-12-10T20:00:00.000Z",
+    "type": "movie",
+    "movie": {
+      "title": "The Long Voyage",
+      "year": 2026,
+      "ids": { "trakt": 1, "slug": "the-long-voyage", "imdb": "tt100", "tmdb": 1001 },
+      "images": { "poster": ["media.trakt.tv/images/movies/000/000/001/posters/medium/movie.jpg.webp"] }
+    }
+  },
+  {
+    "rank": 2,
+    "id": 5002,
+    "type": "show",
+    "show": {
+      "title": "Harbour Lights",
+      "year": 2024,
+      "ids": { "trakt": 2, "slug": "harbour-lights", "tvdb": 2001 }
+    }
+  },
+  {
+    "rank": 3,
+    "id": 5003,
+    "type": "episode",
+    "episode": { "season": 2, "number": 1, "title": "The Crossing", "ids": { "trakt": 3 } }
+  }
+]

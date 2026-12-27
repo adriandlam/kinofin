@@ -1,0 +1,8 @@
+[
+  {"id": 1, "type": "video", "src-id": 0, "ff-index": 0, "external": false, "selected": true, "codec": "hevc", "demux-w": 3840, "demux-h": 2160},
+  {"id": 1, "type": "audio", "src-id": 1, "ff-index": 1, "external": false, "selected": true, "codec": "truehd", "lang": "eng", "demux-channel-count": 8},
+  {"id": 2, "type": "audio", "src-id": 2, "ff-index": 2, "external": false, "selected": false, "codec": "aac", "lang": "fra", "demux-channel-count": 2},
+  {"id": 1, "type": "sub", "src-id": 5, "ff-index": 5, "external": false, "selected": false, "codec": "ass", "lang": "eng"},
+  {"id": 2, "type": "sub", "src-id": 6, "ff-index": 6, "external": false, "selected": false, "codec": "subrip", "lang": "fra"},
+  {"id": 3, "type": "sub", "src-id": 0, "ff-index": 0, "external": true, "external-filename": "https://jellyfin.example.com/Videos/i1/m1/Subtitles/9/0/Stream.ass", "selected": false, "codec": "ass", "lang": "spa"}
+]

@@ -1,0 +1,8 @@
+{
+  "Items": [
+    {"Id":"related-1","Name":"Low Tide","ServerId":"s1","Type":"Movie","ProductionYear":2025,"ProviderIds":{"Tmdb":"121","Imdb":"tt0000121"},"CriticRating":91.5},
+    {"Id":"related-2","Name":"Quiet Orbit","ServerId":"s1","Type":"Movie","ProductionYear":2027}
+  ],
+  "TotalRecordCount": 2,
+  "StartIndex": 0
+}

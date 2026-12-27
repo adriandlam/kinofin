@@ -1,0 +1,31 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns:
+          - '*'
+
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+    groups:
+      web:
+        patterns:
+          - '*'
+
+  - package-ecosystem: swift
+    directory: /Packages/KinofinKit
+    schedule:
+      interval: weekly
+    ignore:
+      # The app pins MPVKit's LGPL build and verifies the pin through a manual update.
+      - dependency-name: '*mpvkit*'
+    groups:
+      swift:
+        patterns:
+          - '*'

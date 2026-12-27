@@ -1,0 +1,25 @@
+name: Feature request
+description: Suggest something Kinofin should do.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: Please check the [roadmap](https://github.com/adriandlam/kinofin/blob/main/docs/roadmap.md) first. It lists what's planned and what Kinofin won't do.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you're trying to do
+      description: The situation and what gets in your way today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you'd like
+      description: How you'd expect it to work. Mention another app if it does this well.
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      multiple: true
+      options: [iPhone, iPad, Mac]

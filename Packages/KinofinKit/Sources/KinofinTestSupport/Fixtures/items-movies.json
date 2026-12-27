@@ -1,0 +1,4 @@
+{"Items":[
+ {"Name":"The Long Voyage","ServerId":"s1","Id":"m1","Type":"Movie","ProductionYear":2026,"ProviderIds":{"Tmdb":"1"},"ImageTags":{"Primary":"pt"},"BackdropImageTags":["bt"],"UserData":{"PlaybackPositionTicks":0,"IsFavorite":false,"Played":false}},
+ {"Name":"Quiet Harbour","ServerId":"s1","Id":"m2","Type":"Movie","ProductionYear":1998,"ProviderIds":{"Imdb":"tt0000002"},"ImageTags":{"Primary":"pt2"},"BackdropImageTags":[],"UserData":{"PlaybackPositionTicks":0,"IsFavorite":true,"Played":true}}
+],"TotalRecordCount":2,"StartIndex":0}

@@ -1,0 +1,84 @@
+name: Bug report
+description: Something in Kinofin doesn't work as it should.
+labels: [bug]
+body:
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you file
+      options:
+        - label: I searched the open and closed issues and didn't find this one.
+          required: true
+        - label: I'm on the latest version of Kinofin.
+          required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Play ...
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: How often it happens
+      options: [Every time, Sometimes, Once]
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      multiple: true
+      options: [iPhone, iPad, Mac]
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Kinofin version, OS version, and your Jellyfin server version.
+      placeholder: Kinofin 0.1.0 (1), iOS 26.2, Jellyfin 12.4.0
+    validations:
+      required: true
+  - type: dropdown
+    id: reach
+    attributes:
+      label: How Kinofin reaches your server
+      multiple: true
+      options:
+        - At home
+        - Over the internet
+        - Tailscale or another VPN
+        - A login page in front of it, such as Cloudflare Access or Authelia
+        - I can't add the server
+    validations:
+      required: true
+  - type: textarea
+    id: playback
+    attributes:
+      label: Playback Info
+      description: >
+        For a title that doesn't play, or plays wrongly. In the player: More › Playback Info on iPhone and iPad, ⌘I on the
+        Mac. Without it, say what kind of file it is.
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: >
+        iPhone and iPad: Settings › About Kinofin › Share Diagnostics. Mac: Help › Copy Diagnostics.
+        If you can't add a server, Share Diagnostics comes up under the message the second time it fails.
+        Server names, addresses and tokens are removed, but read it before posting.
+      render: text
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Screenshots, a screen recording, or whether it happens with one title, one server or everything.

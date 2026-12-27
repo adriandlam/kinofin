@@ -1,0 +1,5 @@
+{"Items":[
+ {"Name":"The Second Tide","ServerId":"s1","Id":"e2","Type":"Episode","IndexNumber":2,"ParentIndexNumber":1,"SeriesId":"series1","SeriesName":"Harbour Lights","SeasonId":"season1",
+  "RunTimeTicks":30000000000,"ImageTags":{"Primary":"ep2"},"BackdropImageTags":[],"ParentBackdropItemId":"series1","ParentBackdropImageTags":["sbt"],
+  "ParentLogoItemId":"series1","ParentLogoImageTag":"slt","SeriesPrimaryImageTag":"spt","UserData":{"PlaybackPositionTicks":0,"IsFavorite":false,"Played":false}}
+],"TotalRecordCount":1}

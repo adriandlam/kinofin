@@ -1,0 +1,14 @@
+{
+  "MediaSources": [
+    {
+      "Id": "m1", "Container": "mkv", "SupportsDirectPlay": false, "SupportsDirectStream": true, "SupportsTranscoding": true,
+      "TranscodingUrl": "/videos/i1/master.m3u8?MediaSourceId=m1&AudioStreamIndex=1&PlaySessionId=ps1&TranscodeReasons=SubtitleCodecNotSupported&VideoCodec=h264&allowVideoStreamCopy=false&AudioCodec=aac&SubtitleStreamIndex=2&SubtitleMethod=Encode",
+      "MediaStreams": [
+        {"Type": "Video", "Index": 0, "Codec": "h264", "Width": 1920, "Height": 1080, "VideoRange": "SDR", "VideoRangeType": "SDR"},
+        {"Type": "Audio", "Index": 1, "Codec": "aac", "Language": "eng", "Channels": 2, "IsDefault": true},
+        {"Type": "Subtitle", "Index": 2, "Codec": "pgssub", "Language": "eng", "IsDefault": true}
+      ]
+    }
+  ],
+  "PlaySessionId": "ps1"
+}

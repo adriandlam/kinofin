@@ -1,0 +1,6 @@
+{"page":1,"totalPages":3,"totalResults":60,"results":[
+ {"id":603,"mediaType":"movie","title":"The Paper Fleet","releaseDate":"2019-05-10","posterPath":"/fleet.jpg"},
+ {"id":2001,"mediaType":"tv","name":"Glass Coast","firstAirDate":"2026-10-03","posterPath":"/glass.jpg","mediaInfo":{"status":2,"requests":[{"id":42,"status":1}],"downloadStatus":[]}},
+ {"id":2002,"mediaType":"movie","title":"North Light","releaseDate":"2024-01-19","posterPath":"/north.jpg","mediaInfo":{"status":2,"requests":[{"id":43,"status":3}],"downloadStatus":[]}},
+ {"id":2003,"mediaType":"movie","title":"Second Harbour","releaseDate":"2023-08-04","posterPath":"/second.jpg","mediaInfo":{"status":3,"requests":[{"id":44,"status":2}],"downloadStatus":[]}}
+]}

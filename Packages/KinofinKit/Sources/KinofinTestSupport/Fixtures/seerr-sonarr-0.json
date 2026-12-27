@@ -1,0 +1,3 @@
+{"server":{"id":0,"name":"Sonarr","is4k":false,"isDefault":true,"activeDirectory":"/data/tv","activeProfileId":4},
+ "profiles":[{"id":4,"name":"HD-1080p"},{"id":7,"name":"WEB-1080p"}],
+ "rootFolders":[],"languageProfiles":null,"tags":[]}

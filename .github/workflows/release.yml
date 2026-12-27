@@ -1,0 +1,352 @@
+name: Release
+
+# Ships the version in project.yml once CHANGELOG.md has a dated section for it and it has no tag yet, which is what
+# merging the release pull request does (release-pr.yml). Run it by hand to retry a release, upload to TestFlight,
+# or build a signed Mac disk image for download from Actions.
+on:
+  push:
+    branches: [main]
+    paths: [CHANGELOG.md]
+  workflow_dispatch:
+    inputs:
+      testflight_only:
+        description: Upload to TestFlight only
+        type: boolean
+        default: false
+      public_beta:
+        description: With TestFlight only, give the build to the public beta too
+        type: boolean
+        default: false
+      mac_only:
+        description: Build signed Mac disk image only
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  # GitHub run numbers start at 1 in this repository. The Makefile adds this workflow's run number to this offset, so
+  # every Mac and iOS build number follows the TestFlight builds uploaded by hand before this repository existed (they
+  # reached build 23, with room for a few more); App Store Connect refuses a build number it has seen. Raise it when
+  # a manual upload passes it.
+  BUILD_NUMBER_OFFSET: 40
+
+concurrency:
+  group: release-main
+  queue: max
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main' && !inputs.testflight_only && !inputs.mac_only
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(bash scripts/unshipped-version.sh)"
+          if [[ -n "$version" ]]; then
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+          else
+            echo "Nothing to ship: project.yml's version has no dated section in CHANGELOG.md, or it has its tag."
+          fi
+
+  release:
+    needs: check
+    if: ${{ !inputs.testflight_only && needs.check.outputs.version != '' }}
+    runs-on: xcode-27
+    # The signing secrets live in this environment, which only main may use.
+    environment: release
+    timeout-minutes: 90
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      # Without it the app is built with no Trakt sign-in, so the first step stops instead.
+      TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Check version and extract release notes
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          : "${TRAKT_CLIENT_ID:?Add the Trakt client ID to the \`release\` environment}"
+          : "${SPARKLE_PRIVATE_KEY:?Add the key that signs Mac updates to the \`release\` environment}"
+          ruby -ryaml <<'RUBY'
+          version = ENV.fetch("VERSION")
+          project_version = YAML.safe_load(File.read("project.yml")).dig("settings", "base", "MARKETING_VERSION").to_s
+          unless /\A\d+\.\d+\.\d+\z/.match?(version) && version == project_version
+            abort "Expected the version from project.yml (#{project_version})."
+          end
+
+          heading = /\A#{Regexp.escape(version)} - \d{4}-\d{2}-\d{2}\z/
+          section = File.read("CHANGELOG.md").split(/^## /).drop(1).find do |entry|
+            heading.match?(entry.lines.first.to_s.chomp)
+          end
+          abort "Add a dated CHANGELOG.md section for #{version}." unless section
+
+          notes = section.lines.drop(1).join.strip
+          abort "The CHANGELOG.md section for #{version} is empty." if notes.empty?
+          File.write(File.join(ENV.fetch("RUNNER_TEMP"), "release-notes.md"), notes + "\n")
+          RUBY
+
+      - name: Install XcodeGen
+        run: command -v xcodegen >/dev/null || brew install xcodegen
+
+      # As in ci.yml: KinofinUITests needs a desktop session, so run the full suite on a Mac before merging a release.
+      - name: Test
+        run: make test SWIFT_TEST_FLAGS='--skip KinofinUITests'
+
+      - &build_mac_dmg
+        name: Build Mac disk image
+        id: mac_dmg
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          MACOS_NOTARY_TEAM_ID: ${{ secrets.MACOS_NOTARY_TEAM_ID }}
+        shell: bash
+        run: |
+          # Never an unsigned disk image instead: macOS blocks one on first open.
+          missing=()
+          for secret in TRAKT_CLIENT_ID MACOS_CERTIFICATE MACOS_CERTIFICATE_PASSWORD APP_STORE_CONNECT_API_KEY \
+            APP_STORE_CONNECT_KEY_ID APP_STORE_CONNECT_ISSUER_ID MACOS_NOTARY_TEAM_ID; do
+            if [[ -z "${!secret}" ]]; then missing+=("$secret"); fi
+          done
+          if (( ${#missing[@]} )); then
+            echo "::error::Add these secrets to the release environment: ${missing[*]}."
+            exit 1
+          fi
+
+          certificate="$RUNNER_TEMP/kinofin-signing.p12"
+          keychain="$RUNNER_TEMP/kinofin-signing.keychain-db"
+          existing_keychains="$(security list-keychains -d user)"
+          keychain_password="$(openssl rand -hex 24)"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 5400 "$keychain"
+          (
+            umask 077
+            trap 'rm -f "$certificate"' EXIT
+            printf '%s' "$MACOS_CERTIFICATE" | base64 --decode > "$certificate"
+            security import "$certificate" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          )
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain"
+          keychains=("$keychain")
+          while IFS='"' read -r _ existing _; do
+            if [[ -n "$existing" ]]; then keychains+=("$existing"); fi
+          done <<< "$existing_keychains"
+          security list-keychains -d user -s "${keychains[@]}"
+
+          key_path="$RUNNER_TEMP/kinofin-mac-signing.p8"
+          (umask 077; printf '%s\n' "$APP_STORE_CONNECT_API_KEY" > "$key_path")
+          unset MACOS_CERTIFICATE MACOS_CERTIFICATE_PASSWORD APP_STORE_CONNECT_API_KEY
+          make release-mac-signed APP_STORE_CONNECT_KEY_PATH="$key_path" \
+            DEVELOPMENT_TEAM="$MACOS_NOTARY_TEAM_ID" MAC_SIGNING_KEYCHAIN="$keychain"
+
+          version="${VERSION:-$(sed -n 's/^ *MARKETING_VERSION: *//p' project.yml)}"
+          dmg="dist/Kinofin-$version.dmg"
+          staging="$(mktemp -d "$RUNNER_TEMP/kinofin-mac-check.XXXXXX")"
+          trap 'rm -rf "$staging"' EXIT
+          xcrun stapler validate "$dmg"
+          codesign --verify --strict "$dmg"
+          spctl --assess --type open --context context:primary-signature "$dmg"
+          mkdir "$staging/image"
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$staging/image" "$dmg"
+          link="$(readlink "$staging/image/Applications" || true)"
+          ditto "$staging/image/Kinofin.app" "$staging/Kinofin.app"
+          hdiutil detach -quiet -force "$staging/image"
+          if [[ "$link" != /Applications ]]; then
+            echo "::error::The disk image should have a link to Applications."
+            exit 1
+          fi
+          app="$staging/Kinofin.app"
+          xcrun stapler validate "$app"
+          codesign --verify --deep --strict "$app"
+          spctl --assess --type execute "$app"
+
+          # Never the test app, Kinofin Dev, or one that can't update itself.
+          plist="$app/Contents/Info.plist"
+          if [[ "$(plutil -extract CFBundleIdentifier raw "$plist")" != com.kinofin.Kinofin ||
+                -z "$(plutil -extract SUPublicEDKey raw "$plist")" ]]; then
+            echo "::error::The disk image should hold com.kinofin.Kinofin with the public key for updates."
+            exit 1
+          fi
+
+          {
+            printf '%s\0' "$app"
+            find "$app/Contents/Frameworks" \( -type d \( -name '*.framework' -o -name '*.app' -o -name '*.xpc' \) \
+              -o -type f \( -name '*.dylib' -o -name Autoupdate \) \) -print0
+          } | while IFS= read -r -d '' code; do
+            signature="$(codesign --display --verbose=4 "$code" 2>&1)"
+            if ! grep -Eq '^CodeDirectory .*flags=0x[[:xdigit:]]+\([^)]*runtime' <<< "$signature" ||
+               ! grep -Fxq "TeamIdentifier=$MACOS_NOTARY_TEAM_ID" <<< "$signature" ||
+               ! grep -q '^Authority=Developer ID Application: ' <<< "$signature" ||
+               ! grep -q '^Timestamp=' <<< "$signature"; then
+              echo "::error::Expected Developer ID from the configured team, hardened runtime, and a secure timestamp on ${code##*/}."
+              exit 1
+            fi
+          done
+          echo "path=$dmg" >> "$GITHUB_OUTPUT"
+
+      - &remove_mac_signing_material
+        name: Remove Mac signing material
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/kinofin-mac-signing.p8" "$RUNNER_TEMP/kinofin-signing.p12"
+          keychain="$RUNNER_TEMP/kinofin-signing.keychain-db"
+          if [[ -f "$keychain" ]]; then security delete-keychain "$keychain"; fi
+
+      # The Mac app looks for this file in the latest release (project.yml, SUFeedURL).
+      - name: Write the Mac update feed
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: printf '%s' "$SPARKLE_PRIVATE_KEY" | make appcast NOTES="$RUNNER_TEMP/release-notes.md"
+
+      - name: Build IPA and write checksums
+        run: |
+          make release-ipa
+          # Debug symbols turn a crash report's addresses into lines of code, and can't be made again for the same build.
+          (cd build/DerivedData/Build/Products
+            zip -qry "$GITHUB_WORKSPACE/dist/Kinofin-$VERSION-dSYMs.zip" Release/*.dSYM Release-iphoneos/*.dSYM)
+          cd dist
+          # The same name in every release: the site's Download button is releases/latest/download/Kinofin.dmg.
+          mv "Kinofin-$VERSION.dmg" Kinofin.dmg
+          shasum -a 256 Kinofin.dmg "Kinofin-$VERSION.ipa" "Kinofin-$VERSION-dSYMs.zip" appcast.xml > SHA256SUMS
+
+      - name: Attest release assets
+        if: github.event.repository.private == false && github.event.repository.visibility != 'internal'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: |
+            dist/Kinofin.dmg
+            dist/Kinofin-${{ env.VERSION }}.ipa
+            dist/appcast.xml
+            dist/SHA256SUMS
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Never as a pre-release, 0.x included: GitHub's "latest" skips those, and the site's button would find nothing.
+          gh release create "v$VERSION" dist/Kinofin.dmg "dist/Kinofin-$VERSION.ipa" "dist/Kinofin-$VERSION-dSYMs.zip" \
+            dist/appcast.xml dist/SHA256SUMS --target "$GITHUB_SHA" --title "Kinofin $VERSION" \
+            --notes-file "$RUNNER_TEMP/release-notes.md"
+
+  mac_only:
+    if: inputs.mac_only && !inputs.testflight_only
+    runs-on: xcode-27
+    environment: release
+    timeout-minutes: 90
+    env:
+      TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install XcodeGen
+        run: command -v xcodegen >/dev/null || brew install xcodegen
+
+      - *build_mac_dmg
+      - *remove_mac_signing_material
+
+      - name: Upload Mac disk image
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          path: ${{ steps.mac_dmg.outputs.path }}
+          if-no-files-found: error
+          archive: false
+
+  testflight:
+    needs: release
+    # Publish GitHub assets first on release runs (owner, 2026-12-16), so an Apple upload failure can't hold them up.
+    if: ${{ !cancelled() && (inputs.testflight_only || needs.release.result == 'success') }}
+    runs-on: xcode-27
+    environment: release
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install XcodeGen
+        run: command -v xcodegen >/dev/null || brew install xcodegen
+
+      - name: Test
+        if: inputs.testflight_only
+        run: make test SWIFT_TEST_FLAGS='--skip KinofinUITests'
+
+      - name: Archive and upload to TestFlight
+        env:
+          APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          DEVELOPMENT_TEAM: ${{ secrets.MACOS_NOTARY_TEAM_ID }}
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+        run: |
+          if [[ -z "$APP_STORE_CONNECT_API_KEY" || -z "$APP_STORE_CONNECT_KEY_ID" ||
+                -z "$APP_STORE_CONNECT_ISSUER_ID" || -z "$DEVELOPMENT_TEAM" || -z "$TRAKT_CLIENT_ID" ]]; then
+            echo "::error::TestFlight needs APP_STORE_CONNECT_API_KEY, APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID, MACOS_NOTARY_TEAM_ID and TRAKT_CLIENT_ID in the release environment."
+            exit 1
+          fi
+
+          umask 077
+          key_path="$RUNNER_TEMP/kinofin-testflight.p8"
+          printf '%s\n' "$APP_STORE_CONNECT_API_KEY" > "$key_path"
+          unset APP_STORE_CONNECT_API_KEY
+          make testflight APP_STORE_CONNECT_KEY_PATH="$key_path" DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM"
+
+      - name: Remove App Store Connect key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/kinofin-testflight.p8"
+
+      # For the crash reports people mail: Apple reads only its own. A build can be tested for 90 days, so they stay as long.
+      - name: Keep the debug symbols
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: Kinofin-iOS-dSYMs-${{ github.run_number }}
+          path: build/Kinofin-iOS.xcarchive/dSYMs
+          if-no-files-found: error
+          retention-days: 90
+
+  # Each release goes to the people testing through the public link (owner, 2026-12-19): merging the release pull request
+  # is the decision. Builds from "Upload to TestFlight only" stay internal, unless its box for the public beta is checked:
+  # a quick fix for a bad build, as the same version with a higher build number. A job of its own, so running it again
+  # after a failure at Apple's end doesn't upload the same build number, which is refused.
+  public_beta:
+    needs: [check, testflight]
+    if: ${{ !cancelled() && needs.testflight.result == 'success' && (needs.check.outputs.version != '' || inputs.public_beta) }}
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Submit the build to the public beta
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          python3 scripts/public-beta.py --check
+          python3 scripts/public-beta.py "${VERSION:-$(sed -n 's/^ *MARKETING_VERSION: *//p' project.yml)}" "$(make -s build-number)"

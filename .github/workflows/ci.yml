@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  # Every pull request, a docs-only or site-only one too: scripts/check-facts.sh reads the docs and the site, and a
+  # check that is required to merge has to report on all of them.
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: xcode-27 # macos-26 only has Xcode 26, which can't compile this.
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2 # The pull request as merged, and what it merges into: the next step compares the two.
+
+      # Nothing in the docs, the site, the TV app, the scripts or the workflows is compiled here, so a pull request with
+      # only those (24 of 149 runs, 2026-12-26) gets the facts they repeat checked and builds nothing. Everything is
+      # built for any other file, for this one, for CHANGELOG.md (a release's pull request may change nothing else, and
+      # its check is the last before it ships), by hand, and when the comparison fails. This is a step and not a job,
+      # because GitHub counts a skipped job as passed.
+      - name: Check only the facts when the Mac and iPhone apps are unchanged
+        id: apps
+        # Not for a pull request into another branch: pointed at main later, it would keep this result.
+        if: github.base_ref == 'main'
+        run: |
+          if git diff --quiet HEAD^ HEAD -- \
+            . ':!android' ':!docs' ':!scripts' ':!web' ':!.github' ':(exclude,glob)*.md' &&
+            git diff --quiet HEAD^ HEAD -- .github/workflows/ci.yml CHANGELOG.md; then
+            bash scripts/check-facts.sh
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install XcodeGen
+        if: steps.apps.outputs.changed != 'false'
+        run: command -v xcodegen >/dev/null || brew install xcodegen
+
+      # Skip KinofinUITests as a target, including its pure logic tests, because snapshots and
+      # window/event tests need an interactive AppKit session. Run the full suite on a Mac desktop.
+      # The other targets use fake Keychains, transports, sockets and local fixtures.
+      # No cache for the packages: ours took 18 s to unpack and saved 10 (2026-12-16). It didn't keep
+      # .build/workspace-state.json, and without that file `swift test` downloads all of them again.
+      - name: Test
+        if: steps.apps.outputs.changed != 'false'
+        run: make test SWIFT_TEST_FLAGS='--skip KinofinUITests'
+
+      - name: Build Mac app
+        if: steps.apps.outputs.changed != 'false'
+        run: make build MAC_BUILD_SETTINGS=CODE_SIGNING_ALLOWED=NO
+
+      - name: Build iOS simulator app
+        if: steps.apps.outputs.changed != 'false'
+        run: make build-ios-sim
+
+      # The gallery code is DEBUG only: what uses it can build in Debug and fail in the archive (2026-12-19).
+      - name: Build the iPhone and iPad app, Release
+        if: steps.apps.outputs.changed != 'false'
+        run: make build-ios-sim IOS_CONFIG=Release

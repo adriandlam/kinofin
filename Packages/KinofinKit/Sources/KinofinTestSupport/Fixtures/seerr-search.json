@@ -1,0 +1,7 @@
+{"page":1,"totalPages":1,"totalResults":5,"results":[
+ {"id":603,"mediaType":"movie","title":"The Paper Fleet","releaseDate":"2019-05-10","posterPath":"/fleet.jpg","backdropPath":"/fleet-b.jpg","overview":"A harbour town builds a navy out of newspaper."},
+ {"id":1399,"mediaType":"tv","name":"Signal Hill","firstAirDate":"2021-09-01","posterPath":"/signal.jpg","mediaInfo":{"status":5,"requests":[],"downloadStatus":[]}},
+ {"id":77,"mediaType":"person","name":"Dee Director","profilePath":"/dee.jpg"},
+ {"id":812,"mediaType":"movie","title":"Low Tide","releaseDate":"2025-02-14","posterPath":"/low.jpg","mediaInfo":{"status":3,"requests":[{"id":40,"status":2}],"downloadStatus":[{"estimatedCompletionTime":"2026-12-01T20:15:00.000Z","size":8000000000,"sizeLeft":2000000000,"title":"Low.Tide.2025.2160p"}]}},
+ {"id":900,"mediaType":"movie","title":"Quiet Orbit","releaseDate":"2027-06-01","posterPath":null,"mediaInfo":{"status":3,"requests":[{"id":41,"status":2}],"downloadStatus":[]}}
+]}

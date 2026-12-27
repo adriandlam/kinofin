@@ -1,0 +1,11 @@
+{
+  "page": 2,
+  "totalPages": 3,
+  "totalResults": 41,
+  "results": [
+    {"id": 603, "mediaType": "movie", "title": "The Paper Fleet", "posterPath": "/fleet.jpg"},
+    {"id": 603, "mediaType": "tv", "name": "Signal Hill", "mediaInfo": {"status": 5}},
+    {"id": 7, "mediaType": "person", "name": "Tomas Okoro"},
+    {"id": 9, "name": "Tidewater"}
+  ]
+}

@@ -1,0 +1,67 @@
+name: Release pull request
+
+# Keeps one pull request open with the next release: its version and its notes, collected from the merged pull
+# requests. Merging it is what ships (release.yml). Saturday's run brings the date up to the day.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 15 * * 6"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: release-pr
+
+jobs:
+  update:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      OWNER: ${{ github.repository_owner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Write the release and open or update its pull request
+        run: |
+          python3 scripts/release-pr.py --check
+          # A release that was merged and has no tag yet is still shipping, or its run failed (release.yml tries it
+          # again on the next merge). Offering the next version now would skip it.
+          waiting="$(bash scripts/unshipped-version.sh)"
+          [[ -z "$waiting" ]] || { echo "Kinofin $waiting has not shipped yet, so no next release is offered."; exit 0; }
+          # ponytail: reads the last 500 merged pull requests; narrow it by date if a release ever holds more.
+          gh pr list --state merged --base main --limit 500 --json number,title,body,author,headRefName,isCrossRepository > "$RUNNER_TEMP/pulls.json"
+          result="$(python3 scripts/release-pr.py "$OWNER" < "$RUNNER_TEMP/pulls.json")"
+          [[ -n "$result" ]] || { echo "Nothing to release."; exit 0; }
+          version="$(head -1 <<< "$result")"
+          missing="$(sed -n 2p <<< "$result")"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add CHANGELOG.md project.yml
+          # Main with the release on top. The branch's last commit is kept as a parent, so it never needs a force push.
+          old="$(git ls-remote origin refs/heads/release | cut -f1)"
+          [[ -z "$old" ]] || git fetch --quiet --depth=1 origin release
+          commit="$(git commit-tree "$(git write-tree)" -p HEAD ${old:+-p "$old"} -m "Kinofin $version")"
+          git push origin "$commit:refs/heads/release"
+
+          {
+            echo "Merge this to ship Kinofin $version. The notes are in CHANGELOG.md."
+            echo
+            echo "This pull request is rewritten after every merge, so don't edit its files. To change a line or its"
+            echo "heading, edit the \"Release Notes:\" or title of the pull request it came from, then run this workflow again."
+            [[ -z "$missing" ]] || { echo; echo "Without release notes, so left out: $missing"; }
+          } > "$RUNNER_TEMP/body.md"
+          # Only this repository's own branch: a fork can have a branch named release too, and must never get this title.
+          number="$(gh pr list --head release --base main --state open --json number,isCrossRepository \
+            --jq 'map(select(.isCrossRepository == false))[0].number // empty')"
+          if [[ -n "$number" ]]; then
+            gh pr edit "$number" --title "Kinofin $version" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --head release --base main --title "Kinofin $version" --body-file "$RUNNER_TEMP/body.md"
+          fi

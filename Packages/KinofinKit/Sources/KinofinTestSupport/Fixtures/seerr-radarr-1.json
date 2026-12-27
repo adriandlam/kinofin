@@ -1,0 +1,3 @@
+{"server":{"id":1,"name":"Radarr 4K","is4k":true,"isDefault":true,"activeDirectory":"/data/movies-4k","activeProfileId":5,"activeTags":[]},
+ "profiles":[{"id":1,"name":"Any"},{"id":5,"name":"Ultra-HD"}],
+ "rootFolders":[{"id":1,"freeSpace":100,"path":"/data/movies-4k","totalSpace":200}],"tags":[]}

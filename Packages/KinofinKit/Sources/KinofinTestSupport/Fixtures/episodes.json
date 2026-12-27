@@ -1,0 +1,4 @@
+{"Items":[
+ {"Name":"The First Tide","ServerId":"s1","Id":"e1","Type":"Episode","IndexNumber":1,"ParentIndexNumber":1,"SeriesId":"series1","SeriesName":"Harbour Lights","SeasonId":"season1","RunTimeTicks":30000000000,"Overview":"It begins.","ImageTags":{"Primary":"ep1"},"BackdropImageTags":[],"ParentBackdropItemId":"series1","ParentBackdropImageTags":["sbt"],"UserData":{"PlaybackPositionTicks":0,"IsFavorite":false,"Played":true}},
+ {"Name":"The Second Tide","ServerId":"s1","Id":"e2","Type":"Episode","IndexNumber":2,"ParentIndexNumber":1,"SeriesId":"series1","SeriesName":"Harbour Lights","SeasonId":"season1","RunTimeTicks":30000000000,"Overview":"It goes on.","ImageTags":{"Primary":"ep2"},"BackdropImageTags":[],"ParentBackdropItemId":"series1","ParentBackdropImageTags":["sbt"],"UserData":{"PlaybackPositionTicks":6000000000,"IsFavorite":false,"Played":false}}
+],"TotalRecordCount":2}

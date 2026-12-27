@@ -1,0 +1,113 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: var(--font-instrument), system-ui, sans-serif;
+  --color-ground: #08090a;
+  --color-body: #b9bbc0;
+  --color-muted: #96999f;
+  /* A device's edge: the ground's own blue, since a plain grey looked brown on it. Not see-through: where two devices share a base line, two see-through edges add up. */
+  --color-edge: #202328;
+
+  --text-display: clamp(2.75rem, 1.15rem + 6.2vw, 5.75rem);
+  --text-display--line-height: 0.98;
+  --text-display--letter-spacing: -0.045em;
+  --text-display--font-weight: 500;
+  --text-title: clamp(min(2rem, 15vw), 1.35rem + 2.7vw, 3.5rem);
+  --text-title--line-height: 1.06;
+  --text-title--letter-spacing: -0.035em;
+  --text-title--font-weight: 500;
+  --text-name: 1.5rem;
+  --text-name--line-height: 1.25;
+  --text-name--letter-spacing: -0.025em;
+  --text-name--font-weight: 500;
+  --text-lead: clamp(1.0625rem, 0.98rem + 0.35vw, 1.25rem);
+  --text-lead--line-height: 1.45;
+  --text-copy: 1.0625rem;
+  --text-copy--line-height: 1.6;
+
+  /* Between two sections, everywhere: 140px on a laptop. */
+  --spacing-gap: clamp(96px, 9.73vw, 140px);
+
+  --ease-glide: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+/* Scroll scenes hold still while they play: only where motion is welcome, scripts run and the window is large enough to see
+   them whole. Everywhere else the page is flat: the same words and pictures, one after another. The heights and widths are in
+   rem, so that a browser set to larger text gets the page of a smaller window.
+   Only the script can move a held scene. Whoever scrolled before it was there saw nothing move, for 3 seconds on a slow
+   phone, so the page opens flat, `data-waiting`, until PlayScene.tsx can move it. */
+@custom-variant hold {
+  @media (height >= 33.75rem) and (width >= 19rem) and (prefers-reduced-motion: no-preference) and (scripting: enabled) {
+    :where(:root:not([data-waiting])) & { @slot; }
+  }
+}
+@custom-variant flat {
+  @media (height < 33.75rem), (width < 19rem), (prefers-reduced-motion: reduce), (scripting: none) { @slot; }
+  :where([data-waiting]) & { @slot; }
+}
+/* The menu can't become the pill before its script is there. It scrolls away until then, or it would stand on the words. */
+[data-waiting="script"] header { position: absolute; }
+/* Safari shows the page behind its bar, and there a held scene has ended. So the first screen ends there too while it waits, or
+   that strip of the picture would go as the scene is held. Scrolled by a pixel, or in a browser without this, it is whole. */
+@utility end-at-bar {
+  @media (pointer: coarse) and (height >= 33.75rem) and (width >= 19rem) and (prefers-reduced-motion: no-preference) {
+    /* Not in short: the minifier would put the timeline in there, which browsers refuse. */
+    animation-name: end-at-bar;
+    animation-fill-mode: both;
+    animation-timeline: scroll(root);
+    animation-range: 0 1px;
+  }
+}
+@keyframes end-at-bar { from { clip-path: inset(0 0 calc(100% - 100svh)); } }
+
+/* An iPhone or iPad in the hand, or a window as narrow as one: the way to install on it comes first. */
+@custom-variant touch {
+  @media (pointer: coarse), (width < 40rem) { @slot; }
+}
+
+@utility wrap {
+  width: min(75rem, 100% - 2 * max(20px, 5vw));
+  margin-inline: auto;
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    background: var(--color-ground);
+    -webkit-font-smoothing: antialiased;
+    /* A page too short to scroll keeps the room of the scroll bar, or everything moves sideways between pages. */
+    scrollbar-gutter: stable;
+  }
+  h1, h2, h3, p, li, dd, summary { text-wrap: pretty; }
+  h1, h2 { text-wrap: balance; }
+  /* An address longer than its line breaks, so that it can't widen the page. */
+  p { overflow-wrap: anywhere; }
+  a, button { touch-action: manipulation; }
+  :focus-visible { outline: 2px solid white; outline-offset: 4px; border-radius: 4px; }
+}
+
+/* Questions open and close smoothly where the browser can; elsewhere they just open. */
+@utility answer {
+  interpolate-size: allow-keywords;
+  &::details-content { height: 0; overflow: clip; opacity: 0; transition: height 0.35s var(--ease-glide), opacity 0.25s, content-visibility 0.35s allow-discrete; }
+  &[open]::details-content { height: auto; opacity: 1; }
+  @media (prefers-reduced-motion: reduce) { &::details-content { transition: none; } }
+}
+
+/* Long-form text: the releases, privacy and credits pages. Space separates things, never lines. */
+@utility prose {
+  & h2 { color: white; font-size: 1.625rem; line-height: 1.2; letter-spacing: -0.025em; font-weight: 500; }
+  & h3 { color: white; font-size: 1.0625rem; line-height: 1.45; font-weight: 500; }
+  & section { scroll-margin-top: 104px; }
+  & section + section { margin-top: clamp(64px, 8vw, 96px); }
+  & h2 + * { margin-top: 18px; }
+  & h3 + * { margin-top: 8px; }
+  & :is(p, ul) + :is(p, ul) { margin-top: 14px; }
+  & li + li { margin-top: 10px; }
+  & ul { list-style: disc; padding-left: 1.15em; }
+  & li::marker { color: var(--color-muted); }
+  & strong { color: white; font-weight: 500; }
+  & code { font-size: 0.92em; color: white; }
+  & a { color: white; transition: opacity 0.15s; }
+  & a:hover { opacity: 0.7; }
+}

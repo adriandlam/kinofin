@@ -1,0 +1,35 @@
+[
+  {
+    "Id": "66666666666666666666666666666666",
+    "UserId": "u2", "DeviceId": "mac-1", "DeviceName": "Den Mac", "Client": "Kinofin",
+    "SupportsRemoteControl": true,
+    "Capabilities": {"SupportedCommands": ["Play", "PlayState", "SetAudioStreamIndex", "SetSubtitleStreamIndex", "SetVolume", "ToggleMute", "DisplayContent", "DisplayMessage"]},
+    "NowPlayingItem": {
+      "Id": "3f2a9c1e7b6d4e8fa0b1c2d3e4f5a6b7", "Name": "Arrival", "Type": "Episode",
+      "SeriesName": "The Long Voyage", "ParentIndexNumber": 2, "IndexNumber": 3, "RunTimeTicks": 36000000000
+    },
+    "PlayState": {
+      "PositionTicks": 1200000000, "CanSeek": true, "IsPaused": false, "IsMuted": true,
+      "VolumeLevel": 40, "AudioStreamIndex": 2, "SubtitleStreamIndex": -1,
+      "MediaSourceId": "5b4c1e3a9d8f6a0bc2d3e4f5a6b7c8d9", "RepeatMode": "RepeatNone"
+    },
+    "LastPlaybackCheckIn": "2026-12-06T20:00:00.1234567Z"
+  },
+  {
+    "Id": "77777777777777777777777777777777",
+    "UserId": "u2", "DeviceId": "ipad-1", "DeviceName": "Kitchen", "Client": "Kinofin iPad",
+    "SupportsRemoteControl": true,
+    "Capabilities": {"SupportedCommands": ["Play", "PlayState", "SetVolume", "ToggleMute"]},
+    "NowPlayingItem": null, "PlayState": null, "LastPlaybackCheckIn": null
+  },
+  {
+    "Id": "88888888888888888888888888888888",
+    "UserId": "u1", "DeviceId": "wrong-account", "DeviceName": "Wrong account", "Client": "Kinofin",
+    "SupportsRemoteControl": true
+  },
+  {
+    "Id": "99999999999999999999999999999999",
+    "UserId": "u2", "DeviceId": "another-phone", "DeviceName": "Another phone", "Client": "Kinofin iPhone",
+    "SupportsRemoteControl": true
+  }
+]

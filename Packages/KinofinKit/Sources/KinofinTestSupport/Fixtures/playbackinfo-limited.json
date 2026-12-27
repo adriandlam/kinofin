@@ -1,0 +1,13 @@
+{
+  "MediaSources": [
+    {
+      "Id": "m1", "Container": "mkv", "Bitrate": 70000000, "SupportsDirectPlay": false, "SupportsDirectStream": false, "SupportsTranscoding": true,
+      "TranscodingUrl": "/videos/i1/master.m3u8?DeviceId=D&MediaSourceId=m1&VideoCodec=h264&AudioCodec=aac&PlaySessionId=ps1&ApiKey=T&TranscodeReasons=ContainerBitrateExceedsLimit",
+      "MediaStreams": [
+        { "Type": "Video", "Index": 0, "Codec": "h264", "Width": 1920, "Height": 1080, "VideoRange": "SDR", "VideoRangeType": "SDR" },
+        { "Type": "Audio", "Index": 1, "Codec": "aac", "Language": "eng", "Channels": 2, "IsDefault": true }
+      ]
+    }
+  ],
+  "PlaySessionId": "ps1"
+}

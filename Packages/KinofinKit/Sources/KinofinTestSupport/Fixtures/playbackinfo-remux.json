@@ -1,0 +1,15 @@
+{
+  "MediaSources": [
+    {
+      "Id": "m1", "Container": "mkv", "SupportsDirectPlay": true, "SupportsDirectStream": true, "SupportsTranscoding": true,
+      "TranscodingUrl": "/videos/i1/master.m3u8?DeviceId=D&MediaSourceId=m1&VideoCodec=copy&AudioCodec=eac3&AudioStreamIndex=2&PlaySessionId=ps1&ApiKey=T&TranscodeReasons=ContainerNotSupported",
+      "MediaStreams": [
+        { "Type": "Video", "Index": 0, "Codec": "hevc", "Width": 3840, "Height": 2160, "VideoRange": "HDR", "VideoRangeType": "DOVIWithHDR10" },
+        { "Type": "Audio", "Index": 1, "Codec": "truehd", "Language": "eng", "Channels": 8, "IsDefault": true },
+        { "Type": "Audio", "Index": 2, "Codec": "eac3", "Language": "eng", "Channels": 6 },
+        { "Type": "Subtitle", "Index": 3, "Codec": "PGSSUB", "Language": "eng" }
+      ]
+    }
+  ],
+  "PlaySessionId": "ps1"
+}

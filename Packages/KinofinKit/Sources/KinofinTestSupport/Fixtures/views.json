@@ -1,0 +1,4 @@
+{"Items":[
+ {"Name":"Movies","ServerId":"s1","Id":"v1","Type":"CollectionFolder","CollectionType":"movies","ImageTags":{"Primary":"vp1"}},
+ {"Name":"Shows","ServerId":"s1","Id":"v2","Type":"CollectionFolder","CollectionType":"tvshows","ImageTags":{}}
+],"TotalRecordCount":2,"StartIndex":0}
