@@ -619,8 +619,11 @@ func onlyAFarSmallerFilmKeepsMPVsFilter(film: CGSize, screen: CGSize, scale: Dou
     #expect(VTIsHardwareDecodeSupported(kCMVideoCodecType_VP9))
 }
 
+/// Not on a virtual Mac, such as GitHub's: Apple's driver there crashes as MoltenVK hands it a picture (2026-12-27).
+private let hasRealGPU = MTLCreateSystemDefaultDevice().map { !$0.name.contains("Paravirtual") } ?? false
+
 /// mpv's real output, one at a time: two that start in the same moment can find MoltenVK half set up, and one fails.
-@MainActor @Suite(.serialized, .enabled(if: MTLCreateSystemDefaultDevice() != nil)) struct MPVPictureTests {
+@MainActor @Suite(.serialized, .enabled(if: hasRealGPU)) struct MPVPictureTests {
     /// Drawn for real into a layer that isn't on screen yet: without a size it would never land.
     @Test func itWarmsUpBeforeItsLayerIsOnScreen() async throws {
         let next = MPVEngine(MPVMedia(url: try fixtureFile("subtitles.mp4")))
