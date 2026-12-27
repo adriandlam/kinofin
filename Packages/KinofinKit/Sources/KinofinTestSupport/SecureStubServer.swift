@@ -23,6 +23,8 @@ public final class SecureStubServer: @unchecked Sendable {
         /// With its query, as it came.
         public let path: String
         public let lines: [String]
+        /// What the server showed on that connection.
+        public let certificate: Identity
 
         public func value(_ name: String) -> String? {
             lines.first { $0.lowercased().hasPrefix(name.lowercased() + ":") }
@@ -102,6 +104,7 @@ public final class SecureStubServer: @unchecked Sendable {
     }
 
     private var listening: NWParameters
+    private var shown: Identity
     private let isProxied: Bool
     private let answer: @Sendable (Request) -> Answer
     private let queue = DispatchQueue(label: "secure-stub")
@@ -127,7 +130,7 @@ public final class SecureStubServer: @unchecked Sendable {
         _ identity: Identity = .one, needs header: ServerHeader? = nil,
         answer: @escaping @Sendable (Request) -> Answer = { _ in .status("200 OK", body: "{}") }
     ) async throws {
-        listening = Self.showing(identity)
+        (listening, shown) = (Self.showing(identity), identity)
         isProxied = header != nil
         self.answer = { request in
             guard let header, request.value(header.name) != header.value else { return answer(request) }
@@ -189,7 +192,7 @@ public final class SecureStubServer: @unchecked Sendable {
 
     /// Listens, on the port it had before if it has been stopped, and with another certificate if one is given.
     public func start(_ identity: Identity? = nil) async throws {
-        if let identity { listening = Self.showing(identity) }
+        if let identity { (listening, shown) = (Self.showing(identity), identity) }
         listening.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: port)
         // The listener before it may not have let go of the port yet.
         for _ in 0..<500 {
@@ -202,7 +205,7 @@ public final class SecureStubServer: @unchecked Sendable {
                 default: break
                 }
             }
-            listener.newConnectionHandler = { [weak self] in self?.accept($0) }
+            listener.newConnectionHandler = { [weak self, shown] in self?.accept($0, showing: shown) }
             listener.start(queue: queue)
             if await states.first(where: { _ in true }) == true {
                 return queue.sync { (self.listener, port) = (listener, listener.port!) }
@@ -224,7 +227,7 @@ public final class SecureStubServer: @unchecked Sendable {
         connections = [:]
     }
 
-    private func accept(_ connection: NWConnection) {
+    private func accept(_ connection: NWConnection, showing certificate: Identity) {
         let id = ObjectIdentifier(connection)
         connections[id] = connection
         connection.stateUpdateHandler = { [weak self, weak connection] state in
@@ -235,15 +238,16 @@ public final class SecureStubServer: @unchecked Sendable {
             }
         }
         connection.start(queue: queue)
-        serve(connection, Data())
+        serve(connection, Data(), showing: certificate)
     }
 
     /// One request after another on the same connection. One given up on at the certificate ends here too, with nothing.
-    private func serve(_ connection: NWConnection, _ waiting: Data) {
+    private func serve(_ connection: NWConnection, _ waiting: Data, showing certificate: Identity) {
         if let end = waiting.range(of: Data("\r\n\r\n".utf8)) {
             let lines = String(decoding: waiting[..<end.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
             let words = lines[0].split(separator: " ").map(String.init)
-            let request = Request(method: words[0], path: words[1], lines: Array(lines.dropFirst()))
+            let request = Request(
+                method: words[0], path: words[1], lines: Array(lines.dropFirst()), certificate: certificate)
             // Past its body, once that is here.
             let next = end.upperBound + (request.value("Content-Length").flatMap { Int($0) } ?? 0)
             if waiting.endIndex >= next {
@@ -253,7 +257,7 @@ public final class SecureStubServer: @unchecked Sendable {
         }
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, done, error in
             guard let self, let data, !done, error == nil else { return connection.cancel() }
-            serve(connection, waiting + data)
+            serve(connection, waiting + data, showing: certificate)
         }
     }
 
@@ -295,7 +299,7 @@ public final class SecureStubServer: @unchecked Sendable {
                 // Over TLS a `cancel` drops what hasn't left yet (1 answer in 8, measured), so it comes a moment later.
                 self?.queue.asyncAfter(deadline: .now() + 0.1) { connection.cancel() }
             } else {
-                self?.serve(connection, rest)
+                self?.serve(connection, rest, showing: request.certificate)
             }
         }
     }

@@ -78,9 +78,9 @@ private let header = ServerHeader(name: "CF-Access-Client-Id", value: "9f2c-a-lo
         let before = reads(server)
         model.seek(to: 6_000)
         await waitUntil { model.time > 6_000.2 }
-        // It reads the parts it needs, as it does from the server itself.
+        // It reads the parts it needs, as it does from the server itself, and not all that lies before the place.
         #expect(reads(server).count > before.count && reads(server).allSatisfy { $0.value("Range") != nil })
-        #expect(server.sent < 500_000_000)
+        #expect(server.sent < 6_000 * 192_000)
         #expect(server.requests.allSatisfy { $0.value(header.name) == header.value })
         // The proxy's cookie is as good as the header, and AVPlayer keeps those it gets in a file.
         #expect(HTTPCookieStorage.shared.cookies?.contains { $0.name == SecureStubServer.cookie } != true)
