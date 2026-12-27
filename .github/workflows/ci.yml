@@ -49,9 +49,28 @@ jobs:
       # The other targets use fake Keychains, transports, sockets and local fixtures.
       # No cache for the packages: ours took 18 s to unpack and saved 10 (2026-12-16). It didn't keep
       # .build/workspace-state.json, and without that file `swift test` downloads all of them again.
+      # One at a time: with all of them at once this runner was too slow for the 29 that wait seconds for an answer, and
+      # they gave up (2026-12-27).
       - name: Test
         if: steps.apps.outputs.changed != 'false'
-        run: make test SWIFT_TEST_FLAGS='--skip KinofinUITests'
+        run: make test SWIFT_TEST_FLAGS='--skip KinofinUITests --no-parallel'
+
+      - name: Crash reports
+        if: failure()
+        run: |
+          python3 - <<'E'
+          import glob, json, os
+          for f in sorted(glob.glob(os.path.expanduser('~/Library/Logs/DiagnosticReports/*.ips'))):
+              r = json.loads(open(f).read().split('\n', 1)[1])
+              images = r['usedImages']
+              print(f, r.get('exception'), r.get('termination'), r.get('asi'))
+              for n, t in enumerate(r['threads']):
+                  frames = t['frames']
+                  if t.get('triggered') or any('mpv' in (images[x['imageIndex']].get('name') or '').lower() for x in frames):
+                      print('thread', n, t.get('name') or t.get('queue'), 'CRASHED' if t.get('triggered') else '')
+                      for x in frames[:30]:
+                          print('   ', images[x['imageIndex']].get('name'), x.get('symbol'), x.get('symbolLocation'), x.get('imageOffset'))
+          E
 
       - name: Build Mac app
         if: steps.apps.outputs.changed != 'false'
