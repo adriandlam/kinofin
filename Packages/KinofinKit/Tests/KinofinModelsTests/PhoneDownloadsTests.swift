@@ -1539,7 +1539,8 @@ import Testing
     @Test func aDownloadThatFailsOverAirPlayIsNotTheServersFault() async throws {
         let model = try await startedMP4([MediaStream(type: "Video", index: 0, codec: "h264")], mpv: FakeEngine(answers: true))
         await model.setAirPlayVideo(true)
-        // Opened again once, then given up.
+        // It played there, then stopped: opened again once, then given up.
+        model.session.played = true
         model.streamFailed()
         await eventually { !model.recovering }
         model.streamFailed()

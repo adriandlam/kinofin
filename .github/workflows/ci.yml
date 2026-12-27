@@ -49,9 +49,11 @@ jobs:
       # The other targets use fake Keychains, transports, sockets and local fixtures.
       # No cache for the packages: ours took 18 s to unpack and saved 10 (2026-12-16). It didn't keep
       # .build/workspace-state.json, and without that file `swift test` downloads all of them again.
+      # One test at a time takes five minutes instead of one. All at once, 29 that wait seconds for an answer gave up on
+      # this runner (2026-12-27).
       - name: Test
         if: steps.apps.outputs.changed != 'false'
-        run: make test SWIFT_TEST_FLAGS='--skip KinofinUITests'
+        run: make test SWIFT_TEST_FLAGS='--skip KinofinUITests --no-parallel'
 
       - name: Build Mac app
         if: steps.apps.outputs.changed != 'false'

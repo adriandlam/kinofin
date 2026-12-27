@@ -652,11 +652,10 @@ private func asksOnlyWho(_ requests: some Sequence<SecureStubServer.Request>) ->
         #expect(try row(phone, health).status == .connected)
         #expect(try row(phone, health).headers == 1)
 
-        let before = server.requests.count
         server.stop()
         try await server.start(.two)
         await health.check()
-        #expect(server.requests.count == before)
+        #expect(!server.requests.contains { $0.certificate == .two })
         let question = try #require(phone.session.question(server: "s1"))
         #expect(question.again && question.certificate.name == "two.example")
         #expect(health.down == ["s1"] && health.trouble == ["s1": .certificate(question.certificate)])
