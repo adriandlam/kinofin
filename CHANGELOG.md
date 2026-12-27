@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 - 2026-12-27
 
 The first beta of Kinofin, a free and open-source Jellyfin client for iPhone, iPad and Mac. The Mac app comes next.
 
