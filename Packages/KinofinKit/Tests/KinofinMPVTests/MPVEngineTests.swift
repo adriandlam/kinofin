@@ -13,7 +13,8 @@ import VideoToolbox
 // Headless: no picture, no sound. Each plays the ten-minute subtitles.mp4 fixture by file URL.
 
 @MainActor func engine(_ media: MPVMedia? = nil, video: Bool = false) throws -> (MPVEngine, Recorder) {
-    let engine = MPVEngine(try media ?? MPVMedia(url: fixtureFile("subtitles.mp4")), video: video)
+    let engine = MPVEngine(
+        try media ?? MPVMedia(url: fixtureFile("subtitles.mp4")), video: video, isMetered: { false })
     let recorder = Recorder()
     engine.onEvent = { recorder.events.append($0) }
     return (engine, recorder)
@@ -533,6 +534,26 @@ func onlyAnMP4IsReadWithMuchRoom(file: String, mp4: Bool, bytes: Int) throws {
     #expect(engine.property("cache-on-disk") == "no")
     // Under what it holds, or it would never rest between two bursts.
     #expect(engine.property("demuxer-hysteresis-bytes") == "1048576000")
+}
+
+/// On a phone's hotspot a film stopped early has cost all that was loaded ahead of it. Asked for each opening, and also
+/// when the film was opened out of sight first, with little ahead.
+@MainActor @Test func onAHotspotLessIsLoadedAhead() throws {
+    var isMetered = true
+    var film = MPVMedia(url: URL(string: "http://127.0.0.1:9/film.mkv")!)
+    film.loadsAhead = 16 << 20
+    let engine = MPVEngine(film, video: false, isMetered: { isMetered })
+    defer { engine.close() }
+    func held() -> [Int?] {
+        ["demuxer-max-bytes", "demuxer-hysteresis-bytes"].map { engine.property($0).flatMap(Int.init) }
+    }
+    engine.start(at: 0)
+    #expect(held()[0] == 16 << 20)
+    engine.play()
+    #expect(held() == [256 << 20, 232 << 20])
+    isMetered = false
+    engine.start(at: 60)
+    #expect(held() == [1 << 30, 1000 << 20])
 }
 
 /// An untouched DVD rip or a 1080i recording showed comb lines on movement: mpv leaves frames marked interlaced as they

@@ -47,7 +47,10 @@ public final class TraktTestServer: @unchecked Sendable {
                      {"type":"show","show":{"title":"Harbour Lights","year":2024,"ids":{"trakt":2,"tvdb":2001}}},
                      {"type":"movie","movie":{"title":"Unseen Shore","year":2027,"ids":{"trakt":3,"slug":"unseen-shore","tmdb":3003}}}]
                     """.utf8))
-            case "/sync/ratings": return (200, Data(#"[{"rating":9,"type":"show","show":{"title":"Harbour Lights","ids":{"trakt":2,"tvdb":2001}}}]"#.utf8))
+            case "/sync/ratings/movies": return (200, Data("[]".utf8))
+            case "/sync/ratings/shows":
+                let show = #"{"title":"Harbour Lights","ids":{"trakt":2,"tvdb":2001}}"#
+                return (200, Data(#"[{"rating":9,"type":"show","show":\#(show)}]"#.utf8))
             default: return (201, Data("{}".utf8))
             }
         }

@@ -1567,7 +1567,8 @@ import SwiftUI
         guard added.titlesFor != load else { return }
         let found = await load.titles(servers: detailServers) { added.titles = load.early($0, over: added.titles) }
         guard !Task.isCancelled else { return }
-        (added.titles, added.titlesFor) = (found, load)
+        // One whose server failed is asked for again as Home comes back.
+        (added.titles, added.titlesFor) = (found.rows, found.isWhole ? load : nil)
     }
 
     /// The same for the Trakt lists among them, which Refresh asks for again too.

@@ -52,11 +52,14 @@ public enum WatchlistShelf {
         // A cached grid can paint Home, but a request or its backlog count needs a current library match.
         let needsCurrentMatch = trakt.watchlistEligible && failing.isEmpty
             && requests.needsFreshMatch(preparingEnable: preparingEnable)
+        // Nothing on the Watchlist and no lists, as with somebody who only scrobbles: the library is read for nobody.
+        let isEmpty = titles?.isEmpty != false && confirmed?.isEmpty != false && trakt.listPins.isEmpty
         let index = await match(trakt, servers: accounts.servers,
             needed: titles != nil || confirmed != nil || !trakt.listPins.isEmpty,
             isCurrent: { library.revision == libraryVersion && accounts.serversRevision == accountsVersion }
         ) { servers in
             guard GridRules.accountIDs(servers) == GridRules.accountIDs(library.servers) else { return nil }
+            guard !isEmpty || needsCurrentMatch else { return Index([]) }
             await library.loadTraktLibrary(failing: failing, force: needsCurrentMatch)
             return library.traktIndex
         }

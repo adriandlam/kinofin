@@ -127,9 +127,12 @@ public struct TraktClient: Sendable {
         }
     }
 
+    /// Those of films and of shows, each asked for alone: all of them at once hold every rated episode too, a hundred to a
+    /// page, and nothing here shows those.
     public func ratings() async throws -> [TraktRating] {
-        let rows: [Row] = try await pages("/sync/ratings")
-        return rows.compactMap { row in
+        async let films: [Row] = pages("/sync/ratings/movies")
+        async let shows: [Row] = pages("/sync/ratings/shows")
+        return try await (films + shows).compactMap { row in
             guard let kind = row.kind, let raw = row.movie ?? row.show, let rating = row.rating else { return nil }
             return TraktRating(kind: kind, ids: raw.ids, rating: rating)
         }

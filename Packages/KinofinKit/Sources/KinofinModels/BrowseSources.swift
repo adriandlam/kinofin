@@ -65,10 +65,11 @@ public enum BrowseSources {
 
     /// What the rows added to Home show: the newest of each. Their own pages are Library's. One server that is asleep held
     /// all of them up for ten seconds: `late` is told what is in once the rest have had `PageBuilder.patience`.
+    /// `isWhole`: every server asked has answered for each row.
     @MainActor public static func titles(
         of pins: [HomePin], servers: [SignedInServer], skipping down: Set<String>, visibility: LibraryVisibility,
         late: (@MainActor ([HomePin.Source: [MergedItem]]) -> Void)? = nil
-    ) async -> [HomePin.Source: [MergedItem]] {
+    ) async -> (rows: [HomePin.Source: [MergedItem]], isWhole: Bool) {
         let shown = pins.filter(visibility.shows)
         let questions = shown.flatMap { pin in
             servers.filter { !down.contains($0.id) && (pin.id.location?.server ?? $0.id) == $0.id }
@@ -83,11 +84,11 @@ public enum BrowseSources {
                         .prefix(previewCount))
             }
         }
-        return rows(
-            await answers(
-                to: questions.map { question in
-                    { @Sendable in await newest(question.query, on: question.server, visibility: visibility) }
-                }, patience: PageBuilder.patience, enough: { $0 != nil }, late: { late?(rows($0)) }))
+        let found = await answers(
+            to: questions.map { question in
+                { @Sendable in await newest(question.query, on: question.server, visibility: visibility) }
+            }, patience: PageBuilder.patience, enough: { $0 != nil }, late: { late?(rows($0)) })
+        return (rows(found), found.allSatisfy { $0.answer != nil })
     }
 
     /// nil when the server didn't answer.
@@ -129,7 +130,7 @@ public struct HomePinLoad: Equatable, Sendable {
     /// `late`: as in `BrowseSources.titles`. What is on screen is kept by `early`.
     @MainActor public func titles(
         servers: [SignedInServer], late: @escaping @MainActor ([HomePin.Source: [MergedItem]]) -> Void
-    ) async -> [HomePin.Source: [MergedItem]] {
+    ) async -> (rows: [HomePin.Source: [MergedItem]], isWhole: Bool) {
         await BrowseSources.titles(of: pins, servers: servers, skipping: down, visibility: visibility, late: late)
     }
 

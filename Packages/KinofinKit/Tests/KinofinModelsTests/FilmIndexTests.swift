@@ -81,7 +81,7 @@ import Testing
         let url = try #require(FilmIndex.address(of: film(), on: client, prefs: prefs))
         let page = Task { await FilmIndex.hold(film(), of: started, from: client, prefs: prefs, isFree: { true }) }
         while FilmIndex.held.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
-        let held = try #require(FilmIndex.held[url])
+        let held = try #require(FilmIndex.held.first { $0.url == url })
         #expect(assetOfAPlayer(for: URL(string: "http://127.0.0.1/other")!) !== held)
         #expect(assetOfAPlayer(for: url) === held)
         #expect(assetOfAPlayer(for: url) !== held && FilmIndex.held.isEmpty)
@@ -98,7 +98,7 @@ import Testing
         let page = Task { await FilmIndex.hold(film) }
         while FilmIndex.held.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
         // To its end, and then a player that is gone at once.
-        _ = try await FilmIndex.held[film]?.load(.tracks)
+        _ = try await FilmIndex.held.first?.load(.tracks)
         weak let index = FilmIndex.film(at: film)
         for _ in 0..<400 where index != nil { try await Task.sleep(for: .milliseconds(5)) }
         #expect(index == nil)
@@ -106,7 +106,27 @@ import Testing
         await page.value
     }
 
-    @Test func itGoesWithThePage() async throws {
+    /// Home's first card was read anew each time somebody came back from a title's page. That page's film and Home's stay,
+    /// and none before them.
+    @Test func whatWasReadIsThereWhenItsPageComesBack() async throws {
+        let folder = try scratchFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let films = ["home", "one", "two"].map { folder.appending(path: "\($0).mp4") }
+        for film in films { try Fixture.data("subtitles.mp4").write(to: film) }
+        await FilmIndex.hold(films[0])
+        let home = try #require(FilmIndex.held.first)
+        for film in films.dropFirst() {
+            await FilmIndex.hold(film)
+            #expect(FilmIndex.held.map(\.url) == [films[0], film])
+            await FilmIndex.hold(films[0])
+            #expect(FilmIndex.held.map(\.url) == [film, films[0]] && FilmIndex.held.last === home)
+        }
+        FilmIndex.shrink()
+        #expect(FilmIndex.held.map(\.url) == [films[0]])
+        #expect(assetOfAPlayer(for: films[0]) === home && FilmIndex.held.isEmpty)
+    }
+
+    @Test func aFilmNotReadToItsEndGoesWithThePage() async throws {
         let server = try silentServer()
         let client = client(server.address)
         defer { close(server.socket) }

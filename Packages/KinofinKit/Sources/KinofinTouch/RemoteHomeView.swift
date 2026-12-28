@@ -16,6 +16,9 @@ struct RemoteHomeView: View {
     @Environment(TouchBrowsePreferences.self) private var preferences
     @State private var pinned: [HomePin.Source: [MergedItem]] = [:]
     @State private var pinnedFor: HomePinLoad?
+    /// What every server, or Trakt, has answered for: back from a page, Home asks nothing again, as on the Mac.
+    @State private var wholeFor: HomePinLoad?
+    @State private var listsFor: [AnyHashable]?
 
     /// Switch User reloads Home in place: the last person's Home cross-fades into the next one's.
     var body: some View {
@@ -23,11 +26,11 @@ struct RemoteHomeView: View {
         ZStack {
             homePage.id(home.handovers).transition(.opacity)
         }
-            .task(id: load) { await loadPins(load) }
-            .task(id: pinnedTraktLists) { await loadTraktPins(pinnedTraktLists) }
-            .animation(reduceMotion ? nil : TouchMotion.easeOut(0.25), value: home.handovers)
-            // A switch from one person to another, once, as their Home comes in; not signing in or out.
-            .touchHaptic(.success, trigger: accounts.switches)
+        .task(id: load) { await loadPins(load) }
+        .task(id: listsLoad) { await loadTraktPins(listsLoad) }
+        .animation(reduceMotion ? nil : TouchMotion.easeOut(0.25), value: home.handovers)
+        // A switch from one person to another, once, as their Home comes in; not signing in or out.
+        .touchHaptic(.success, trigger: accounts.switches)
     }
 
     /// Offline or signed out, Home's own view stays and draws this in place of its shelves, so a page it pushed
@@ -51,7 +54,6 @@ struct RemoteHomeView: View {
             refresh: {
                 async let refreshed: Void = home.refresh()
                 await trakt.refresh()
-                await loadTraktPins(pinnedTraktLists)
                 await refreshed
             },
             play: { item, target in Task { await play(item, on: target) } },
@@ -74,6 +76,10 @@ struct RemoteHomeView: View {
     }
 
     private var pinnedTraktLists: [TraktList] { trakt.lists(in: preferences.values.home) }
+    /// Asked for again whenever the Watchlist has been: pulled down, or back in the app after five minutes.
+    private var listsLoad: [AnyHashable] {
+        [AnyHashable(pinnedTraktLists), AnyHashable(trakt.signInSession), AnyHashable(trakt.refreshedAt)]
+    }
 
     private var traktShelves: [Int: [WatchlistEntry]] {
         guard let index = library.traktIndex else { return [:] }
@@ -86,21 +92,25 @@ struct RemoteHomeView: View {
         return shelves
     }
 
-    private func loadTraktPins(_ lists: [TraktList]) async {
-        let trakt = trakt
+    private func loadTraktPins(_ load: [AnyHashable]) async {
+        guard listsFor != load else { return }
+        let (trakt, lists) = (trakt, pinnedTraktLists)
         await withTaskGroup(of: Void.self) { group in
             for list in lists { group.addTask { await trakt.loadList(list.id, force: true) } }
         }
+        if !Task.isCancelled, trakt.failedLists.isDisjoint(with: lists.map(\.id)) { listsFor = load }
     }
 
     private func loadPins(_ load: HomePinLoad) async {
+        guard wholeFor != load else { return }
         let found = await load.titles(servers: home.servers) { rows in
             let old = pinnedFor?.person == load.person && pinnedFor?.accounts == load.accounts ? pinned : [:]
             (pinned, pinnedFor) = (load.early(rows, over: old), load)
         }
         guard !Task.isCancelled else { return }
-        pinned = found
+        pinned = found.rows
         pinnedFor = load
+        wholeFor = found.isWhole ? load : nil
     }
 
     /// A show plays as its page's Play does, wherever it goes: its next episode, or its first. On this iPhone the

@@ -129,7 +129,7 @@ import Testing
         f.model.setEnabled(true)
         await f.pause?.waitForRequest()
         fails.withLock { $0 = true }
-        transport.hold { $0.url?.path == (removing ? "/sync/watchlist/remove" : "/sync/ratings") }
+        transport.hold { $0.url?.path == (removing ? "/sync/watchlist/remove" : "/sync/ratings/shows") }
         let change = Task {
             if removing { await trakt.setWatchlist(movie(1), false) } else { await trakt.refresh() }
         }
@@ -300,6 +300,51 @@ import Testing
         #expect(f.lookups.count == 6)
         #expect(f.seerr.requests?.map(\.tmdbID) == [1])
         #expect(f.seerr.requests?.first?.requestIDs == [1])
+    }
+
+    /// Somebody who only scrobbles has an empty Watchlist and no list. At every start, and at each return after five
+    /// minutes, all their films and shows were read to be matched with nothing.
+    @Test(arguments: ["", "watchlist", "lists"]) func anEmptyWatchlistReadsNoLibrary(has: String) async throws {
+        let folder = try scratchFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let jellyfin = FakeTransport { request in
+            let film = #"{"Id":"f","Name":"Movie 1","ServerId":"s1","Type":"Movie","ProviderIds":{"Tmdb":"1"}}"#
+            let isFilms = request.url?.query()?.contains("includeItemTypes=Movie") == true
+            let items = request.url?.path == "/Items" && isFilms ? film : ""
+            return (200, Data(#"{"Items":[\#(items)],"TotalRecordCount":\#(isFilms ? 1 : 0)}"#.utf8))
+        }
+        let trakt = traktModel(
+            FakeTransport { request in
+                let list = #"[{"name":"Rainy days","ids":{"trakt":7},"item_count":1}]"#
+                return switch request.url?.path {
+                case "/sync/watchlist" where has == "watchlist": (200, Data(traktMovie(1).utf8))
+                case "/users/me/lists" where has == "lists": (200, Data(list.utf8))
+                default: (200, Data("[]".utf8))
+                }
+            })
+        let app = makeApp(jellyfin, folder: folder)
+        let address = try #require(URL(string: "https://bristol.example.com"))
+        await app.accounts.add(
+            Account(
+                serverID: "s1", serverName: "Bristol", baseURL: address, userID: "u", userName: "Alex",
+                primaryImageTag: nil), token: "T")
+        await app.session.start()
+        let f = Fixture()
+        let cache = HomeCache(file: folder.appending(path: "home.json"))
+        let library = LibraryBrowseModel(defaults: f.defaults, cache: cache)
+        let home = HomeModel(cache: cache, fetch: { _ in [] })
+        library.replaceServers(app.session.servers)
+        home.setWatchlist([WatchlistEntry(title: movie(9), owned: nil)], saved: true)
+        await trakt.load()
+        await trakt.refresh()
+        await trakt.refreshLists()
+        #expect(app.session.servers.count == 1 && trakt.watchlist?.count == (has == "watchlist" ? 1 : 0))
+        await WatchlistShelf.update(
+            trakt: trakt, library: library, home: home, accounts: app.session, requests: f.model,
+            prepareRequestOptions: {})
+        #expect(jellyfin.requests.contains { $0.url?.path == "/Items" } == !has.isEmpty)
+        // What was taken off the list elsewhere leaves Home all the same.
+        #expect(home.watchlist.map(\.owned?.title) == (has == "watchlist" ? ["Movie 1"] : []))
     }
 
     @Test func anIncompleteLibraryCannotEnableOrRunRequests() async {

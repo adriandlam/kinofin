@@ -90,7 +90,7 @@ import Testing
         let hidden = LibraryID(server: "s1", item: "private")
         let visibility = LibraryVisibility(hidden: [hidden], members: [hidden: Set((0..<20).map { "f\($0)" })])
         let box = HomePin(.collection(LibraryID(server: "s1", item: "box")), title: "Voyages")
-        let rows = await BrowseSources.titles(of: [box], servers: [server], skipping: [], visibility: visibility)
+        let rows = await BrowseSources.titles(of: [box], servers: [server], skipping: [], visibility: visibility).rows
         #expect(rows[box.id]?.first?.representative.id == "f20")
     }
 }
