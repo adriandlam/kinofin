@@ -1256,8 +1256,10 @@ private func movie() -> MergedItem {
         #expect(h.commands.count == 2 && h.model.move != nil)
         h.clock.advance(10)
         h.sleeps.release(.seconds(10))
-        await waitUntil { h.model.move == nil }
-        #expect(h.commands.count == 2 && h.model.destination == .target(deviceID: "mac"))
+        // The third tells the source to play on: it leaves a moment after the move has ended.
+        await waitUntil { h.model.move == nil && h.commands.count == 3 }
+        #expect(h.commands.last?.url?.path == "/Sessions/s1-mac/Playing/PlayPause")
+        #expect(h.model.destination == .target(deviceID: "mac"))
         await h.finish()
     }
 

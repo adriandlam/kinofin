@@ -739,18 +739,27 @@ private func found(_ id: String, _ name: String, _ type: String = "Movie") -> Me
     MergedItem(id: id, copies: [ItemCopy(serverID: "s1", item: BaseItem(id: id, name: name, serverID: "s1", type: ItemKind(rawValue: type)))])
 }
 
-/// The servers' answers, handed over when the test says.
+/// The servers' answers, handed over when the test says. A question given up leaves the line, as a request does: it
+/// stayed there on a slow machine, took the answer meant for the next one, and the test never ended.
 @MainActor private final class Answers {
-    private var waiting: [CheckedContinuation<SearchResults, Never>] = []
+    private var waiting: [(id: UUID, question: CheckedContinuation<SearchResults, Never>)] = []
     private var ready: [SearchResults] = []
 
     func next() async -> SearchResults {
         if !ready.isEmpty { return ready.removeFirst() }
-        return await withCheckedContinuation { waiting.append($0) }
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { waiting.append((id, $0)) }
+        } onCancel: {
+            Task { @MainActor in
+                guard let at = waiting.firstIndex(where: { $0.id == id }) else { return }
+                waiting.remove(at: at).question.resume(returning: SearchResults())
+            }
+        }
     }
 
     func send(_ results: SearchResults) {
-        if waiting.isEmpty { ready.append(results) } else { waiting.removeFirst().resume(returning: results) }
+        if waiting.isEmpty { ready.append(results) } else { waiting.removeFirst().question.resume(returning: results) }
     }
 }
 
