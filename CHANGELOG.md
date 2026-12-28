@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 - 2026-12-28
 
 The first beta of Kinofin, a free and open-source Jellyfin client for iPhone, iPad and Mac. The Mac app comes next.
 
@@ -29,3 +29,9 @@ The first beta of Kinofin, a free and open-source Jellyfin client for iPhone, iP
 ### Not yet
 
 - Live TV and an app for your TV. Both are planned.
+
+### Bug fixes
+
+- Fixed a film going on over cellular in full when Wi-Fi and cellular have the same quality limit. (#4)
+- Fixed a jump on the timeline that was lost while another sound was loading. (#4)
+- Fixed Resume Watching starting the wrong film with no server in reach. (#4)
