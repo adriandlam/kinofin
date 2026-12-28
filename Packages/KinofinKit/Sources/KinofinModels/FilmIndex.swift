@@ -15,7 +15,7 @@ import KinofinKit
 
     /// For as long as its task runs, at most ten minutes: the file may be another by then. A title part way through is read
     /// at once, as its page is mostly opened to go on; any other after a second, so that looking through pages reads none.
-    /// Only over Wi-Fi or a cable that costs nothing.
+    /// Only over Wi-Fi or a cable that costs nothing, and from nobody but the server: the address carries the sign-in.
     public static func hold(
         _ copy: PlayableCopy, of title: MergedItem, from client: JellyfinClient, prefs: Preferences = .shared,
         isFree: @escaping @Sendable () -> Bool = {
@@ -24,7 +24,8 @@ import KinofinKit
     ) async {
         guard let url = address(of: copy, on: client, prefs: prefs) else { return }
         if title.resumeTicks == nil { try? await Task.sleep(for: .seconds(1)) }
-        guard !Task.isCancelled, open?.url != url, await Task.detached(operation: isFree).value, !Task.isCancelled
+        guard !Task.isCancelled, open?.url != url, await Task.detached(operation: isFree).value, await client.isThere(),
+            !Task.isCancelled
         else { return }
         await hold(url)
     }

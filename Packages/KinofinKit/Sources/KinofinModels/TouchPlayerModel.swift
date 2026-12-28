@@ -418,7 +418,7 @@ import VideoToolbox
     /// The title open and paused in a player nobody sees, and what it was opened with.
     private struct Ready {
         let opened: Opened
-        let audio: Int?, subtitle: Int?, quality: Quality, ticks: Int64
+        let audio: Int?, subtitle: Int?, quality: Quality, limit: Int?, ticks: Int64
         var player: AVPlayer?
         var engine: (any PlaybackEngine)?
         /// How far mpv has come. Still loading after `stallLimit`, it takes over as it is and goes on from there.
@@ -470,7 +470,8 @@ import VideoToolbox
         else { return }
         let at = time
         var ready = Ready(
-            opened: opened, audio: audioIndex, subtitle: subtitleIndex, quality: quality, ticks: startTicks)
+            opened: opened, audio: audioIndex, subtitle: subtitleIndex, quality: quality, limit: forcedQualityLimit,
+            ticks: startTicks)
         if opened.kind == .avPlayer {
             let player = makePlayer(opened.decision.url)
             // As little as mpv (`makeEngine`), until its engine sets what it holds.
@@ -501,13 +502,14 @@ import VideoToolbox
     }
 
     /// What was opened ahead, while it is still what would be opened now: other tracks, another quality or place, or a
-    /// connection lost since, and it opens as ever.
+    /// connection lost since, and it opens as ever. The limit too: the same one for both networks holds for more on cellular.
     private func takeReady() -> Ready? {
         guard let ready else { return nil }
         self.ready = nil
         var fits =
             !airPlayVideo && ready.state != .failed && ready.player?.currentItem?.status != .failed && ready.audio == audioIndex
-            && ready.subtitle == subtitleIndex && ready.quality == quality && ready.ticks == startTicks
+            && ready.subtitle == subtitleIndex && ready.quality == quality && ready.limit == forcedQualityLimit
+            && ready.ticks == startTicks
         #if os(iOS)
         // In the background iOS refuses the drawing: a player made there comes without its picture (`makeEngine`).
         if UIApplication.shared.applicationState == .background { fits = false }
@@ -1687,6 +1689,7 @@ import VideoToolbox
         if changed.subtitle { rememberSubtitle() }
         previousQuality = nil
         let ticks = reportPosition
+        if warm?.1 == .ready, warm?.0.isNear(time) == false { warm?.1 = .loading }
         if !brokeDown { resumesAfterSwap = seekLanded ? showsPlaying : intendsToPlay ?? resumesAfterSwap }
         brokeDown = false
         slow?.cancel()

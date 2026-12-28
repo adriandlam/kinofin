@@ -431,13 +431,13 @@ import Observation
         for _ in 0..<2 where why == nil {
             var failure: AddressFailure?
             // Side by side: a firewall that drops what it doesn't know held https for ten seconds, with Jellyfin's own port
-            // next on the list. Each still goes before those after it while it answers within a moment.
+            // next on the list. Each still goes before those after it while it answers within `patience`.
             let said = await answers(
                 to: addresses.map { url in
                     { @Sendable in
                         await answer(of: JellyfinClient(baseURL: url, identity: identity, transport: transport))
                     }
-                }, patience: PageBuilder.patience, first: true,
+                }, patience: ServerAddress.patience, first: true,
                 enough: { (try? $0.get()).map { serverID == nil || $0.info.id == serverID } == true })
             try Task.checkCancellation()
             for (_, answer) in said {

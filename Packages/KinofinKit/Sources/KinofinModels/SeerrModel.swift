@@ -150,7 +150,7 @@ public struct RequestRefusal: Equatable, Sendable {
                 let url: URL
                 do {
                     url = try await SeerrClient.answering(
-                        addresses, transport: storage.transport, patience: PageBuilder.patience)
+                        addresses, transport: storage.transport, patience: ServerAddress.patience)
                 } catch SeerrError.server(let status) where HTTPStatus.isTemporary(status) {
                     throw SeerrError.server(status: status)
                 } catch SeerrError.server(status: 300..<400), SeerrError.server(status: 407), SeerrError.keyRejected,

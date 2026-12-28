@@ -83,6 +83,10 @@ public struct ServerAddress: Sendable, Hashable, Codable {
         return [typed] + guesses.compactMap { $0 }
     }
 
+    /// How much longer one of `toTry` may take than those after it and still be the one: the sign-in goes there next. A
+    /// firewall that drops https holds up a typed address for this long, once.
+    public static let patience: Duration = .seconds(3)
+
     /// What gives a server away in a line of text: its host, and each part of its path, which can be a tunnel's secret.
     /// As a URL spells them, and as a person does: "zürich" is asked for as "xn--zrich-kva".
     public static func names(in url: URL) -> [String] {

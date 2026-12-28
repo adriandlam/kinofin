@@ -353,7 +353,7 @@ public struct DownloadStore: Sendable {
     /// What the title's pages and player need without its server: the full item, an episode's show, the
     /// segments, the pictures `images` names, and the external subtitles in their own format. Embedded tracks come
     /// with the file. Each is saved as it arrives and none is needed: what fails, or would leave under `keepFree` of the
-    /// disk free, is left out. Nothing is written once the folder has gone (Stop while this ran).
+    /// disk free, is left out. Nothing is asked for or written once the folder has gone (Stop while this ran).
     /// `pictureSubtitles`: fetches a track of those, which are 20 to 60 MB, or gives nil and it is left out.
     /// False when some of it is worth asking for again soon.
     @discardableResult public func saveSidecars(
@@ -381,6 +381,7 @@ public struct DownloadStore: Sendable {
         }
         /// nil for what didn't come. What the server doesn't have, or fails to make, it won't have a moment later either.
         func ask<T>(_ request: () async throws -> T) async -> T? {
+            guard fm.fileExists(atPath: folder.path) else { return nil }
             do {
                 return try await request()
             } catch {

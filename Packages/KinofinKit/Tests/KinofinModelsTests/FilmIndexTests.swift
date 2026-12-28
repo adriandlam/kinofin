@@ -117,6 +117,18 @@ import Testing
         #expect(FilmIndex.held.isEmpty)
     }
 
+    /// On another network a plain address may be another machine's. The film's own carries the sign-in, so it waits for the
+    /// server's word as every request does.
+    @Test func aMachineThatMayNotBeTheServerIsAskedForNoFilm() async throws {
+        let server = try silentServer()
+        defer { close(server.socket) }
+        let unsure = JellyfinClient(
+            baseURL: URL(string: server.address)!, identity: client().identity, token: "t", userID: "u",
+            transport: FakeTransport { _ in (204, Data()) }, isThere: { false })
+        let page = Task { await FilmIndex.hold(film(), of: started, from: unsure, prefs: prefs, isFree: { true }) }
+        #expect(await page.value(within: .seconds(5)) != nil && FilmIndex.held.isEmpty, "it was read from there")
+    }
+
     /// The page below the player finds the next episode as one ends, and that one plays by then.
     @Test func aFilmThatPlaysIsNotReadAgain() async throws {
         let client = client("http://127.0.0.1:9")

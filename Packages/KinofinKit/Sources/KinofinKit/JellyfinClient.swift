@@ -10,8 +10,8 @@ public struct JellyfinClient: Sendable {
     let transport: any HTTPTransport
     /// Asked before the sign-in is sent: whether the server is still what sits at `baseURL`. Over https its certificate
     /// says so; over plain http another machine may have the address since the app was left
-    /// (`SignedInAccounts.askAgain`).
-    let isThere: @Sendable () async -> Bool
+    /// (`SignedInAccounts.askAgain`). What sends the sign-in without this client asks it too (`FilmIndex`).
+    package let isThere: @Sendable () async -> Bool
     /// The system lets its requests go over Wi-Fi or a cable alone, and over no hotspot. A VPN hides those from it.
     var onlyWiFi = false
 

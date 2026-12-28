@@ -93,7 +93,7 @@ private final class Backend: @unchecked Sendable {
     func fail(_ server: String, error: JellyfinError = .unreachable) { lock.withLock { failures[server] = error } }
     func recover(_ server: String) { lock.withLock { failures[server] = nil } }
     func respond(_ server: String, status: Int) { lock.withLock { statuses[server] = status } }
-    func respond(path: String, status: Int) { lock.withLock { pathStatuses[path] = status } }
+    func respond(path: String, status: Int?) { lock.withLock { pathStatuses[path] = status } }
     func leave(_ film: String, at ticks: Int64) { lock.withLock { places[film] = ticks } }
     func handle(_ request: URLRequest) throws -> (Int, Data) {
         let server = request.url?.host() == "s1.example.com" ? "s1" : "s2"
@@ -1543,6 +1543,28 @@ private func movie() -> MergedItem {
         h.gate.open()
         #expect((playback.player == nil) == plays && playback.moveIssue == (plays ? nil : "tv didn’t respond."))
         #expect(h.model.destination == .target(deviceID: plays ? "tv" : "mac") && awake.value == 0)
+        await h.finish()
+    }
+    /// The server's clock is read once, as the connection is made. That answer lost, nothing it said of a TV counted, and
+    /// no film could be moved until the app was opened again.
+    @Test(.timeLimit(.minutes(1))) func aPhoneMoveReadsTheClockItLacks() async throws {
+        let h = try Harness(first: [session(), session("tv", playing: false)])
+        h.backend.respond(path: "/GetUtcTime", status: 500)
+        await h.activate()
+        try h.connect()
+        await waitUntil {
+            h.model.targets.count == 2 && h.transport.requests.contains { $0.url?.path == "/GetUtcTime" }
+        }
+        let target = try #require(h.model.targets.first { $0.id == "tv" }?.target)
+        let (playback, _) = local(h)
+        #expect(h.model.offsets["s1"] == nil)
+        h.backend.respond(path: "/GetUtcTime", status: nil)
+        let moving = Task { await playback.move(to: target, remote: h.model) }
+        await waitUntil { h.commands.count == 1 }
+        let tv = session("tv", paused: false, position: 598 * tick, reportedAt: Date().addingTimeInterval(60))
+        try h.push("s1", [session(), tv])
+        await moving.value
+        #expect(playback.player == nil && playback.moveIssue == nil && h.model.destination == .target(deviceID: "tv"))
         await h.finish()
     }
     /// The tests' player has no engine to start again, so it stays paused here; a real one plays on (`resumeAfterMove`).

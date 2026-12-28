@@ -93,12 +93,13 @@ import Testing
         }
 
         /// Play on film `id`'s page.
-        func play(_ id: String = "a") async throws -> TouchPlayerModel {
+        func play(_ id: String = "a", onCellular: Bool = false) async throws -> TouchPlayerModel {
             await playback.play(
                 MergedItem(id: id, copies: [ItemCopy(serverID: "s", item: Stage.film(id))]), explicit: nil,
                 start: .resume(nil), servers: [SignedInServer(id: "s", name: "Bristol", client: client)], down: [],
                 display: DisplayCapabilities(supportsHDR: false, maxHeight: 1080), prefs: prefs)
             let model = try #require(playback.player)
+            if onCellular { model.useQuality(onCellular: true) }
             await model.start()
             return model
         }
@@ -141,6 +142,23 @@ import Testing
         let stopped = try #require(stage.asked("/Sessions/Playing/Stopped", "a").first)
         let started = try #require(stage.asked("/Sessions/Playing", "b").first)
         #expect(stopped < started, "or the end of the one would end the other")
+        await stage.playback.close()
+    }
+
+    /// The same limit for both networks holds for a file played as it is on cellular alone. Opened on Wi-Fi while its page
+    /// stood, it went on there whole.
+    @Test(arguments: [false, true]) func whatWiFiOpenedKeepsToCellularsLimit(onCellular: Bool) async throws {
+        let stage = try Stage()
+        for key in [Preferences.Key.maxBitrate, .cellularMaxBitrate] {
+            stage.prefs.defaults.set(8_000_000, forKey: key.rawValue)
+        }
+        let page = stage.stands("a")
+        await waitUntil { stage.mpv.first?.engine.started != nil }
+        try await Task.sleep(for: .milliseconds(100))
+        let model = try await stage.play("a", onCellular: onCellular)
+        #expect(stage.mpv[0].engine.closed == onCellular && (model.engine === stage.mpv[0].engine) != onCellular)
+        #expect((Fixture.limits(asked: stage.transport.requests).last == 8_000_000) == onCellular)
+        page.cancel()
         await stage.playback.close()
     }
 

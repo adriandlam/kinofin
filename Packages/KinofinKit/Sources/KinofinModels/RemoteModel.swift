@@ -77,6 +77,11 @@ import Observation
                 !paused || session.playState?.positionTicks != nil else { return nil }
             return session
         }
+        // Read once, as the connection was made. That answer lost, or not here yet when the iPhone was locked, no report
+        // could be told from one before the move.
+        if offsets[server] == nil, let client = servers.first(where: { $0.id == server })?.client {
+            offsets[server] = await Self.clockOffset(of: client, now: now)
+        }
         while isCurrent(), !Task.isCancelled {
             if isActive {
                 let session = await PlaybackConfirmation.wait(
@@ -595,12 +600,17 @@ import Observation
         let connection = UUID()
         connections[id] = connection
         clocks[id] = Task { [weak self, now] in
-            let sent = now()
-            guard let time = try? await server.client.utcTime() else { return }
-            let received = now()
-            guard let self, self.isActive, self.generation == generation, self.connections[id] == connection else { return }
-            self.offsets[id] = SessionClient.clockOffset(time, sent: sent, received: received)
+            guard let offset = await Self.clockOffset(of: server.client, now: now), let self, self.isActive,
+                self.generation == generation, self.connections[id] == connection
+            else { return }
+            self.offsets[id] = offset
         }
+    }
+
+    private static func clockOffset(of client: JellyfinClient, now: () -> Date) async -> TimeInterval? {
+        let sent = now()
+        guard let time = try? await client.utcTime() else { return nil }
+        return SessionClient.clockOffset(time, sent: sent, received: now())
     }
 
     private func rebuild(from updatedServer: String? = nil) {

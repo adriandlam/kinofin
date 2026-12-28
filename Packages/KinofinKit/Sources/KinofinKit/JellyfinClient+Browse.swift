@@ -136,7 +136,7 @@ extension JellyfinClient {
         }
         let played = asking { ($0.lastPlayedFirst, $0.limit) = (true, 30) }
         let saved = asking { $0.savedSince = since }
-        let favorite = asking { ($0.filter, $0.identifiersOnly, $0.limit) = (.favorites, true, 200) }
+        let favorite = asking { ($0.filter, $0.identifiersOnly, $0.limit) = (.favorites, true, 1_000) }
         let unwatched = asking { ($0.filter, $0.limit) = (.unwatched, 0) }
         let begun = asking { ($0.begunOnly, $0.limit) = (true, 0) }
         async let lastPlayed = items(played)
@@ -146,7 +146,7 @@ extension JellyfinClient {
         async let open = items(begun)
         let (last, new, loved) = try await (lastPlayed, lastSaved, favorites)
         let (unwatchedCount, begunCount) = try await (unseen.totalRecordCount, open.totalRecordCount)
-        guard new.items.count == new.totalRecordCount,
+        guard new.items.count == new.totalRecordCount, loved.items.count == loved.totalRecordCount,
             last.items.count < played.limit || (last.items.last?.userData?.lastPlayedDate ?? .distantPast) < since
         else { return nil }
         var films = held
@@ -159,11 +159,9 @@ extension JellyfinClient {
                 films.append(film)
             }
         }
-        if loved.items.count == loved.totalRecordCount {
-            let ids = Set(loved.items.map(\.id))
-            for i in films.indices where films[i].userData?.isFavorite != ids.contains(films[i].id) {
-                films[i].userData?.isFavorite.toggle()
-            }
+        let hearts = Set(loved.items.map(\.id))
+        for i in films.indices where films[i].userData?.isFavorite != hearts.contains(films[i].id) {
+            films[i].userData?.isFavorite.toggle()
         }
         guard films.count == last.totalRecordCount,
             films.count(where: { $0.userData?.isFavorite == true }) == loved.totalRecordCount,
