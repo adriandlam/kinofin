@@ -1376,6 +1376,7 @@ import VideoToolbox
         }
         swapping = false
         let ticks = reportPosition
+        if warm == .ready, !engine.isNear(Double(ticks) / Double(PlaybackClock.tick)) { warm = .loading }
         wantsPlaying = playsOn
         old.close()
         self.engine = engine

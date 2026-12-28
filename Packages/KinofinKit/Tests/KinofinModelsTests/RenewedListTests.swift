@@ -140,6 +140,22 @@ private final class Films: Sendable {
         #expect(films.whole == 1 && later.all == grid.all)
     }
 
+    /// A heart given and another taken on other devices leave their number as it was. With more of them than one answer
+    /// held, both films were wrong for a week. `hearts`: more than are asked for, and the list is asked for whole.
+    @Test(arguments: [300, 1_050]) func heartsChangedElsewhereShowHoweverManyThereAre(hearts: Int) async throws {
+        let films = Films(1_100)
+        let server = films.server
+        for n in 0..<1_100 { films.change(n) { $0.userData?.isFavorite = n < hearts } }
+        let grid = grid()
+        await grid.load(servers: [server], failing: [])
+        clock.value += 600
+        films.change(5) { $0.userData?.isFavorite = false }
+        films.change(1_090) { $0.userData?.isFavorite = true }
+        await grid.load(servers: [server], failing: [])
+        #expect(film(5, in: grid)?.userData?.isFavorite == false && film(1_090, in: grid)?.userData?.isFavorite == true)
+        #expect(films.whole == (hearts > 1_000 ? 2 : 1))
+    }
+
     /// What the small questions don't show makes the server's numbers differ from the list's: then it is asked for whole.
     @Test func aListTheServerCountsOtherwiseIsAskedForWhole() async throws {
         let changes: [(String, @Sendable (Films) -> Void)] = [

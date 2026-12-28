@@ -96,6 +96,29 @@ import Testing
         await model.stop()
     }
 
+    /// Sought to where the film is by then, the second one lands there: a jump made in that moment was lost, and the film
+    /// went back.
+    @Test mutating func aJumpWhileTheSecondPlayerLandsIsKept() async throws {
+        let (model, players, _) = try await playing()
+        players.holdsLanding = true
+        model.select(audio: 2)
+        await waitUntil { players.made.count == 2 && players.made[1].started != nil }
+        let second = players.made[1]
+        second.holdsSeeks = true
+        players.made[0].send(.time(702, duration: 3_000, buffered: 760))
+        second.send(.landed)
+        await waitUntil { second.seeks == [702] }
+        model.seek(to: 2_000)
+        second.send(.time(702, duration: 3_000, buffered: 760))
+        second.send(.jumped)
+        await waitUntil { model.engine === second }
+        #expect(second.seeks == [702, 2_000] && !second.played && model.time == 2_000)
+        second.send(.jumped)
+        await waitUntil { second.played }
+        #expect(model.audioIndex == 2)
+        await model.stop()
+    }
+
     /// Its window belongs to the player it shows: that one changes the sound itself.
     @Test mutating func pictureInPictureKeepsItsPlayer() async throws {
         let (model, players, _) = try await playing()

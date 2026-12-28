@@ -312,13 +312,15 @@ import Observation
     }
 
     /// What Resume Watching plays: the first title of Continue Watching with a copy on a server that is there, or on this
-    /// device; else, of the downloads part way through (`underWay`), the one watched last. nil: `whyNothingResumes`.
+    /// device; else, of the downloads part way through (`underWay`), the one watched last. With no server at all the
+    /// downloads go first, as Home shows them then: Continue Watching is from before. nil: `whyNothingResumes`.
     /// A server that was there a moment ago and gave Home no answer is asked first whether it is there. Taken for away, one
     /// that only missed a single request had its film passed over; taken for there, one that is off had Play fail.
     public func resumed(underWay: [MergedItem], isHere: (MergedItem) -> Bool) async -> MergedItem? {
         await findOut(loadFailures)
         let away = failingIDs
-        return ((continueWatching ?? []) + underWay).first { title in
+        let row = continueWatching ?? []
+        return (isOffline ? underWay + row : row + underWay).first { title in
             !Reachability.dimmed(title.copies.map(\.serverID), down: away) || isHere(title)
         }
     }

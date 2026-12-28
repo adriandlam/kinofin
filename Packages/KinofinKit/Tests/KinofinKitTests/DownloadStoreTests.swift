@@ -265,6 +265,27 @@ private final class BusyServer: HTTPTransport {
     #expect(paths.count <= 12 + 12 + 2 + 2)
 }
 
+/// Stopped as it began, a season was still asked for to its last episode, and those already under way for their pictures
+/// and subtitles, which a server reads a whole file for.
+@Test func aStoppedSeasonIsAskedForNoFurther() async throws {
+    let s = store()
+    let season = (1...12).map { manifest("e\($0)") }
+    let batch = DownloadStore.Batch()
+    for m in season { try s.create(m) }
+    let transport = FakeTransport { _ in
+        season.forEach(s.remove)
+        return (200, Data(#"{"Id":"e","Name":"Episode","Type":"Episode","SeriesId":"t1"}"#.utf8))
+    }
+    let client = JellyfinClient(
+        baseURL: URL(string: "https://jellyfin.example.com")!,
+        identity: ClientIdentity(deviceID: "D", deviceName: "Phone"), token: "T", userID: "u1", transport: transport)
+    await withTaskGroup(of: Void.self) { group in
+        for m in season { group.addTask { _ = await s.saveSidecars(m, client: client, batch: batch) { _, _ in [] } } }
+    }
+    // Two at a time: the second was on its way.
+    #expect((1...2).contains(transport.requests.count))
+}
+
 /// The server numbers every track anew once it gains a subtitle file. The saved subtitles are named by the numbers they
 /// had, so a later pass keeps those, and fetches none by a number that means another track by now.
 @Test func aSubtitleAddedOnTheServerRenamesNoneOfTheSaved() async throws {

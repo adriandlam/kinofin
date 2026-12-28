@@ -492,6 +492,51 @@ func anotherTrackComesInASecondPlayer(track: Int, fails: Bool) async throws {
     await model.stop()
 }
 
+/// Sought to where the film is by then, the second player lands there: a jump made in that moment was lost, and the film
+/// went back. As on the iPhone.
+@MainActor @Test func aJumpWhileTheSecondPlayerLandsIsKept() async throws {
+    let prefs = try prefs()
+    prefs.engineSetting = .mpv
+    let streams = [
+        MediaStream(type: "Video", index: 0, codec: "h264"),
+        MediaStream(type: "Audio", index: 1, codec: "aac", language: "eng", isDefault: true),
+        MediaStream(type: "Audio", index: 2, codec: "aac", language: "fra"),
+    ]
+    var engines: [FakeEngine] = []
+    let model = PlayerModel(
+        copy: PlayableCopy(
+            serverID: "s1", serverName: "home", itemID: "i1",
+            source: MediaSource(id: "m1", container: "mkv", mediaStreams: streams)),
+        client: JellyfinClient(
+            baseURL: URL(string: "https://home.example.com")!,
+            identity: ClientIdentity(deviceID: "D", deviceName: "Mac"), token: "T", userID: "u1",
+            transport: FakeTransport { Fixture.isPlaybackInfo($0) ? (200, mpvAnswer) : (204, Data()) }),
+        start: .resume(nil), prefs: prefs, sleep: settles, makePlayer: noMedia,
+        mpv: { _ in
+            engines.append(FakeEngine(answers: true))
+            engines[engines.count - 1].holdsLanding = engines.count == 2
+            return engines[engines.count - 1]
+        })
+    await model.start()
+    await waitUntil { engines.first?.played == true && engines[0].selected != nil }
+    engines[0].send(.time(700, duration: 3_000, buffered: 760))
+    model.select(audio: 2)
+    await waitUntil { engines.count == 2 && engines[1].started == 700 }
+    let second = engines[1]
+    second.holdsSeeks = true
+    engines[0].send(.time(702, duration: 3_000, buffered: 760))
+    second.send(.landed)
+    await waitUntil { second.seeks == [702] }
+    model.seek(to: 2_000)
+    second.send(.time(702, duration: 3_000, buffered: 760))
+    second.send(.jumped)
+    await waitUntil { model.engine === second }
+    #expect(second.seeks == [702, 2_000] && !second.played && model.time == 2_000)
+    second.send(.jumped)
+    await waitUntil { second.played }
+    await model.stop()
+}
+
 /// Picked while a lower quality is asked for: that question went with the old tracks, and its answer brought them back
 /// under the new one's tick. It is asked again with both, also when a third pick comes before that. As on the iPhone.
 @MainActor @Test(arguments: [false, true]) func aPickWhileAQualityIsAskedForGoesWithIt(again: Bool) async throws {

@@ -128,6 +128,10 @@ extension PlaybackEngine {
         return failed ? .failed : landed ? .ready : .loading
     }
 
+    /// Whether one that is `.ready` stands where the film is by now, but for the second or two it has played on since. If
+    /// not, somebody has jumped meanwhile, by five seconds at least, and it takes over `.loading`.
+    package func isNear(_ place: Double) -> Bool { abs((currentTime ?? place) - place) < 3 }
+
     /// For a stream that takes over `.loading`. It opens where the switch was asked for, and the film played on since: it
     /// lands `here` instead, and tells nothing of the place it opened at.
     package func catchUp(to here: @escaping @MainActor () -> Double) {

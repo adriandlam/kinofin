@@ -174,6 +174,28 @@ import Testing
         }
     }
 
+    /// The password goes to the address found: one over https that takes two seconds longer is still that one.
+    @Test func aSlowHTTPSGoesBeforePlainHTTP() async throws {
+        struct Slow: HTTPTransport {
+            let seerr: FakeTransport
+            func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                if request.url?.scheme == "https" { try await Task.sleep(for: .seconds(2)) }
+                return try await seerr.send(request)
+            }
+        }
+        try await withStore { store, prefs in
+            let seerr = FakeTransport {
+                let isStatus = $0.url?.path() == "/api/v1/status"
+                return (200, isStatus ? Fixture.data("seerr-status.json") : Data(#"{"id":9}"#.utf8))
+            }
+            let model = SeerrModel(accounts: store, transport: Slow(seerr: seerr), prefs: prefs)
+            let problem = await model.connectSeerr(
+                address: "nas.local", method: .key, name: "", password: "", key: "secret")
+            #expect(problem == nil)
+            #expect(prefs.seerrAddress == URL(string: "https://nas.local"))
+        }
+    }
+
     /// The words don't send people to the page they are on, and say when http wasn't tried.
     @Test(arguments: [("192.168.1.20:5055", "usually 5055"), ("seerr.example.com", "start its address with http://")])
     func aSeerrThatDoesntAnswerSaysWhatToCheck(typed: String, words: String) async throws {

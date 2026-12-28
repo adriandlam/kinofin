@@ -110,6 +110,22 @@ import Testing
         health.setForeground(false)
     }
 
+    /// No server at all: Home shows the downloads part way through, the one watched last first. Resume Watching went by the
+    /// row from before, and started another.
+    @Test func resumeWatchingWithNoServerPlaysWhatHomeShowsFirst() async throws {
+        let folder = try scratchFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let saltRoad = Self.title(Self.film("Salt Road", on: "bristol", played: 2))
+        let home = home([saltRoad], in: folder) { $0.map { .init(serverID: $0.id, outcome: .unreachable) } }
+        await home.replaceServers([server("bristol")])
+        await home.refresh()
+        #expect(home.isOffline && home.continueWatching?.map(\.title) == ["Salt Road"])
+        let here = [Self.title(Self.film("Harbour", on: "bristol", played: 3)), saltRoad]
+        #expect(await home.resumed(underWay: here) { _ in true }?.title == "Harbour")
+        // One that was only started elsewhere, and is here to be gone on with.
+        #expect(await home.resumed(underWay: []) { _ in true }?.title == "Salt Road")
+    }
+
     @Test func resumeWatchingSaysThatNothingIsStarted() async throws {
         let folder = try scratchFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
