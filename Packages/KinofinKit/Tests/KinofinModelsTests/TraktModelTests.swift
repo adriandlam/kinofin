@@ -351,7 +351,7 @@ func failedChangeRestoresOnlyItsOwnTitle(rating: Bool, switchAccount: Bool) asyn
         world.trakt.withLock {
             $0["/users/settings"] = (200, #"{"user":{"username":"another"}}"#)
             $0["/sync/watchlist"] = (200, "[]")
-            $0["/sync/ratings"] = (200, "[]")
+            $0["/sync/ratings/shows"] = (200, "[]")
         }
         #expect(await trakt.signIn(authenticate: approveTraktSignIn) == nil)
     }

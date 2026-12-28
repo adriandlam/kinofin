@@ -452,6 +452,7 @@ private struct HomeHeroPager: View {
     @State private var playStretch: CGFloat = 0
     /// The title page's circles' symbol, which makes its Play row this tall.
     @ScaledMetric(relativeTo: .body) private var symbolSize: CGFloat = 24
+    @Environment(\.phonePlayerCoverRequested) private var playerCovers
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
@@ -523,6 +524,8 @@ private struct HomeHeroPager: View {
             hold(.hidden, true)
             if !wide, !reduceMotion, let page = playWidths.page, let own = playWidths.spotlight { playStretch = max(0, page - own) }
         }
+        // A film played from Home covers it, and Home never hears that it is hidden.
+        .onChange(of: playerCovers, initial: true) { _, on in hold(.player, on) }
         .onChange(of: scenePhase, initial: true) { _, phase in hold(.background, phase != .active) }
         .onChange(of: voiceOver || switchControl, initial: true) { _, on in hold(.voiceOver, on) }
         .onChange(of: reduceMotion, initial: true) { _, on in hold(.reduceMotion, on) }

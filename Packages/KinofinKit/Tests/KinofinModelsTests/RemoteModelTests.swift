@@ -1256,8 +1256,10 @@ private func movie() -> MergedItem {
         #expect(h.commands.count == 2 && h.model.move != nil)
         h.clock.advance(10)
         h.sleeps.release(.seconds(10))
-        await waitUntil { h.model.move == nil }
-        #expect(h.commands.count == 2 && h.model.destination == .target(deviceID: "mac"))
+        // The third tells the source to play on: it leaves a moment after the move has ended.
+        await waitUntil { h.model.move == nil && h.commands.count == 3 }
+        #expect(h.commands.last?.url?.path == "/Sessions/s1-mac/Playing/PlayPause")
+        #expect(h.model.destination == .target(deviceID: "mac"))
         await h.finish()
     }
 
@@ -1701,10 +1703,13 @@ private final class Calls: @unchecked Sendable {
         await h.activate()
         try h.connect()
         await waitUntil { calls.value == 1 }
-        for _ in 0..<500 { await Task.yield() }
-        try h.push("s1", [session(reportedAt: h.clock.now())])
-        await waitUntil { h.model.playingItems["mac"] != nil }
-        #expect(calls.value == 2)
+        // The failure reaches the model a moment after the question, on a slow machine after the first of these. A player
+        // says where it is every few seconds.
+        for _ in 0..<1_000 where h.model.playingItems["mac"] == nil {
+            try h.push("s1", [session(reportedAt: h.clock.now())])
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(calls.value == 2 && h.model.playingItems["mac"] != nil)
         await h.finish()
     }
 

@@ -46,6 +46,15 @@ import Testing
         transport.requests.filter { $0.url?.path.hasSuffix("/PlaybackInfo") == true }.count
     }
 
+    /// The server has been told that this one shows.
+    private func reports(_ transport: FakeTransport, subtitle: Int) -> Bool {
+        transport.requests.contains {
+            let body = String(decoding: $0.httpBody ?? Data(), as: UTF8.self)
+            return $0.url?.path.hasPrefix("/Sessions/Playing") == true
+                && body.contains(#""SubtitleStreamIndex":\#(subtitle)"#)
+        }
+    }
+
     @Test(arguments: [false, true])
     func anotherTextTrackIsAFileAndNothingReopens(converted: Bool) async throws {
         let (model, engine, transport) = try await start(converted: converted)
@@ -54,7 +63,7 @@ import Testing
         model.select(subtitle: 3)
         await waitUntil { engine.selectedSubtitle == 3 }
         #expect(engine.addedSubtitles[3]?.absoluteString == "https://jellyfin.example.com/Videos/i1/m1/Subtitles/3/0/Stream.srt?ApiKey=secret")
-        await waitUntil { String(decoding: transport.requests.last?.httpBody ?? Data(), as: UTF8.self).contains(#""SubtitleStreamIndex":3"#) }
+        await waitUntil { reports(transport, subtitle: 3) }
         model.select(subtitle: nil)
         await waitUntil { engine.subtitlePicks.last == .some(nil) }
         #expect(opens(transport) == before && !engine.closed && model.notice == nil)
@@ -400,10 +409,7 @@ import Testing
         let before = opens(transport)
         model.select(subtitle: 4)
         await waitUntil { made().count == 2 }
-        await waitUntil {
-            let body = String(decoding: transport.requests.last?.httpBody ?? Data(), as: UTF8.self)
-            return body.contains(#""SubtitleStreamIndex":4"#)
-        }
+        await waitUntil { reports(transport, subtitle: 4) }
         #expect(opens(transport) == before + 1 && model.avPlayer === player && model.subtitleIndex == 4)
         #expect(made().last?.path.hasSuffix("/master.m3u8") == true)
         await model.stop()

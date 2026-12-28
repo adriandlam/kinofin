@@ -8,13 +8,15 @@ import KinofinKit
 /// Kept by the film's address, which names the file and the sign-in: nothing is decided here, and a film that opens some
 /// other way asks for another address.
 @MainActor public enum FilmIndex {
-    /// One for each page that is open: each goes with its page.
-    static private(set) var held: [URL: AVURLAsset] = [:]
+    /// The two read last, the latest at the end: the open page's and, below it, that of Home's first card, which was read
+    /// anew each time somebody came back to Home. No more than two: a two-hour film's takes 35 MB of memory.
+    static private(set) var held: [AVURLAsset] = []
     /// What a player has open. As an episode ends, the page below the player finds the next one, which plays by then.
     static private weak var open: AVURLAsset?
 
-    /// For as long as its task runs, at most ten minutes: the file may be another by then. A title part way through is read
-    /// at once, as its page is mostly opened to go on; any other after a second, so that looking through pages reads none.
+    /// For ten minutes at most: the file may be another by then. A title part way through is read at once, as its page is
+    /// mostly opened to go on; any other after a second, so that looking through pages reads none. One not read to its end
+    /// goes with the page that asked for it.
     /// Only over Wi-Fi or a cable that costs nothing, and from nobody but the server: the address carries the sign-in.
     public static func hold(
         _ copy: PlayableCopy, of title: MergedItem, from client: JellyfinClient, prefs: Preferences = .shared,
@@ -31,23 +33,30 @@ import KinofinKit
     }
 
     static func hold(_ url: URL) async {
+        // Its page is back: as it was read.
+        if let at = held.firstIndex(where: { $0.url == url && $0.isRead }) { return held.append(held.remove(at: at)) }
         // Weak: the player that took it has it alone from then on, and lets it go as it closes.
         weak let asset = await read(url)
         guard asset != nil else { return }
-        try? await Task.sleep(for: .seconds(600))
-        if held[url] === asset { held[url] = nil }
+        Task { [weak asset] in
+            try? await Task.sleep(for: .seconds(600))
+            held.removeAll { $0 === asset }
+        }
     }
+
+    /// In the background, where iOS ends the app that takes the most memory first: only the latest stays.
+    public static func shrink() { held = held.suffix(1) }
 
     private static func read(_ url: URL) async -> AVURLAsset? {
         let asset = AVURLAsset(url: url, options: [AVURLAssetHTTPUserAgentKey: KinofinInfo.agent])
-        held[url] = asset
+        held = held.suffix(1) + [asset]
         let isRead = await withTaskCancellationHandler {
             (try? await asset.load(.isPlayable, .duration, .tracks)) != nil
         } onCancel: {
             // It would read on without its page. Once a player has it, that is who it reads for.
             Task { @MainActor in if open !== asset { asset.cancelLoading() } }
         }
-        if !isRead, held[url] === asset { held[url] = nil }
+        if !isRead { held.removeAll { $0 === asset } }
         return isRead ? asset : nil
     }
 
@@ -70,8 +79,14 @@ import KinofinKit
 
     /// The index goes with the first player that asks: a film that failed is opened anew.
     static func film(at url: URL) -> AVURLAsset {
-        let film = held.removeValue(forKey: url) ?? AVURLAsset(url: url, options: [AVURLAssetHTTPUserAgentKey: KinofinInfo.agent])
+        let read = held.last { $0.url == url }
+        held.removeAll { $0.url == url }
+        let film = read ?? AVURLAsset(url: url, options: [AVURLAssetHTTPUserAgentKey: KinofinInfo.agent])
         open = film
         return film
     }
+}
+
+extension AVURLAsset {
+    fileprivate var isRead: Bool { if case .loaded = status(of: .tracks) { true } else { false } }
 }

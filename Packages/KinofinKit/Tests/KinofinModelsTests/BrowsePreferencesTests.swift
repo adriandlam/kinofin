@@ -464,15 +464,19 @@ import Testing
         }
         let south = server("south") { _ in Issue.record("A skipped server was contacted"); return (500, Data()) }
         let box = HomePin(.collection(.init(server: "north", item: "box")), title: "Voyages")
-        let rows = await BrowseSources.titles(
+        let found = await BrowseSources.titles(
             of: [box], servers: [north, south], skipping: ["south"], visibility: LibraryVisibility())
-        #expect(rows[box.id]?.map(\.title) == ["New", "Old"])
+        #expect(found.rows[box.id]?.map(\.title) == ["New", "Old"] && found.isWhole)
         #expect(HomePin(.genre("Drama"), title: "Drama").libraryQuery?.genres == ["Drama"])
         let library = HomePin(.library(hiddenID), title: "Private").libraryQuery
         #expect(library?.parentID == "private" && library?.types.contains(.boxSet) == true)
         let unavailable = await BrowseSources.titles(
             of: [box], servers: [north, south], skipping: ["north"], visibility: LibraryVisibility())
-        #expect(unavailable.isEmpty)
+        #expect(unavailable.rows.isEmpty)
+        // One that failed: its row is asked for again as Home comes back.
+        let failed = await BrowseSources.titles(
+            of: [box], servers: [server("north")], skipping: [], visibility: LibraryVisibility())
+        #expect(failed.rows[box.id]?.isEmpty == true && !failed.isWhole)
     }
 
     /// One server that is asleep held every row added to Home up for ten seconds. The other's titles come without it, and
@@ -500,7 +504,7 @@ import Testing
         ) {
             early.append($0.mapValues { $0.map(\.title) })
             asleep.open()
-        }
+        }.rows
         #expect(early.first == [genre.id: ["north"]])
         #expect(Set(rows[genre.id]?.map(\.title) ?? []) == ["north", "south"] && rows[box.id]?.map(\.title) == ["south"])
     }
@@ -569,9 +573,9 @@ import Testing
             return (200, Data(#"{"Items":[\#(entries.dropFirst(start).joined(separator: ","))],"TotalRecordCount":2}"#.utf8))
         }
         let box = HomePin(.collection(.init(server: "north", item: "box")), title: "Voyages")
-        let rows = await BrowseSources.titles(
+        let found = await BrowseSources.titles(
             of: [box], servers: [north], skipping: [], visibility: LibraryVisibility())
-        #expect(rows[box.id]?.map(\.title) == ["New"])
+        #expect(found.rows[box.id]?.map(\.title) == ["New"])
     }
 
     private func snapshot(movies: [MergedItem], shows: [MergedItem] = [], watching: [MergedItem] = []) -> HomeSnapshot {

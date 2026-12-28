@@ -105,22 +105,31 @@ import QuartzCore
         return scale < 2 || (fills ? max(wide, high) : min(wide, high)) > 1.5 ? "lanczos" : "bilinear"
     }
 
-    /// What is held of a stream ahead of the picture; `init` says why by size.
+    private let isMetered: () -> Bool
+    /// What is held of a stream ahead of the picture; `init` says why by size. On a phone's hotspot it is paid for, and lost
+    /// when the film is stopped: a gigabyte is 13 minutes of one at 11 Mbit/s, and what a Mac holds there still three.
     /// `rest`: with this much of it left it fills up again (`demuxer-hysteresis-bytes`).
-    #if os(iOS)
-    private static let (cache, rest) = ("96MiB", "72MiB")
-    #else
-    private static let (cache, rest) = ("1GiB", "1000MiB")
-    #endif
+    private var held: (cache: String, rest: String) {
+        #if os(iOS)
+        ("96MiB", "72MiB")
+        #else
+        isMetered() ? ("256MiB", "232MiB") : ("1GiB", "1000MiB")
+        #endif
+    }
 
     /// `video: false` draws and plays nothing (`vo=null`, `ao=null`), for tests.
-    public init(_ media: MPVMedia, video: Bool = true) {
+    public init(
+        _ media: MPVMedia, video: Bool = true,
+        isMetered: @escaping () -> Bool = { NetworkUnderneath.look()?.isMetered == true }
+    ) {
         self.media = media
+        self.isMetered = isMetered
         drawsVideo = video
         let layer = MPVLayer()
         handle = Handle(layer: layer)
         self.layer = layer
         _ = Self.chipsCrypto
+        let held = held
         let options = [
             ("config", "no"),
             // LuaJIT must never JIT under hardened runtime, so no scripts run at all. load-scripts=no only stops the
@@ -134,7 +143,7 @@ import QuartzCore
             // Held by size, not seconds (mpv's cache-secs default is 1000 h): a pause on a slow link banks minutes,
             // and back skips play from memory. RAM only: never cache-on-disk, under which these caps bound only
             // metadata and a whole 4K remux could be written to disk.
-            ("cache", "yes"), ("demuxer-max-bytes", Self.cache), ("demuxer-max-back-bytes", "256MiB"),
+            ("cache", "yes"), ("demuxer-max-bytes", held.cache), ("demuxer-max-back-bytes", "256MiB"),
             // A conversion is one for each name: the app asks for its first segments (`MPVMedia.segments`).
             ("user-agent", KinofinInfo.agent),
             // Fewer, longer waits on a slow link. Only safe because a wait still loading sends `.loading`, which
@@ -142,7 +151,7 @@ import QuartzCore
             ("cache-pause-wait", "5"),
             // Full, the buffer lets 24 MiB play and then fills up in one go. By itself mpv fetches each piece as another is
             // played, and a phone's radio was awake 99 % of a film (12 Mbit/s on a line of 100). This way 17 %.
-            ("demuxer-hysteresis-bytes", Self.rest),
+            ("demuxer-hysteresis-bytes", held.rest),
             ("hwdec", "videotoolbox"), ("tls-verify", "yes"), ("sub-scale-with-window", "no"),
             // An untouched DVD rip or a 1080i recording showed comb lines on movement. Only frames marked interlaced
             // are filtered; every other picture stays as it is.
@@ -177,7 +186,6 @@ import QuartzCore
         else { decoderLog.error("No root certificates in the bundle: mpv will refuse every https stream") }
         // Keep the stream cache within a phone-sized memory budget. Back 10 s comes out of what is kept behind the
         // picture: 16 MiB held less than that of a film over 13 Mbit/s, and all that was loaded ahead went with it.
-        mpv_set_option_string(handle.mpv, "demuxer-max-bytes", Self.cache)
         mpv_set_option_string(handle.mpv, "demuxer-max-back-bytes", "64MiB")
         // AudioUnit otherwise makes the AVAudioSession mixable on every init, losing Now Playing eligibility.
         if video { mpv_set_option_string(handle.mpv, "audio-exclusive", "yes") }
@@ -252,6 +260,10 @@ import QuartzCore
         #else
         let mp4Buffer = "64MiB"
         #endif
+        // Asked for each opening: a Mac may have changed networks since the last.
+        let held = held
+        if media.loadsAhead == nil { set("demuxer-max-bytes", held.cache) }
+        if pictureShown { set("demuxer-hysteresis-bytes", held.rest) }
         // To a place up to this much further on, mpv reads its way through the file; beyond it, it asks the server
         // anew. An MP4 needs the room, as its sound can lie far from its picture: with 30 s between them, 2 MiB made 97
         // requests in five seconds and stood still, 32 MiB made one. Any other file only waits for it: at 8 Mbit/s a
@@ -293,7 +305,7 @@ import QuartzCore
     public func play() {
         if media.loadsAhead != nil {
             media.loadsAhead = nil
-            set("demuxer-max-bytes", Self.cache)
+            set("demuxer-max-bytes", held.cache)
         }
         if media.opensSilently {
             media.opensSilently = false
@@ -495,7 +507,7 @@ import QuartzCore
         set("cache-secs", shown ? "3600000" : "180")
         set("demuxer-hysteresis-secs", shown ? "0" : "60")
         // Under this many bytes mpv never rests, whatever the time says, and three minutes of sound are 14 MB.
-        set("demuxer-hysteresis-bytes", shown ? Self.rest : "0")
+        set("demuxer-hysteresis-bytes", shown ? held.rest : "0")
         set("vid", shown ? "auto" : "no")
     }
 

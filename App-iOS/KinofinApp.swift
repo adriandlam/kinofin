@@ -308,6 +308,7 @@ struct KinofinApp: App {
             // Left, it may come back on another network. Before the tasks below: they ask the servers at once.
             .onChange(of: scenePhase) { old, new in
                 guard old == .background || new == .background else { return }
+                if new == .background { FilmIndex.shrink() }
                 signedInAccounts.askAgain()
                 seerr.askAgain()
             }

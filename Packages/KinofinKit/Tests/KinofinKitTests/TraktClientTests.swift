@@ -211,23 +211,33 @@ private func body(_ request: URLRequest) -> [String: Any] {
 
 @Test func ratingsAndScore() async throws {
     let transport = FakeTransport(headers: ["X-Pagination-Page-Count": "2"]) { request in
-        if request.url?.path == "/sync/ratings" {
-            return request.url?.query?.contains("page=1") == true
-                ? (200, Data(#"[{"rating":8,"type":"movie","movie":{"title":"T","year":2026,"ids":{"trakt":1,"tmdb":1001}}},{"rating":6,"type":"episode","episode":{"ids":{"trakt":5}}}]"#.utf8))
-                : (200, Data(#"[{"rating":9,"type":"show","show":{"title":"S","year":2024,"ids":{"trakt":2,"tvdb":2001}}}]"#.utf8))
+        let isFirst = request.url?.query?.contains("page=1") == true
+        return switch request.url?.path {
+        case "/sync/ratings/movies":
+            (200, Data(#"[{"rating":8,"type":"movie","movie":{"ids":{"trakt":\#(isFirst ? 1 : 3)}}}]"#.utf8))
+        case "/sync/ratings/shows":
+            (200, Data((isFirst ? "[]" : #"[{"rating":9,"type":"show","show":{"ids":{"trakt":2,"tvdb":2001}}}]"#).utf8))
+        default: (200, Fixture.data("trakt-title-ratings.json"))
         }
-        return (200, Fixture.data("trakt-title-ratings.json"))
     }
     let client = TraktClient(app: app, token: "A", transport: transport)
-    // Every page: from February 2027 Trakt sends 100 at a time, asked for a page or not.
-    #expect(try await client.ratings() == [
-        TraktRating(kind: .movie, ids: TraktIDs(trakt: 1, tmdb: 1001), rating: 8), TraktRating(kind: .show, ids: TraktIDs(trakt: 2, tvdb: 2001), rating: 9),
-    ])
+    // Every page: from February 2027 Trakt sends 100 at a time, asked for a page or not. No episode's: a person with a
+    // thousand of them had ten pages more read at each start.
+    #expect(
+        try await client.ratings() == [
+            TraktRating(kind: .movie, ids: TraktIDs(trakt: 1), rating: 8),
+            TraktRating(kind: .movie, ids: TraktIDs(trakt: 3), rating: 8),
+            TraktRating(kind: .show, ids: TraktIDs(trakt: 2, tvdb: 2001), rating: 9),
+        ])
     #expect(try await client.score(kind: .movie, ids: TraktIDs(imdb: "tt100", tmdb: 1001))
         == TraktScores(trakt: TraktScore(rating: 7.7158, votes: 16964), critics: 85))
     // A valid IMDb ID needs no search.
-    #expect(transport.requests.compactMap(\.url).map { "\($0.path)?\($0.query ?? "")" }
-        == ["/sync/ratings?page=1&limit=100", "/sync/ratings?page=2&limit=100", "/movies/tt100/ratings?extended=all"])
+    #expect(
+        transport.requests.compactMap(\.url).map { "\($0.path)?\($0.query ?? "")" }.sorted() == [
+            "/movies/tt100/ratings?extended=all", "/sync/ratings/movies?page=1&limit=100",
+            "/sync/ratings/movies?page=2&limit=100", "/sync/ratings/shows?page=1&limit=100",
+            "/sync/ratings/shows?page=2&limit=100",
+        ])
 }
 
 /// Any part can be missing and any rating null, out of range, or nobody's.

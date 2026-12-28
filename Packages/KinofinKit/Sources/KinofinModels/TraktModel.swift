@@ -46,7 +46,8 @@ import Observation
     /// is still theirs, and its end waits there for them.
     @ObservationIgnored private var left: [Int: URL] = [:]
     @ObservationIgnored private var loading: Task<Void, Never>?
-    @ObservationIgnored private var refreshedAt: Date?
+    /// When Trakt last sent the watchlist.
+    public private(set) var refreshedAt: Date?
     @ObservationIgnored private var refreshing: Task<TraktToken, any Error>?
     @ObservationIgnored public var now: () -> Date = Date.init
     private nonisolated static let log = KinofinLog(category: "trakt")

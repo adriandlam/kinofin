@@ -1,13 +1,13 @@
 import Foundation
 
 /// Home's spotlight: each title stays a while, then the next comes on its own, round to the first after the last.
-/// The clock stops while anything holds it (a finger, another tab, scrolled away, the background, VoiceOver, Reduce
-/// Motion) and goes on once nothing does. A finger let go, or a swipe to another title, starts that title's time over.
+/// The clock stops while anything holds it (a finger, another tab, scrolled away, a film over it, the background, VoiceOver,
+/// Reduce Motion) and goes on once nothing does. A finger let go, or a swipe to another title, starts that title's time over.
 public struct SpotlightTimer: Equatable, Sendable {
     public typealias Instant = ContinuousClock.Instant
 
     public enum Hold: Hashable, Sendable {
-        case touch, press, hidden, offscreen, background, voiceOver, reduceMotion
+        case touch, press, hidden, offscreen, player, background, voiceOver, reduceMotion
     }
 
     /// How long a title stays before the next.
