@@ -52,6 +52,25 @@ import Testing
         #expect(server.requests.count == 126)
     }
 
+    /// With each title in the library there is nothing to mark: 42 questions at every launch and five minutes later.
+    @Test func aListWhollyInTheLibraryAsksOnlyWhoThePersonIs() async {
+        await seerr.loadMarks(owned: true)
+        #expect(server.requests.count == 1 && seerr.userID == 9 && seerr.requests == nil)
+        await seerr.loadMarks(owned: true)
+        #expect(server.requests.count == 1)
+        // A title no server has joins it.
+        await seerr.loadMarks(owned: false)
+        #expect(server.requests.count == 43 && mark(805) == .searching)
+        // What a page shows: one still loading may yet hold such a title.
+        func page(_ owned: [Bool]?) -> HomeShelfPage {
+            let item = MergedItem(serverID: "s", item: BaseItem(id: "m", name: "Film", serverID: "s", type: "Movie"))
+            let film = TraktTitle(kind: .movie, title: "Film", year: nil, ids: TraktIDs(trakt: 805, tmdb: 805))
+            let entries = owned?.map { WatchlistEntry(title: film, owned: $0 ? item : nil) }
+            return HomeShelfPage(listID: 1, title: "List", entries: entries, servers: [])
+        }
+        #expect(page([true]).isOwned && page([]).isOwned && !page([true, false]).isOwned && !page(nil).isOwned)
+    }
+
     /// Back on Home while what `sends` sends is still on its way to Seerr.
     private func look(while method: String, _ sends: @escaping @MainActor () async -> Bool) async {
         gate.hold { $0.httpMethod == method }

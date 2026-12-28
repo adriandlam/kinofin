@@ -435,7 +435,7 @@ import Testing
         await waitUntil { extras.trickplay != nil }
         gate.hold { _ in true }
         var failed = false
-        extras.pgsIndex = { 3 }
+        extras.pgsTrack = { MediaStream(type: .subtitle, index: 3, codec: "pgssub") }
         extras.pgsFailed = { failed = true }
         extras.loadSheet(0)
         extras.loadPGS()
@@ -446,12 +446,33 @@ import Testing
         #expect(extras.sheets.isEmpty && !failed)
     }
 
+    /// A film's picture subtitles are 20 to 60 MB: they are fetched once, until another track is chosen.
+    @Test func aPGSTrackThatIsHereIsNotFetchedAgain() async {
+        let transport = FakeTransport { _ in (200, Fixture.data("picture-subtitle.sup")) }
+        let extras = PlayerExtras(client: client(transport), copy: copy)
+        var track: MediaStream? = MediaStream(type: .subtitle, index: 3, codec: "pgssub", language: "eng")
+        extras.pgsTrack = { track }
+        extras.loadPGS()
+        await waitUntil { !extras.pgs.isEmpty }
+        extras.loadPGS()
+        #expect(!extras.pgs.isEmpty)
+        // The file's tracks have other numbers now.
+        track?.language = "fre"
+        extras.loadPGS()
+        #expect(extras.pgs.isEmpty)
+        await waitUntil { !extras.pgs.isEmpty }
+        #expect(transport.requests.count == 2)
+        track = nil
+        extras.loadPGS()
+        #expect(extras.pgs.isEmpty)
+    }
+
     /// A PGS track that doesn't load is unticked; one no longer chosen when its answer comes is dropped.
     @Test func aPGSTrackThatFailsIsUntickedOnlyWhileChosen() async {
         let gate = GatedTransport(extrasServer())
         let extras = PlayerExtras(client: client(gate), copy: copy)
         var chosen: Int? = 3, failures = 0
-        extras.pgsIndex = { chosen }
+        extras.pgsTrack = { chosen.map { MediaStream(type: .subtitle, index: $0, codec: "pgssub") } }
         extras.pgsFailed = { failures += 1 }
         extras.loadPGS()
         await waitUntil { failures == 1 }

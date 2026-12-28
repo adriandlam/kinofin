@@ -25,10 +25,12 @@ import Observation
     /// Their sheets as they come in, by number.
     package private(set) var sheets: [Int: CGImage] = [:]
     /// The chosen subtitles when they're PGS: decoded here and drawn over the video, never burned in.
-    package var pgs: [PGSDisplaySet] = []
+    package var pgs: [PGSDisplaySet] = [] { didSet { drawnPGS = nil } }
+    /// The track `pgs` is of, once it has come from the server.
+    @ObservationIgnored private var drawnPGS: MediaStream?
 
     /// The PGS track to draw now, if any.
-    @ObservationIgnored package var pgsIndex: () -> Int? = { nil }
+    @ObservationIgnored package var pgsTrack: () -> MediaStream? = { nil }
     /// The text track to draw now, if any: what Apple's player can't show of a file it plays as it is.
     @ObservationIgnored package var text: () -> MediaStream? = { nil }
     /// Text tracks inside the file that Apple's player doesn't list as the server does.
@@ -87,15 +89,21 @@ import Observation
 
     /// The chosen track's bitmaps or lines, fetched and decoded off the main actor; none when the app doesn't draw it.
     package func loadPGS() {
+        let track = pgsTrack()
+        // Another quality of the film: its track is 20 to 60 MB, and it is here.
+        if let track, track == drawnPGS { return }
         pgsLoad?.cancel()
         pgs = []
         if subtitles.file != nil { subtitles.file = nil }
         if let track = text() { return loadText(track) }
-        guard let index = pgsIndex() else { return }
+        guard let track else { return }
         pgsLoad = Task { [weak self, client, copy] in
-            let sets = try? await client.pgsSubtitles(itemID: copy.itemID, sourceID: PlayerPolicy.sourceID(copy), index: index)
-            guard !Task.isCancelled, let self, self.pgsIndex() == index else { return }
-            if let sets { self.pgs = sets } else { self.pgsFailed() }
+            let sets = try? await client.pgsSubtitles(
+                itemID: copy.itemID, sourceID: PlayerPolicy.sourceID(copy), index: track.index)
+            guard !Task.isCancelled, let self, self.pgsTrack()?.index == track.index else { return }
+            guard let sets else { return self.pgsFailed() }
+            self.pgs = sets
+            if !sets.isEmpty { self.drawnPGS = track }
         }
     }
 

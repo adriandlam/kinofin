@@ -214,9 +214,9 @@ import VideoToolbox
                 position: reportPosition, playing: showsPlaying, volume: volume, muted: muted,
                 tracks: TrackChoice(audio: audioIndex, subtitle: subtitleIndex))
         }
-        extras.pgsIndex = { [weak self] in
+        extras.pgsTrack = { [weak self] in
             guard let self, engineKind == .avPlayer, !airPlayVideo, isPGS(subtitleIndex) else { return nil }
-            return subtitleIndex
+            return PlayerPolicy.track(subtitleIndex, type: .subtitle, in: streams)
         }
         extras.text = { [weak self] in
             guard let self, engineKind == .avPlayer, !airPlayVideo, localManifest == nil,
@@ -1557,7 +1557,7 @@ import VideoToolbox
     public func setAirPlayVideo(_ active: Bool) async {
         guard !stopped, active != airPlayVideo else { return }
         // Nothing is drawn over a TV's picture: subtitles drawn here until now are asked of the server.
-        let drawsSubtitle = localManifest == nil && (extras.pgsIndex() != nil || extras.text() != nil)
+        let drawsSubtitle = localManifest == nil && (extras.pgsTrack() != nil || extras.text() != nil)
         airPlayVideo = active
         pictureMoved()
         guard !localNeedsMPV, hasEngine else { return }
@@ -1705,7 +1705,8 @@ import VideoToolbox
         (isSwitching, openingStream) = (false, false)
         openedWarm = preloaded != nil || warm?.1 == .ready
         spin(openedWarm ? .after(PlayerSpinner.delay) : .now)
-        extras.pgs = []
+        // mpv draws its own. Over Apple's player `loadPGS` says whether the track is another one.
+        if opened.kind == .mpv { extras.pgs = [] }
         // AVPlayer's stream goes into the player it has, unless the new one came loaded in a player of its own.
         let kept = opened.kind == .avPlayer && preloaded == nil && !playerLost ? avEngine : nil
         playerLost = false

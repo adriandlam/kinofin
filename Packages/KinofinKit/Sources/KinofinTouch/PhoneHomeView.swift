@@ -306,7 +306,9 @@ struct PhoneHomeView: View {
             }
         }
         // What Seerr is doing with a title is asked for here, as the Watchlist page does: none is known after a launch.
-        .task { if shelf.row == .builtIn(.watchlist) { await seerr?.loadRequests(unlessFresh: true) } }
+        .task(id: shelf.isOwned) {
+            if shelf.row == .builtIn(.watchlist) { await seerr?.loadMarks(owned: shelf.isOwned) }
+        }
     }
 
     /// Continue Watching plays where the destination is.

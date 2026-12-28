@@ -124,6 +124,7 @@ struct HomeShelfScreen: View {
             requestSheet?(values.traktSections?.missing.compactMap(\.watchlist) ?? []) { requestsSent += 1 }
         }
         .touchHaptic(.success, trigger: requestsSent)
+        .task(id: values.isOwned) { if values.isTrakt { await seerr?.loadMarks(owned: values.isOwned) } }
     }
 
     /// A message or the spinner has the page's middle, as on every page; over Watchlist's Trakt lists only a band.

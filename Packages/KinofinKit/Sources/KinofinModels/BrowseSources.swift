@@ -72,7 +72,10 @@ public enum BrowseSources {
     ) async -> (rows: [HomePin.Source: [MergedItem]], isWhole: Bool) {
         let shown = pins.filter(visibility.shows)
         let questions = shown.flatMap { pin in
-            servers.filter { !down.contains($0.id) && (pin.id.location?.server ?? $0.id) == $0.id }
+            servers.filter {
+                !down.contains($0.id) && visibility.canShowTitles(of: $0.id)
+                    && (pin.id.location?.server ?? $0.id) == $0.id
+            }
                 .compactMap { server in pin.libraryQuery.map { (pin: pin.id, query: $0, server: server) } }
         }
         func rows(_ found: [(place: Int, answer: [ItemCopy]?)]) -> [HomePin.Source: [MergedItem]] {

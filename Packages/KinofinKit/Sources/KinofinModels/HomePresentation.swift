@@ -139,6 +139,9 @@ public struct HomeShelfPage: Equatable, Sendable {
 
     public let isTrakt: Bool
 
+    /// Every title of it is in the library (`SeerrModel.loadMarks`).
+    public var isOwned: Bool { tiles?.allSatisfy { $0.item != nil } == true }
+
     /// Stable filtering keeps Trakt's order inside each grid.
     public var traktSections: (owned: [Tile], missing: [Tile])? {
         guard isTrakt, let tiles else { return nil }
@@ -263,6 +266,8 @@ public struct HomeShelf: Identifiable, Equatable, Sendable {
     public var kind: HomeShelfKind? { if case .builtIn(let kind) = row { kind } else { nil } }
     /// Continue Watching, and an added library of home or music videos (`GridRules.landscape`).
     public var landscape: Bool { row == .builtIn(.upNext) || tiles?.first?.landscape == true }
+    /// Every title of it is in the library (`SeerrModel.loadMarks`).
+    public var isOwned: Bool { tiles?.allSatisfy { $0.item != nil } == true }
 }
 
 /// Which of Home's rows show, in which order and with what: the person's rows, less what hidden libraries and Hide

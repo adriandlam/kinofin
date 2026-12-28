@@ -231,12 +231,17 @@ extension LibraryModel {
             downloadItems[Download.id(m)] = item
         }
         guard let client else { return }
-        Task { for (m, _) in added { await saveDetails(m, client: client) } }
+        // A season's episodes share their show and its pictures: asked for once, as on iPhone and iPad.
+        let together = DownloadStore.Batch()
+        Task { for (m, _) in added { await saveDetails(m, client: client, batch: together) } }
     }
 
-    private func saveDetails(_ manifest: DownloadManifest, client: JellyfinClient, keepSaved: Bool = false) async {
-        let complete = await downloadStore.saveSidecars(manifest, client: client, preserveUserData: true, includeEmbeddedSubtitles: true,
-            keepSaved: keepSaved, images: Self.savedArt)
+    private func saveDetails(
+        _ manifest: DownloadManifest, client: JellyfinClient, keepSaved: Bool = false, batch: DownloadStore.Batch? = nil
+    ) async {
+        let complete = await downloadStore.saveSidecars(
+            manifest, client: client, preserveUserData: true, includeEmbeddedSubtitles: true, keepSaved: keepSaved,
+            batch: batch, images: Self.savedArt)
         if downloads.noteDetails(manifest, complete: complete) { forgetSaved(Download.id(manifest)) }
     }
 

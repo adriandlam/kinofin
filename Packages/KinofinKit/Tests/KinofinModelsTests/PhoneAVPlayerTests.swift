@@ -64,6 +64,26 @@ import Testing
         #expect(model.engine == nil && player.currentItem == nil)
     }
 
+    /// Each change of quality fetched the film's picture subtitles again, and none showed meanwhile.
+    @Test(.timeLimit(.minutes(1))) func anotherQualityKeepsThePictureSubtitles() async throws {
+        let track = #"{"Type":"Subtitle","Index":3,"Codec":"pgssub"}"#
+        let source = #""Id":"src","MediaStreams":[\#(track)],"#
+        let stream = server(Self.converted.replacing(#""Id":"src","#, with: source))
+        let transport = FakeTransport { request in
+            guard request.url?.pathExtension == "sup" else { return try stream.handle(request) }
+            return (200, Fixture.data("picture-subtitle.sup"))
+        }
+        let model = try model(transport, player: AVPlayer())
+        await model.start()
+        model.select(subtitle: 3)
+        await waitUntil { !model.extras.pgs.isEmpty }
+        let before = opens(transport)
+        await model.chooseQuality(.limit(4_000_000))
+        #expect(opens(transport) == before + 1 && !model.extras.pgs.isEmpty)
+        #expect(transport.requests.count { $0.url?.pathExtension == "sup" } == 1)
+        await model.stop()
+    }
+
     /// Asked for what comes before every segment, Jellyfin began at 0:00, and began again for the place. So the app asks
     /// for the place's own segment first, at Play and for another quality; of a file there is nothing to begin.
     @Test(arguments: [true, false]) func aConvertedFilmBeginsWhereItGoesOn(converts: Bool) async throws {
