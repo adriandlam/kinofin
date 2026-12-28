@@ -795,10 +795,16 @@ private final class Asked: @unchecked Sendable {
     var all: [[String: Any]] { lock.withLock { bodies } }
 }
 
+/// Seerr's page of a movie the person has asked for.
+private let glassHarbour = """
+    {"id": 604, "title": "The Glass Harbour",
+     "mediaInfo": {"status": 2, "requests": [{"id": 7, "status": 2, "requestedBy": {"id": 9}}]}}
+    """
+
 /// A Seerr that finds the search fixture's titles, knows Signal Hill's two seasons and takes every request and cancel.
 @MainActor private func withSeerr(_ library: LibraryModel) async -> Asked {
     let asked = Asked()
-    await library.useSeerr(SeerrClient(baseURL: URL(string: "https://seerr.example.com")!, credential: .apiKey("K"), transport: FakeTransport { request in
+    let transport = FakeTransport { request in
         let path = request.url?.path ?? ""
         switch request.httpMethod {
         case "POST": asked.add(request.httpBody); return (201, Data("{}".utf8))
@@ -810,8 +816,11 @@ private final class Asked: @unchecked Sendable {
         if path.hasSuffix("/tv/1399") {
             return (200, Data(#"{"id":1399,"name":"Signal Hill","seasons":[{"seasonNumber":0},{"seasonNumber":1},{"seasonNumber":2}]}"#.utf8))
         }
+        if path.hasSuffix("/movie/604") { return (200, Data(glassHarbour.utf8)) }
         return (404, Data())
-    }))
+    }
+    let address = URL(string: "https://seerr.example.com")!
+    await library.useSeerr(SeerrClient(baseURL: address, credential: .apiKey("K"), transport: transport))
     return asked
 }
 
@@ -879,9 +888,9 @@ private func seerrTitle(_ id: Int, _ name: String, _ status: SeerrStatus, type: 
     #expect(fourK.title == "Request" && fourK.detail == "4K")
 
     await library.seerr.loadRequestOptions()
-    var requested = seerrTitle(604, "The Glass Harbour", .requested)
-    requested.openRequests = [SeerrOpenRequest(id: 7, requestedBy: 9)]
+    let requested = seerrTitle(604, "The Glass Harbour", .requested)
     library.path = [.request(requested)]
+    await library.seerr.page(requested).load()
     let asked = CommandBarModel(library: library, app: app).here.shown
     #expect(asked.map(\.title) == ["Open in Seerr", "Cancel Request…"])
     let answer = try #require(asked.last?.list?.rows().first)
@@ -924,8 +933,8 @@ private func seerrTitle(_ id: Int, _ name: String, _ status: SeerrStatus, type: 
     var trailer = seerrTitle(603, "The Paper Fleet", .notRequested)
     trailer.trailerURL = URL(string: "https://example.com/trailer")
     await library.seerr.loadRequestOptions()
-    var requested = seerrTitle(604, "The Glass Harbour", .requested)
-    requested.openRequests = [SeerrOpenRequest(id: 7, requestedBy: 9)]
+    let requested = seerrTitle(604, "The Glass Harbour", .requested)
+    await library.seerr.page(requested).load()
     let movie = try #require(library.home?.recentMovies.first)
     // Where each item answers: a title's page under Movies (Back, Get Info, Show Folders), the player, two request pages.
     let places: [(LibraryModel, [LibraryModel.Route]?)] = [

@@ -57,11 +57,12 @@ struct LiveServerTests {
             let ownSession = sessions.first { $0.deviceID == identity.deviceID }
             #expect(ownSession?.supportedCommands.contains("SetVolume") == true)
             try await checkLibrary(client)
-            await target.stop()
+            // In the app's order: closed while the server ended its session, this socket took Jellyfin 10.10.7 down.
             try await client.logout()
-        } catch {
             await target.stop()
+        } catch {
             if (try? await client.logout()) == nil { Issue.record("Could not clean up the live test session") }
+            await target.stop()
             throw error
         }
         await #expect(throws: JellyfinError.unauthorized) { try await client.views() }

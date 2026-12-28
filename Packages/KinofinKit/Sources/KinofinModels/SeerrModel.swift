@@ -494,7 +494,12 @@ public struct RequestRefusal: Equatable, Sendable {
     /// The title's page, kept while the app runs so its state carries between Discover, Search and Requests.
     public func page(_ title: SeerrTitle) -> RequestPageModel {
         if let page = pages[title.id] { return page }
-        let page = RequestPageModel(title: shown(title), seerr: self)
+        var title = shown(title)
+        // A tile or a page from before another Seerr was connected has that one's request numbers, other titles' here:
+        // Cancel Request would withdraw those. This one gives its own with its list and the title's page.
+        let listed = requests?.first { $0.id == title.id }
+        if listed?.openRequests != title.openRequests { title.openRequests = nil }
+        let page = RequestPageModel(title: title, seerr: self)
         pages[title.id] = page
         return page
     }

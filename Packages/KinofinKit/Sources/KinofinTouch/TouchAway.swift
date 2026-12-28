@@ -20,13 +20,16 @@ import UIKit
         servers: [], open: URLSessionSocket.open, defaults: .standard,
         // Play with This iPhone chosen opens the phone's own player.
         playHere: { [playback, accounts, weak home] remote, item, copy, start, picks, playFrom in
-            Task {
+            playback.open(item) {
                 // Home shows before its servers have said who they are: a title tapped in that moment waits for its own.
                 await accounts.start(
                     for: item.copies.map(\.serverID),
                     preferring: copy?.serverID ?? playFrom ?? CopyRule.playFromServer())
+                return accounts.servers
+            } play: { servers, _ in
                 let down = home?.failingIDs ?? remote.disconnectedServerIDs
-                await playback.play(item, explicit: copy, start: .resume(start), servers: accounts.servers, down: down, display: .current(),
+                await playback.play(
+                    item, explicit: copy, start: .resume(start), servers: servers, down: down, display: .current(),
                     picks: picks, playFrom: playFrom)
             }
         },
@@ -51,6 +54,13 @@ import UIKit
         remote.command = { [weak self] command, server in
             if case .titlesChanged(let titles, let folders) = command { self?.titlesChanged(titles, folders: folders, from: server) }
             else { self?.targetCommand?(command, server) }
+        }
+        remote.capabilities = {
+            guard UIDevice.current.userInterfaceIdiom == .pad else { return nil }
+            let prefs = Preferences.shared
+            // Behind the app's back a connection serves the Lock Screen and Siri alone.
+            return prefs.padAllowsRemoteControl && prefs.padAskedRemoteControl
+                && UIApplication.shared.applicationState != .background ? .mac : .controller
         }
         AwayIntentRuntime.command = { [weak self] command, id in
             guard let self else { throw AwayError.unavailable }
@@ -102,7 +112,7 @@ import UIKit
         }
     }
 
-    /// Set by an iPad other devices may control: its commands come on either of its two sockets.
+    /// Set by an iPad: what the devices that may control it ask.
     @ObservationIgnored var targetCommand: (@MainActor (RemoteCommand, String) -> Void)?
 
     /// Home follows what is watched on other devices. Not while something plays here: it asks again as the player closes.

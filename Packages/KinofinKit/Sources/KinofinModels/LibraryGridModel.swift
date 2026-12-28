@@ -483,6 +483,8 @@ import Observation
                 return copies.isEmpty ? nil : MergedItem(id: title.id, copies: copies)
             }
         }
+        // One that is gone leaves the system's search too.
+        if fresh.values.contains(where: { $0 == nil }) { spotlightRevision += 1 }
     }
     /// Match Trakt titles by outside IDs against the full Movies and TV Shows grids.
     public func loadTraktLibrary(failing: Set<String>, force: Bool = false) async {

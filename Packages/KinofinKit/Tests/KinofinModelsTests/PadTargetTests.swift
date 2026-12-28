@@ -98,7 +98,7 @@ import Testing
     }
 }
 
-@MainActor @Test func padTargetSocketsRegisterOnceAndWithdrawWhenDisabled() async throws {
+@MainActor @Test func targetSocketsRegisterOnceAndWithdrawWhenDisabled() async throws {
     let transport = FakeTransport { _ in (204, Data()) }
     let client = JellyfinClient(baseURL: URL(string: "https://example.com")!, identity: ClientIdentity(deviceID: "pad", deviceName: "Hotel"), token: "token", userID: "user", transport: transport)
     let sockets = FakeSockets()
@@ -117,19 +117,6 @@ import Testing
     target.sync([])
     await waitUntil { socket.isClosed }
     #expect(!target.isRunning)
-}
-
-@MainActor @Test func padTargetIdleReturnsOnceWithdrawnSocketsHaveClosed() async throws {
-    let client = JellyfinClient(baseURL: URL(string: "https://example.com")!, identity: ClientIdentity(deviceID: "pad", deviceName: "Hotel"), token: "token", userID: "user", transport: FakeTransport { _ in (204, Data()) })
-    let sockets = FakeSockets()
-    let target = TargetSessions(open: sockets.open, sleep: { _ in try await Task.sleep(for: .seconds(3_600)) }) { _, _ in }
-    target.sync([("server", client)])
-    await waitUntil { sockets.opened.count == 1 }
-    let socket = try #require(sockets.opened.first)
-    target.sync([])
-    await target.idle()
-    #expect(socket.isClosed && !target.isRunning)
-    await target.idle()
 }
 
 @Test func disabledPadCapabilitiesWithdrawControlAndVolume() throws {

@@ -358,6 +358,63 @@ private func seerrClient(_ transport: any HTTPTransport) -> SeerrClient {
     #expect(library.homeContents.rows.first?.row == .builtIn(.upNext))
 }
 
+/// A film swapped for another on trakt.tv leaves the list's name and count as they were: its row is asked for whenever the
+/// Watchlist is, and once more when Trakt didn't give it.
+@MainActor @Test func aTraktListOfHomeIsAskedForWithTheWatchlist() async throws {
+    let folder = try scratchFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let world = TraktTestServer()
+    func holds(_ title: String, _ id: Int, status: Int = 200) {
+        world.trakt.withLock {
+            $0["/users/me/lists/101/items/movie,show"] = (
+                status, #"[{"type":"movie","movie":{"title":"\#(title)","ids":{"trakt":\#(id),"slug":"film-\#(id)"}}}]"#
+            )
+        }
+    }
+    let lists = #"[{"name":"Friday Films","ids":{"trakt":101},"item_count":1}]"#
+    world.trakt.withLock { $0["/users/me/lists"] = (200, lists) }
+    holds("Unseen Shore", 3)
+    let (_, library) = try await traktHome(folder, world)
+    library.remembers = Preferences(defaults: try #require(testDefaults(suiteName: "trakt-again-\(UUID().uuidString)")))
+    await library.trakt.refreshLists()
+    library.browse.values.home = HomeRows(entries: [.init(row: .pin(try #require(library.trakt.listPins.first)))])
+    func row() async -> [String]? {
+        await library.loadAddedLists(library.addedListsLoad)
+        guard case .trakt(let entries)? = library.homeContents.rows.first?.titles else { return nil }
+        return entries.map(\.title.title)
+    }
+    #expect(await row() == ["Unseen Shore"])
+    holds("Low Tide", 4)
+    #expect(await row() == ["Unseen Shore"], "asked for once, until the Watchlist is")
+    holds("Low Tide", 4, status: 503)
+    await library.trakt.refresh()
+    #expect(await row() == ["Unseen Shore"])
+    holds("Low Tide", 4)
+    #expect(await row() == ["Low Tide"])
+}
+
+/// Connected to another Seerr in Settings: a tile went on with the mark of the one before, and its page with that one's
+/// request numbers.
+@MainActor @Test func anotherSeerrStartsWithoutTheMarksOfTheOneBefore() async throws {
+    let folder = try scratchFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let world = TraktTestServer()
+    let (app, library) = try await traktHome(folder, world)
+    await library.useSeerr(seerrClient(FakeTransport { try world.handle($0) }))
+    await library.matchTraktShelf()
+    #expect(library.traktShelf?.last?.seerr?.status == .requested)
+    let (view, window) = offscreen(RootView(app: app), size: CGSize(width: 1200, height: 800))
+    defer { window.contentView = nil }
+    view.layoutSubtreeIfNeeded()
+    let (other, silent) = (URL(string: "https://requests.example.com")!, FakeTransport { _ in (503, Data()) })
+    await library.useSeerr(SeerrClient(baseURL: other, credential: .apiKey("K"), transport: silent))
+    await waitUntil {
+        view.layoutSubtreeIfNeeded()
+        return library.traktShelf?.last?.seerr == nil
+    }
+    #expect(library.traktShelf?.count == 3)
+}
+
 /// Home with the Trakt Watchlist after Next Up: two titles the server has, one it doesn't (Trakt's tile, no Seerr).
 @MainActor @Test func homeShowsTheWatchlist() async throws {
     let folder = try scratchFolder()

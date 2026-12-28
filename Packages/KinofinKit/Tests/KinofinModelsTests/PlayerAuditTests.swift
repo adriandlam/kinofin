@@ -170,6 +170,37 @@ import Testing
         #expect(playback.player == nil && playback.phase == .idle)
     }
 
+    /// Of two films tapped the last one plays, though the first one's server says only afterwards who it is. That one
+    /// closed it and played instead, with nobody touching anything.
+    @Test func theLastTapPlaysThoughTheFirstOnesServerAnswersLater() async throws {
+        let films = [film("a", server: "s"), film("b", server: "s")]
+        let (a, b) = (try encoded(films[0]), try encoded(films[1]))
+        let transport = FakeTransport { request in (200, request.url?.path.hasSuffix("/Items/b") == true ? b : a) }
+        let servers = [SignedInServer(id: "s", name: "Home", client: client(transport))]
+        let playback = TouchPlayback()
+        let (asleep, wakes) = AsyncStream.makeStream(of: Void.self)
+        func tap(_ film: BaseItem, _ answers: @escaping @MainActor () async -> Void) {
+            let title = MergedItem(id: film.id, copies: [ItemCopy(serverID: "s", item: film)])
+            playback.open(title) {
+                await answers()
+                return servers
+            } play: { servers, _ in
+                await playback.play(
+                    title, explicit: nil, start: .resume(0), servers: servers, down: [],
+                    display: DisplayCapabilities(supportsHDR: false, maxHeight: 1080))
+            }
+        }
+        tap(films[0]) { for await _ in asleep {} }
+        #expect(playback.phase != .idle, "it opens at once, loading")
+        tap(films[1]) {}
+        await waitUntil { playback.player?.item.id == "b" }
+        let playing = playback.player
+        wakes.finish()
+        for _ in 0..<50 { await Task.yield() }
+        #expect(playback.player === playing && playing != nil)
+        await playback.close()
+    }
+
     /// "a" playing with "b" after it, whose server is looked for until `found` finishes.
     private func lookingForTheNext() async throws -> (TouchPlayback, TouchPlayerModel, found: AsyncStream<Void>.Continuation) {
         let entries = [film("a", server: "s"), film("b", server: "s")]

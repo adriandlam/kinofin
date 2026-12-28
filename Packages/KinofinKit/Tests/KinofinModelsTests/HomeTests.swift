@@ -584,7 +584,9 @@ private actor HomeFetchCount {
         // A lost connection waits up to half a minute for its next try.
         #expect(app.count { $0.contains("remote.disconnectedServerIDs.isEmpty") } == 1)
         #expect(!app.contains { $0.contains("(id: scenePhase)") || $0.contains("AnyHashable(scenePhase)") })
-        let views = try lines(in: "../../Sources/KinofinTouch", skipping: nil) { $0.contains(".onChange(of: inFront)") }
+        let views = try lines(in: "../../Sources/KinofinTouch", skipping: nil) {
+            $0.contains(".onChange(of: ") && $0.contains("inFront)")
+        }
         #expect(views.count == 2)
     }
 

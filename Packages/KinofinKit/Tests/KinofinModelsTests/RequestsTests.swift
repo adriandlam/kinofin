@@ -713,6 +713,19 @@ private final class Hits: @unchecked Sendable {
         #expect(again.refusal?.title == "Couldn’t Cancel")
     }
 
+    /// A title marked by the Seerr before has that one's request numbers: another title's here, whoever's ID is the same.
+    @Test func nothingIsCancelledBeforeThisSeerrHasGivenThePage() async {
+        let (seerr, transport) = model()
+        _ = await seerr.loadRequestOptions()
+        var marked = title(603, "The Paper Fleet", .requested)
+        marked.openRequests = [SeerrOpenRequest(id: 77, requestedBy: 9)]
+        let page = seerr.page(marked)
+        #expect(seerr.userID == 9 && page.title.status == .requested && !page.canCancel)
+        #expect(!(await page.cancel()) && !transport.requests.contains { $0.httpMethod == "DELETE" })
+        await page.load()
+        #expect(page.cancellable == [1] && page.canCancel)
+    }
+
     @Test func aFailedRefreshShowsAnErrorAndDisablesTheOldPagesActions() async {
         let failing = Flag()
         let transport = FakeTransport { request in

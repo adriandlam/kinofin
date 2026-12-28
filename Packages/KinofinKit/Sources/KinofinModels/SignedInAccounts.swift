@@ -353,12 +353,12 @@ import Observation
         _ accounts: [Account], from store: AccountStore, identity: ClientIdentity, transport: any HTTPTransport,
         unverifiedServers: Set<String> = []
     ) async {
-        // Ended on the server too: forgotten only here, the token went on working. Not waited for: a server that is
-        // away never answers, and signing out mustn't hang on it.
+        // Ended on the server too: forgotten only here, the token went on working.
         var requests: [Task<Void, Never>] = []
+        var connected: [Task<Void, Never>] = []
         for account in accounts {
             if let token = await store.token(for: account) {
-                requests.append(Task {
+                let request = Task {
                     var address = account.baseURL
                     // An unverified address may now belong to another server.
                     if unverifiedServers.contains(account.serverID) {
@@ -370,10 +370,17 @@ import Observation
                     let client = JellyfinClient(
                         baseURL: address, identity: identity, token: token, userID: account.userID, transport: transport)
                     try? await client.logout()
-                })
+                }
+                requests.append(request)
+                if !unverifiedServers.contains(account.serverID) { connected.append(request) }
             }
             await store.remove(account)
         }
+        // The server ends this device's session with it, and its sockets. One closed from here in the same moment can end
+        // Jellyfin itself (10.10 to 12.4, jellyfin#18053), so ours go only after the answer. A server that is away never
+        // gives one, and signing out mustn't hang on it.
+        _ = await Task { [connected] in for request in connected { await request.value } }
+            .value(within: .seconds(2) * Waits.pace, cancelling: false)
         let addresses = accounts.flatMap(\.addresses)
         guard addresses.contains(where: ServerAccess.isGuarded) else { return }
         Task { [requests] in

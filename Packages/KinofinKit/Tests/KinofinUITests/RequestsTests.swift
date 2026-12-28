@@ -544,6 +544,34 @@ private final class Bodies: @unchecked Sendable {
     #expect(hasContent(rep))
 }
 
+/// Seerr disconnected in Settings while Explore showed Discover: placeholders for good, and no switch to leave them by. Not
+/// when Explore was opened again either.
+@MainActor @Test(arguments: [true, false]) func exploreShowsTheLibraryOnceSeerrIsGone(open: Bool) async throws {
+    let folder = try scratchFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let (_, library) = try await signedIn(folder)
+    let seerr = FakeTransport { _ in (404, Data()) }
+    await library.useSeerr(
+        SeerrClient(baseURL: URL(string: "https://seerr.example.com")!, credential: .apiKey("K"), transport: seerr))
+    library.sidebar = .explore
+    library.explore.mode = .discover
+    func show() -> (view: NSView, window: NSWindow) {
+        offscreen(
+            ExploreView(model: library.explore).environment(library).environment(\.images, library.images),
+            size: CGSize(width: 1000, height: 700))
+    }
+    var page = open ? show() : nil
+    page?.view.layoutSubtreeIfNeeded()
+    #expect(library.explore.mode == .discover)
+    await library.seerr.disconnectSeerr()
+    page = page ?? show()
+    await waitUntil {
+        page?.view.layoutSubtreeIfNeeded()
+        return library.explore.mode == .library
+    }
+    page?.window.contentView = nil
+}
+
 @MainActor extension LibraryModel {
     func useSeerr(_ client: SeerrClient) async {
         seerr = SeerrModel(client: { client })
