@@ -479,6 +479,24 @@ import Testing
         #expect(failed.rows[box.id]?.isEmpty == true && !failed.isWhole)
     }
 
+    /// Until what a server's hidden libraries hold is known, none of its titles may show: a genre's row read ten pages of
+    /// twenty there, and threw them all away.
+    @Test func aServerWhoseHiddenTitlesAreUnknownIsNotAskedForAGenre() async {
+        let hidden = LibraryID(server: "north", item: "private")
+        let film = #"{"Id":"f","Name":"Film","Type":"Movie","ServerId":"north"}"#
+        let north = server("north") { _ in
+            (200, Data(#"{"Items":[\#(film)],"TotalRecordCount":1}"#.utf8))
+        }
+        let drama = HomePin(.genre("Drama"), title: "Drama")
+        func titles(_ visibility: LibraryVisibility) async -> [MergedItem]? {
+            await BrowseSources.titles(
+                of: [drama], servers: [north], skipping: [], visibility: visibility
+            ).rows[drama.id]
+        }
+        #expect(await titles(LibraryVisibility(hidden: [hidden])) == nil)
+        #expect(await titles(LibraryVisibility(hidden: [hidden], members: [hidden: []]))?.count == 1)
+    }
+
     /// One server that is asleep held every row added to Home up for ten seconds. The other's titles come without it, and
     /// its own join them when it answers after all.
     @Test(.timeLimit(.minutes(1))) func aServerThatIsAsleepHoldsUpNoAddedRow() async {

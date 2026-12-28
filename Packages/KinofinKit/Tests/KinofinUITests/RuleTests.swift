@@ -42,6 +42,7 @@ private func harbourServer(_ played: Locked<Set<Int>>, size: Int64 = 2_000_000_0
     let prefs = Preferences(defaults: try #require(testDefaults(suiteName: "rules-\(UUID().uuidString)")))
     prefs.removeWatchedDownloads = removeWatched
     library.remembers = prefs
+    library.downloadStore = DownloadStore(root: library.downloadStore.root, freeSpace: { free })
     library.downloads = Downloader(
         store: library.downloadStore, configuration: StubServer.configuration, freeSpace: { free }, client: { _ in nil })
     return (app, library)
@@ -283,6 +284,23 @@ private func harbourServer(_ played: Locked<Set<Int>>, size: Int64 = 2_000_000_0
     #expect(library.downloads.downloads.count == 10)
     let card = try #require(library.cards.cards.last)
     #expect(card.title == "Downloading Harbour Lights Season 4" && card.detail == "9 Episodes, 18 GB")
+}
+
+/// Its episodes share their show and its pictures. Both came anew with every episode.
+@MainActor @Test func aSeasonAsksForItsShowOnce() async throws {
+    let folder = try scratchFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let shows = harbourServer(Locked([]))
+    let server = FakeTransport { request in
+        request.url!.path.contains("/Images/") ? (200, Data("jpeg".utf8)) : try shows.handle(request)
+    }
+    let (_, library) = try await library(folder, server, removeWatched: false)
+    let show = try await harbour(library)
+    let before = server.requests.count
+    await library.downloadSeason(show, season: 4, serverID: "s1")
+    await waitUntil { library.downloads.downloads.allSatisfy { $0.manifest.detailsAt != nil } }
+    let asked = server.requests.dropFirst(before).map { $0.url!.path }.filter { $0.hasPrefix("/Items/t1") }
+    #expect(asked.sorted() == ["/Items/t1", "/Items/t1/Images/Backdrop"])
 }
 
 /// Keep Next can have the first episodes of the season in line: they come with the rest of it, as they air, and stay the

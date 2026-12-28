@@ -48,6 +48,9 @@ public struct LibraryVisibility: Hashable, Sendable {
 
     public func shows(_ library: LibraryID) -> Bool { !hidden.contains(library) }
 
+    /// Whether any title of a server can show yet: none does until what its hidden libraries hold is known.
+    func canShowTitles(of server: String) -> Bool { !pendingServers.contains(server) }
+
     public func shows(_ pin: HomePin) -> Bool {
         switch pin.id {
         case .library(let id): shows(id) && !pendingServers.contains(id.server)

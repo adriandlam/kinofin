@@ -43,6 +43,14 @@ import os
         #expect(model.known.count == 14 && seerr.requests.count == 14)
     }
 
+    /// The lists on the Mac's Home are asked for in one go: a title in two of them left twice with the same six.
+    @Test func aTitleInSeveralListsIsAskedForOnce() async {
+        let seerr = FakeTransport { Self.page($0) }
+        let model = model(seerr)
+        await model.learn(list(3) + list(3) + list(6))
+        #expect(seerr.requests.count == 6 && model.known.count == 6)
+    }
+
     /// The title added on the iPhone since is the last of the list; the others have their marks from the last time.
     @Test func theTitleWithoutAMarkIsAskedForFirst() async {
         let seerr = FakeTransport { Self.page($0) }

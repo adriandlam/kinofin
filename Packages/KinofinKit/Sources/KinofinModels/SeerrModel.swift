@@ -362,6 +362,17 @@ public struct RequestRefusal: Equatable, Sendable {
         }
     }
 
+    /// The requests, for a page that marks Trakt's titles with them. With each title in the library (`owned`) there is
+    /// nothing to mark, and the list with a page for each request was up to 102 questions for nothing: only who the
+    /// person is gets asked then, once. The Watchlist's automatic requests go by that.
+    public func loadMarks(owned: Bool) async {
+        guard owned else { return await loadRequests(unlessFresh: true) }
+        guard userID == nil, let seerr = await client() else { return }
+        let account = accountID
+        guard let me = try? await seerr.requestUser().id, account == accountID else { return }
+        userID = me
+    }
+
     /// Something the last answer can't know of has happened: the next look asks again.
     public func outdateRequests() {
         requestsAsked = nil
@@ -382,9 +393,11 @@ public struct RequestRefusal: Equatable, Sendable {
     public func learn(_ entries: [WatchlistEntry]) async {
         guard let client = await client() else { return }
         let account = accountID
-        // Those with no mark from last time first: the title just added on the iPhone is the last of the list.
+        // Those with no mark from last time first: the title just added on the iPhone is the last of the list. One that
+        // is in several lists on Home counts once.
+        var seen: Set<String> = []
         var left = entries.filter { $0.owned == nil }.sorted { $0.seerr == nil && $1.seerr != nil }
-            .compactMap(\.title.seerrTitle)
+            .compactMap(\.title.seerrTitle).filter { seen.insert($0.id).inserted }
         while !Task.isCancelled, account == accountID {
             if let asking {
                 _ = await asking.value

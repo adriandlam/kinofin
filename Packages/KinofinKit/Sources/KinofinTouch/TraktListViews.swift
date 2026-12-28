@@ -21,7 +21,6 @@ struct RemoteWatchlist: View {
                 retry: trakt.refreshLists,
                 destination: { AnyView(LibraryTraktList(list: $0)) })),
             watchlistStatuses: seerr?.watchlistStatuses ?? [:], requestSheet: seerr?.watchlistRequestSheet)
-            .task { await seerr?.loadRequests(unlessFresh: true) }
             .pageRefreshable {
                 seerr?.outdateRequests()
                 await trakt.refresh()
@@ -149,7 +148,6 @@ struct RemoteTraktList: View {
         HomeShelfScreen(values: page, targets: targets, play: play, playFromStart: playFromStart, titlePage: titlePage,
             retry: trakt.failedLists.contains(id) ? reload : nil,
             watchlistStatuses: seerr?.watchlistStatuses ?? [:], requestSheet: seerr?.watchlistRequestSheet)
-            .task { await seerr?.loadRequests(unlessFresh: true) }
             .task(id: list) { if list != nil { await reload() } }
             .pageRefreshable {
                 seerr?.outdateRequests()

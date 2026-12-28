@@ -299,10 +299,10 @@ import VideoToolbox
                 position: position, playing: showsPlaying, volume: volume, muted: muted,
                 tracks: TrackChoice(audio: audioIndex, subtitle: subtitleIndex))
         }
-        extras.pgsIndex = { [weak self] in
+        extras.pgsTrack = { [weak self] in
             // mpv draws PGS itself.
             guard let self, engineKind == .avPlayer, isPGS(subtitleIndex) else { return nil }
-            return subtitleIndex
+            return PlayerPolicy.track(subtitleIndex, type: .subtitle, in: streams)
         }
         extras.text = { [weak self] in
             guard let self, engineKind == .avPlayer, saved == nil, PlayerPolicy.usesSourceTracks(method) else {
