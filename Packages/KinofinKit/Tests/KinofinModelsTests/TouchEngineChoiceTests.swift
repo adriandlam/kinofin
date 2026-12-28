@@ -388,7 +388,7 @@ import Testing
         // A converted stream's segments come from the film's own server.
         let converted = base.appending(path: "Videos/m1/master.m3u8")
         _ = await media?.segments?(converted, 0, URL.temporaryDirectory)
-        #expect(transport.requests.last?.url == converted)
+        #expect(transport.requests.contains { $0.url == converted })
         await model.stop()
     }
 

@@ -263,6 +263,9 @@ import Testing
     let item = AVPlayerItem(url: try fixtureFile("subtitles.mp4"))
     let engine = AVPlayerEngine(player: AVPlayer(playerItem: item), subtitles: subtitles)
     let group = try #require(try await item.asset.loadMediaSelectionGroup(for: .legible))
+    // No line comes before the film is ready. Until then an item can say again that nothing is picked, for up to 43 ms
+    // (5 picks in 30, macOS 27.0, 2026-12-27; none of 160 after it).
+    await waitUntil { item.status == .readyToPlay }
     item.select(nil, in: group)
     engine.showServedSubtitle(true, named: nil) { true }
     await waitUntil { item.currentMediaSelection.selectedMediaOption(in: group) != nil }

@@ -41,7 +41,8 @@ import Testing
         var film = BaseItem(id: "film", name: "Low Tide", serverID: "s1", type: .movie)
         film.mediaSources = [MediaSource(id: "film", container: "mkv", supportsDirectPlay: true, size: 1_000_000)]
         model.add(items: [film], serverID: "s1", copy: .original)
-        await waitUntil { (model.downloads.first?.bytes ?? 0) > 0 }
+        // Its details are saved a moment later, which writes the file this looks at once more.
+        await waitUntil { (model.downloads.first?.bytes ?? 0) > 0 && model.artworkRevisions["s1/film"] != nil }
         let (bytes, tiles) = (model.downloads[0].bytes, model.quiet.map(\.manifest))
         func note() async {
             if serverGoes {
