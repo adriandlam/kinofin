@@ -1,14 +1,13 @@
 import Foundation
 import KinofinKit
 
-/// The Mac and iPad's target sockets. Commands cross the socket actor as Sendable values, then run on MainActor.
+/// The Mac's target sockets. Commands cross the socket actor as Sendable values, then run on MainActor.
 @MainActor public final class TargetSessions {
     private var sessions: [String: (key: String, session: RemoteSession)] = [:]
     private let open: SocketOpener
     private let sleep: @Sendable (Duration) async throws -> Void
     private let commands: AsyncStream<(String, RemoteCommand)>.Continuation
     private var reader: Task<Void, Never>?
-    private var stopping: [Task<Void, Never>] = []
 
     public init(open: @escaping SocketOpener,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
@@ -41,7 +40,7 @@ import KinofinKit
         let wanted = Dictionary(clients.map { ($0.serverID, $0.client) }, uniquingKeysWith: { a, _ in a })
         for (server, entry) in sessions where wanted[server].map(Self.key) != entry.key {
             let session = entry.session
-            stopping.append(Task { await session.stop() })
+            Task { await session.stop() }
             sessions[server] = nil
         }
         for (server, client) in wanted where sessions[server] == nil {
@@ -50,13 +49,6 @@ import KinofinKit
             sessions[server] = (Self.key(client), session)
             Task { await session.start() }
         }
-    }
-
-    /// Returns once every session `sync` let go has closed, so what's posted next isn't overtaken by their sockets.
-    public func idle() async {
-        let pending = stopping
-        for task in pending { await task.value }
-        stopping.removeAll { pending.contains($0) }
     }
 
     public func reconnect() {

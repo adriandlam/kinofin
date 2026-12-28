@@ -22,6 +22,8 @@ struct ExploreView: View {
         .animation(Motion.easeOut(Motion.fade), value: model.mode)
         .background(Palette.window)
         .onChange(of: model.mode) { if model.mode == .discover { discoverBuilt = true } }
+        // Disconnected with Discover showing: its placeholders stayed for good, with no switch left to leave them by.
+        .onChange(of: library.seerr.hasSeerr, initial: true) { _, has in if has == false { model.mode = .library } }
         .toolbar {
             if library.hasSeerr, model.mode == .discover {
                 ToolbarItem(placement: .primaryAction) {

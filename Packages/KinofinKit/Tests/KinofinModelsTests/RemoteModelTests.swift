@@ -443,6 +443,43 @@ private func movie() -> MergedItem {
         await h.finish()
     }
 
+    /// An iPad others may control says so on the one connection it has to each server, on each that opens, and again when
+    /// its word didn't get through. Others' commands come there too. An iPhone says nothing.
+    @Test func aDeviceOthersMayControlSaysSoOnItsOneConnection() async throws {
+        for allowed in [true, false] {
+            let h = try Harness(second: [session(server: "s2", playing: false)])
+            func said() -> [URLRequest] { h.commands.filter { $0.url?.path == "/Sessions/Capabilities/Full" } }
+            var heard: [String] = []
+            h.model.command = { if $0 == .connected { heard.append($1) } }
+            if allowed { h.model.capabilities = { .mac } }
+            h.backend.respond(path: "/Sessions/Capabilities/Full", status: 503)
+            await h.activate()
+            try h.connect()
+            await waitUntil { h.transport.requests.filter { $0.url?.path == "/GetUtcTime" }.count == 2 }
+            if allowed {
+                await waitUntil {
+                    said().count == 2 && h.sleeps.waits.filter { $0 == RemoteSession.keepAliveEvery }.count == 4
+                }
+                #expect(heard.isEmpty)
+                h.backend.respond(path: "/Sessions/Capabilities/Full", status: nil)
+                h.sleeps.release(RemoteSession.keepAliveEvery)
+                await waitUntil { heard.sorted() == ["s1", "s2"] }
+                #expect(said().count == 4 && h.sockets.opened.count == 2)
+                let body = try #require(said().last?.httpBody)
+                #expect(String(decoding: body, as: UTF8.self).contains(#""SupportsMediaControl":true"#))
+                // The next connection is another session: told again, on that server alone.
+                h.model.reconnect()
+                await waitUntil { h.sockets.opened.count == 4 }
+                try h.socket("s1").push(#"{"MessageType":"ForceKeepAlive","Data":60}"#)
+                await waitUntil { heard.count == 3 }
+                #expect(heard.last == "s1" && said().count == 5)
+            } else {
+                #expect(said().isEmpty && heard.isEmpty)
+            }
+            await h.finish()
+        }
+    }
+
     @Test func aTapShowsImmediatelyAndAFreshPushConfirmsIt() async throws {
         let h = try Harness()
         await h.activate()

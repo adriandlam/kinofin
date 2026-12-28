@@ -549,17 +549,25 @@ import UIKit
         return true
     }
 
-    /// Try Again was tapped: the player opens at once, loading, while the title's server is looked for. A newer Play,
-    /// or closing it, meanwhile wins.
-    private func tryAgain(_ title: MergedItem, finding lost: String?, else servers: [SignedInServer],
-        play: @escaping @MainActor ([SignedInServer], Int) async -> Void) {
+    /// Play or Try Again was tapped: the player opens at once, loading, while the title's servers are looked for. A newer
+    /// Play, or closing it, meanwhile wins: a film whose server was slow to say who it is closed the one tapped after it.
+    public func open(
+        _ title: MergedItem, finding servers: @escaping @MainActor () async -> [SignedInServer],
+        play: @escaping @MainActor ([SignedInServer], Int) async -> Void
+    ) {
         ticket &+= 1
         let ticket = ticket
         preparing = title.title
         Task {
-            let servers = await currentServers?(lost) ?? servers
+            let servers = await servers()
             if ticket == self.ticket { await play(servers, ticket) }
         }
+    }
+    private func tryAgain(
+        _ title: MergedItem, finding lost: String?, else servers: [SignedInServer],
+        play: @escaping @MainActor ([SignedInServer], Int) async -> Void
+    ) {
+        open(title, finding: { [currentServers] in await currentServers?(lost) ?? servers }, play: play)
     }
 
     /// Try Again, with Share Diagnostics once that has failed too.

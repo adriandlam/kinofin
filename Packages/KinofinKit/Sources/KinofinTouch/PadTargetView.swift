@@ -63,8 +63,8 @@ struct PadTargetCard: View {
     }
 }
 
-/// Target sockets exist only in the foreground and only after the owner opts in: in the background
-/// its session drops.
+/// What the devices that may control this iPad ask, while Kinofin is in front. They hear that they may on the
+/// connection Play On has (`RemoteModel.capabilities`).
 struct PadTargetHost: ViewModifier {
     @Environment(SignedInAccounts.self) private var accounts
     @Environment(TouchPlayback.self) private var playback
@@ -73,7 +73,6 @@ struct PadTargetHost: ViewModifier {
     @Environment(\.inFront) private var inFront
     @AppStorage(Preferences.Key.padAllowsRemoteControl.rawValue) private var allowed = Preferences.Default.padAllowsRemoteControl
     @AppStorage(Preferences.Key.padAskedRemoteControl.rawValue) private var asked = Preferences.Default.padAskedRemoteControl
-    @State private var sessions: TargetSessions?
     @State private var commandTask: Task<Void, Never>?
 
     private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
@@ -84,51 +83,29 @@ struct PadTargetHost: ViewModifier {
                 guard isPad else { return }
                 let accounts = accounts, playback = playback, away = away, home = home
                 let command = $commandTask
-                let receive: @MainActor (RemoteCommand, String) -> Void = { received, server in
+                away.targetCommand = { received, server in
                     // Read when the command comes: the switch may have gone off since.
                     let prefs = Preferences.shared
                     guard prefs.padAllowsRemoteControl, prefs.padAskedRemoteControl else { return }
                     Self.receive(
                         received, from: server, accounts: accounts, playback: playback, away: away, home: home, task: command)
                 }
-                away.targetCommand = receive
-                sessions = TargetSessions(open: URLSessionSocket.open) { server, received in receive(received, server) }
-                sync()
-                var last: NetworkState?
-                for await state in networkStates() {
-                    if let last, state.up, state.network != last.network { sessions?.reconnect() }
-                    if state.up { last = state }
-                }
             }
-            .onChange(of: accounts.serversRevision) { _, _ in sync() }
-            .onChange(of: allowed) { _, _ in sync() }
-            .onChange(of: asked) { _, _ in sync() }
-            .onChange(of: inFront) { _, _ in sync() }
-            .onDisappear { sessions?.sync([]); sessions = nil; away.targetCommand = nil; commandTask?.cancel() }
-    }
-
-    private func sync() {
-        guard isPad, let sessions else { return }
-        let registers = isPad && allowed && asked && inFront
-        sessions.sync(registers ? accounts.servers.map { ($0.id, $0.client) } : [])
-        guard !registers else { return }
-        commandTask?.cancel()
-        // The controller's own socket stays open in the foreground; without this the last capabilities would keep
-        // the iPad in other devices' lists after the switch goes off.
-        // After the target sockets close, or a late target post could land on top.
-        if inFront {
-            let clients = accounts.servers.map(\.client)
-            Task {
-                await sessions.idle()
-                for client in clients { try? await client.postCapabilities(.controller) }
+            // Said anew as a connection opens. Off too: the last word would keep the iPad in other devices' lists.
+            .onChange(of: allowed && asked) { _, _ in
+                if isPad { away.remote.reconnect() }
             }
-        }
+            .onChange(of: allowed && asked && inFront) { _, on in
+                if !on { commandTask?.cancel() }
+            }
+            .onDisappear {
+                away.targetCommand = nil
+                commandTask?.cancel()
+            }
     }
 
     private static func receive(_ command: RemoteCommand, from server: String, accounts: SignedInAccounts, playback: TouchPlayback,
         away: TouchAway, home: HomeModel, task: Binding<Task<Void, Never>?>) {
-        // The server tells one of the iPad's two sockets, whichever spoke last.
-        if case .titlesChanged(let titles, let folders) = command { return away.titlesChanged(titles, folders: folders, from: server) }
         TargetCommandRouter.route(command, from: server, combineMessageHeader: true, actions: .init(
             play: { request, server in
                 task.wrappedValue?.cancel()

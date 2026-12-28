@@ -127,6 +127,9 @@ struct LibraryView: View {
             AnyHashable(library.failingIDs)]) {
             await library.matchTraktShelf()
         }
+        .onChange(of: library.seerr.baseURL) { old, _ in
+            if old != nil { Task { await library.seerrReplaced() } }
+        }
         .onChange(of: library.sidebarRows) { _, rows in
             if case .playlist = library.sidebar {
                 if !rows.contains(.playlists) { library.go(to: .home) }

@@ -637,6 +637,16 @@ import SwiftUI
         if trakt.confirmedWatchlist == titles { cache.saveWatchlist(matchedTraktShelf) }
     }
 
+    /// Another Seerr, or none: what the last one said of these titles goes, and the new one is asked.
+    func seerrReplaced() async {
+        matchedTraktShelf = matchedTraktShelf?.map { entry in
+            var entry = entry
+            entry.seerr = nil
+            return entry
+        }
+        await matchTraktShelf()
+    }
+
     func traktEntries(_ titles: [TraktTitle]) async -> [WatchlistEntry]? {
         if titles.isEmpty { return [] }
         await ready()
@@ -1571,10 +1581,12 @@ import SwiftUI
         (added.titles, added.titlesFor) = (found.rows, found.isWhole ? load : nil)
     }
 
-    /// The same for the Trakt lists among them, which Refresh asks for again too.
+    /// The same for the Trakt lists among them, asked for again whenever the Watchlist has been: Refresh, or back on Home
+    /// after five minutes. A film swapped for another leaves the list's name and count as they were.
     var addedListsLoad: [AnyHashable] {
         [AnyHashable(trakt.lists(in: browse.values.home)), AnyHashable(trakt.signInSession), AnyHashable(GridRules.accountIDs(detailServers)),
-            AnyHashable(failingIDs), AnyHashable(refreshes)]
+            AnyHashable(failingIDs), AnyHashable(trakt.refreshedAt),
+        ]
     }
 
     func loadAddedLists(_ load: [AnyHashable]) async {
@@ -1583,6 +1595,8 @@ import SwiftUI
         var (whole, all) = (true, [WatchlistEntry]())
         for list in trakt.lists(in: browse.values.home) {
             await trakt.loadList(list.id, force: true)
+            // Shown as last heard, and asked for again as Home comes back.
+            if trakt.failedLists.contains(list.id) { whole = false }
             guard let titles = trakt.listItems[list.id], let entries = await traktEntries(titles) else { whole = false; continue }
             guard !Task.isCancelled else { return }
             added.lists[list.id] = entries

@@ -391,8 +391,7 @@ public actor RemoteSession {
                 {
                     sessions(message.data.sessions)
                 } else if case .command(let command)? = SocketMessage(text: text) {
-                    // An iPad other devices may control has a target's socket too, and the server tells one of the
-                    // two alone, whichever spoke last: a Play that came here was lost.
+                    // An iPad other devices may control gets their commands here (`RemoteModel.capabilities`).
                     received(command)
                 }
             }

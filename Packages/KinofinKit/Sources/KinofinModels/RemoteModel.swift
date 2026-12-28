@@ -295,6 +295,7 @@ import Observation
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var connections: [String: UUID] = [:]
     @ObservationIgnored private var clocks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var introductions: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var refresh: Task<Void, Never>?
     @ObservationIgnored private var deadlineTask: Task<Void, Never>?
     @ObservationIgnored private var scheduledDeadline: Date?
@@ -308,6 +309,10 @@ import Observation
     }
     /// What a server says besides its sessions: something was watched or marked, or a command for this device.
     @ObservationIgnored public var command: @MainActor (RemoteCommand, String) -> Void = { _, _ in }
+    /// What others may do on this device, said on each connection as it opens: each is a new session on its server. nil
+    /// says nothing (an iPhone). On an iPad others may control, this one connection does for both: with a second one the
+    /// two closed together as the app was left, which can end Jellyfin itself (10.10 to 12.4, jellyfin#18053).
+    @ObservationIgnored public var capabilities: @MainActor () -> SessionCapabilities? = { nil }
     /// A playlist's or a collection's titles as its page shows them (`PageBuilder.titles`).
     @ObservationIgnored public var shown: @MainActor ([MergedItem]) -> [MergedItem] = { $0 }
     /// What was watched or marked here and the servers don't know yet (`TitleStateLog.pending`).
@@ -353,7 +358,7 @@ import Observation
         moveTask?.cancel()
         for task in titleTasks.values { task.cancel() }
         for task in segmentTasks.values { task.cancel() }
-        for task in clocks.values { task.cancel() }
+        for task in Array(clocks.values) + introductions.values { task.cancel() }
         for socket in sockets.values { Task { await socket.stop() } }
     }
 
@@ -490,8 +495,8 @@ import Observation
         generation = UUID()
         refresh?.cancel()
         refresh = nil
-        for task in clocks.values { task.cancel() }
-        clocks = [:]
+        for task in Array(clocks.values) + introductions.values { task.cancel() }
+        (clocks, introductions) = ([:], [:])
         connections = [:]
         let old = Array(sockets.values)
         sockets = [:]
@@ -589,6 +594,7 @@ import Observation
                 unreachable.remove(server)
                 reconnecting.remove(server)
                 measureClock(server: server, generation: generation)
+                introduce(to: server)
             }
         case .command(let server, let generation, let command):
             if isActive, self.generation == generation { self.command(command, server) }
@@ -604,6 +610,25 @@ import Observation
                 self.generation == generation, self.connections[id] == connection
             else { return }
             self.offsets[id] = offset
+        }
+    }
+
+    private func introduce(to id: String) {
+        introductions[id]?.cancel()
+        guard let capabilities = capabilities(), let connection = connections[id],
+            let client = servers.first(where: { $0.id == id })?.client
+        else { return }
+        introductions[id] = Task { [weak self, sleep] in
+            while self?.connections[id] == connection {
+                if (try? await client.postCapabilities(capabilities)) != nil {
+                    // From here its session shows what plays, once told.
+                    if capabilities.supportsMediaControl, let self, self.connections[id] == connection {
+                        self.command(.connected, id)
+                    }
+                    return
+                }
+                guard (try? await sleep(RemoteSession.keepAliveEvery)) != nil else { return }
+            }
         }
     }
 

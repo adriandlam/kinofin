@@ -469,12 +469,16 @@ private func gridServer(_ id: String, items: [BaseItem]? = nil) -> SignedInServe
             defaults: gridDefaults(), held: { library.heldWhileTyping(home: nil) },
             renew: { await library.renew($0, failing: []) }, servers: { ([server], []) })
         gate.hold { _ in true }
+        let raised = library.spotlightRevision
         model.search.text = "tide"
         await waitUntil { model.results?.top.isEmpty == false }
         #expect(model.results?.top.map(\.title) == ["High Tide", "Low Tide"] && transport.requests.isEmpty)
         gate.open()
         await model.search.settled()
         #expect(model.results?.top.map(\.title) == ["Low Tide"] && model.results?.top.first?.isPlayed == true)
+        // The system's search still had it, and a tap there led nowhere.
+        #expect(library.spotlightRevision == raised + 1)
+        #expect(!library.spotlightLists.joined().contains { $0.title == "High Tide" })
         #expect(asked().map { Set($0.split(separator: ",")) } == [["s1-High Tide", "s1-Low Tide"]])
         model.search.text = "low tide"
         await model.search.settled()

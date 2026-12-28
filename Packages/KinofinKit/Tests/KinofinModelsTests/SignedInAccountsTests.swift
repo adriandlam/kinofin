@@ -778,6 +778,48 @@ private func account(_ server: String = "s1") -> Account {
         #expect(state.servers.isEmpty && state.phase == .firstRun)
     }
 
+    /// The sockets close as the servers change. Closed while its server ended the session, one took Jellyfin down with it.
+    /// A server that says nothing holds nobody up for long, and one that was away already not at all: it has no socket.
+    @Test(arguments: ["answers", "silent", "away"])
+    func theServersGoOnceTheSignOutIsAnswered(server: String) async throws {
+        let folder = try scratchFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = AccountStore(
+            file: folder.appending(path: "accounts.json"), credentials: CredentialStore(keychain: FakeKeychain()))
+        // At a plain http address a server counts as there once it has said who it is.
+        let address = try #require(URL(string: server == "away" ? "http://nas.local:8096" : "https://s1.example.com"))
+        let alex = Account(
+            serverID: "s1", serverName: "Bristol", baseURL: address, userID: "alex", userName: "Alex",
+            primaryImageTag: nil)
+        await store.add(alex, token: "first")
+        let transport = GatedTransport(
+            FakeTransport { _ in
+                guard server != "away" else { throw URLError(.cannotConnectToHost) }
+                return (204, Data())
+            })
+        let defaults = try #require(testDefaults(suiteName: "accounts-\(UUID().uuidString)"))
+        let state = SignedInAccounts(
+            accounts: store, identity: ClientIdentity(deviceID: "phone", deviceName: "iPhone"), transport: transport,
+            prefs: Preferences(defaults: defaults), discover: nil, sleep: { _ in })
+        await state.start()
+        #expect(state.savedAccounts.map(\.serverID) == ["s1"])
+        transport.hold { _ in true }
+        var answered = false
+        let answer = Task {
+            await transport.untilHeld()
+            guard server != "silent" else { return }
+            // Far off for the one that was away: whoever waits for it is still here then.
+            try? await Task.sleep(for: server == "away" ? .seconds(10) : .milliseconds(50))
+            answered = true
+            transport.open()
+        }
+        await Waits.$pace.withValue(server == "silent" ? 0.01 : 30) { await state.signOut(state.allAccounts) }
+        #expect(state.savedAccounts.isEmpty && answered == (server == "answers"))
+        answer.cancel()
+        await answer.value
+        transport.open()
+    }
+
     /// Signed out of the last server, nothing says who was here. A person's own searches go as they do, and the settings stay.
     @Test func theLastSignOutLeavesNoTraces() async throws {
         let folder = try scratchFolder()
