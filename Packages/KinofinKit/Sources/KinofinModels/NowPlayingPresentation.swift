@@ -4,6 +4,8 @@ import KinofinKit
 public struct NowPlayingPresentation: Equatable, Sendable {
     public let hasEpisodes: Bool
     public let waiting: Bool
+    /// Sent to a device that hasn't reported it yet: a spinner stands where Pause will.
+    public let starting: Bool
     public let itemID: String?
     public let picture: URLRequest?
     public let chapters: [Chapter]
@@ -36,9 +38,11 @@ public struct NowPlayingPresentation: Equatable, Sendable {
         chip: RemoteTarget? = nil, isMoving: Bool = false,
         picture: URLRequest? = nil, chapters: [Chapter] = [], pill: NowPlayingPill? = nil,
         version: CaptionFacts? = nil, menuHeader: String? = nil, audioIndex: Int? = nil, subtitleIndex: Int? = nil,
-        preferredLanguages: [String] = [], requestedTitle: String? = nil, waiting: Bool = false, hasEpisodes: Bool = false, watched: Bool? = nil
+        preferredLanguages: [String] = [], requestedTitle: String? = nil, waiting: Bool = false,
+        starting: Bool = false, runtime: Int64? = nil, hasEpisodes: Bool = false, watched: Bool? = nil
     ) {
         self.waiting = waiting
+        self.starting = starting
         deviceID = target.deviceID
         deviceName = DeviceSheetPresentation.name(for: chip ?? target, among: targets)
         glyph = DestinationPresentation.glyph(for: (chip ?? target).kind)
@@ -56,7 +60,7 @@ public struct NowPlayingPresentation: Equatable, Sendable {
             episodeNumber = nil
             episodeName = nil
         }
-        duration = item?.runTimeTicks
+        duration = item?.runTimeTicks ?? runtime
         self.position = position
         self.paused = paused
         self.playing = item != nil || (requestedTitle != nil && !waiting)
@@ -83,21 +87,28 @@ public struct NowPlayingPresentation: Equatable, Sendable {
 
     public var miniPlayerDetail: String { waiting ? "Waiting for \(deviceName)" : deviceName }
     public var miniPlayerAccessibilityLabel: String {
-        waiting ? "Waiting for \(deviceName), \(title)" : "\(deviceName), \(title). Now Playing"
+        if waiting { return "Waiting for \(deviceName), \(title)" }
+        return "\(deviceName), \(title). \(starting ? "Loading" : "Now Playing")"
     }
     public var cancelPlayLabel: String { "Cancel Play on \(deviceName)" }
 
     public static func miniPlayer(
-        playing: Self?, queued: QueuedPlay, starting: QueuedPlay.Request? = nil,
-        targets: [RememberedTargetEntry], at date: Date
+        playing: Self?, queued: QueuedPlay, starting: QueuedPlay.Request? = nil, picture: URLRequest? = nil,
+        issue: RemoteModel.Issue? = nil, targets: [RememberedTargetEntry], at date: Date
     ) -> Self? {
         let waiting = queued.expiresAt.map { date < $0 } == true
         guard let request = waiting ? queued.pending : starting,
             let target = targets.first(where: { $0.id == request.deviceID })?.target
         else { return playing }
-        return Self(target: target, targets: targets, position: request.startPositionTicks ?? request.item.resumeTicks,
-            paused: false, playing: false, volume: nil, controls: waiting ? [] : target.controls, step: 10, issue: nil,
-            requestedTitle: Self.titleLine(name: request.item.title, seriesName: request.item.representative.seriesName), waiting: waiting)
+        return Self(
+            target: target, targets: targets,
+            position: request.startPositionTicks ?? request.item.resumeTicks ?? (waiting ? nil : 0),
+            // Pause is a toggle to many devices: pressed before the title plays, it would hold it.
+            paused: false, playing: false, volume: nil, controls: waiting ? [] : target.controls.intersection([.stop]),
+            step: 10, issue: issue, picture: picture,
+            requestedTitle: Self.titleLine(
+                name: request.item.title, seriesName: request.item.representative.seriesName),
+            waiting: waiting, starting: !waiting, runtime: request.item.representative.runTimeTicks)
     }
 
     public static func titleLine(name: String?, seriesName: String?) -> String {

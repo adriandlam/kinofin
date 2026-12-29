@@ -106,14 +106,24 @@ import Testing
     }
 
     @Test func underWayIsWhatWasStartedTheLastWatchedFirst() throws {
-        func download(_ id: String, minutes: Int64, played: Bool = false, ago: TimeInterval) throws -> Download {
+        func download(
+            _ id: String, minutes: Int64, played: Bool = false, ago: TimeInterval, show: String? = nil
+        ) throws -> Download {
             var item = film(id)
             item.userData = UserData(playbackPositionTicks: minutes * 60 * PlaybackClock.tick, played: played, lastPlayedDate: .now - ago)
-            return Download(manifest: try saved(item).manifest, bytes: 1, state: .done)
+            var manifest = try saved(item).manifest
+            manifest.seriesID = show
+            return Download(manifest: manifest, bytes: 1, state: .done)
         }
         let all = [try download("old", minutes: 5, ago: 900), try download("seen", minutes: 0, played: true, ago: 5),
             try download("new", minutes: 9, ago: 60), try download("untouched", minutes: 0, ago: 0),
-            try download("again", minutes: 3, played: true, ago: 300)]
-        #expect(SavedFile.underWay(all) { store.item(for: $0.manifest) }.map(\.manifest.itemID) == ["new", "again", "old"])
+            try download("again", minutes: 3, played: true, ago: 300),
+            try download("e1", minutes: 8, ago: 800, show: "harbour"),
+            try download("e3", minutes: 2, ago: 200, show: "harbour"),
+            try download("other", minutes: 2, ago: 700, show: "lights"),
+        ]
+        #expect(
+            SavedFile.underWay(all) { store.item(for: $0.manifest) }.map(\.manifest.itemID)
+                == ["new", "e3", "again", "other", "old"], "one episode of a show")
     }
 }

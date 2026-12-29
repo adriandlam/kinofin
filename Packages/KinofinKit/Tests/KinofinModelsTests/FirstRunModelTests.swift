@@ -379,6 +379,22 @@ private struct Firewall: HTTPTransport {
     #expect(model.step == .username && !model.quickConnectAvailable)
 }
 
+/// Two taps opened the page twice: one Back took the code away, and the second page waited with none.
+@MainActor @Test func aDoubleTapOpensOnePage() async throws {
+    let folder = try scratchFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let app = makeApp(server(standardRoutes), folder: folder)
+    await app.start()
+    let model = try #require(app.firstRun)
+    model.go(to: .enterAddress)
+    model.address = "jellyfin.example.com"
+    await model.next()
+    model.go(to: .quickConnect)
+    model.go(to: .quickConnect)
+    model.back()
+    #expect(model.step == .username)
+}
+
 @MainActor @Test func backClearsQuickConnectCodeAndIgnoresLateSignIn() async throws {
     let folder = try scratchFolder()
     defer { try? FileManager.default.removeItem(at: folder) }

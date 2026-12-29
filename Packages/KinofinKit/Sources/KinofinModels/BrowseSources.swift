@@ -107,6 +107,8 @@ public enum BrowseSources {
             query.startIndex += page.sent
             if page.items.isEmpty || query.startIndex >= page.totalRecordCount { break }
             if items.count >= previewCount { break }
+            // The rest is mostly hidden: 3,000 such titles were 150 questions.
+            query.limit = 200
         }
         return items
     }

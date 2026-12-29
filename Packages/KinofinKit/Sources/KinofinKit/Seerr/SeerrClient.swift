@@ -414,7 +414,8 @@ public struct SeerrClient: Sendable {
         title.directors = crew.filter { $0.job == "Director" }.map(\.name)
         title.studios = Self.studios(type, companies: raw.productionCompanies?.map(\.name), networks: raw.networks?.map(\.name))
         title.ageRating = (type == .movie ? raw.releases : raw.contentRatings)?.rating(in: Locale.current.region?.identifier)
-        title.openRequests = (raw.mediaInfo?.requests ?? []).filter { [1, 2].contains($0.status) }
+        // 4 is one Radarr or Sonarr didn't take: Seerr refuses a second, so it has to be withdrawn to ask again.
+        title.openRequests = (raw.mediaInfo?.requests ?? []).filter { [1, 2, 4].contains($0.status) }
             .map { SeerrOpenRequest(id: $0.id, requestedBy: $0.requestedBy?.id) }
         title.writers = Array(crew.filter { ["Screenplay", "Writer"].contains($0.job ?? "") }.map(\.name).prefix(3))
         title.trailerURL = (raw.relatedVideos ?? []).filter { $0.type == "Trailer" }.lazy

@@ -202,14 +202,21 @@ struct PhonePlayerPanels: View {
             .contentShape(.rect)
         }.buttonStyle(TilePress()).contentShape(.hoverEffect, .rect(cornerRadius: Artwork.cornerRadius))
             .hoverEffect(.lift).accessibilityLabel(row.accessibilityLabel)
-        // The menu every episode has; Play and Play from Beginning stay in this player.
-        .itemMenu(MergedItem(id: episode.id, copies: [ItemCopy(serverID: model.copy.serverID, item: episode)]),
-            play: { _, _ in if !row.playing { model.session.play(episode) } },
-            playFromStart: { _ in
-                if row.playing { model.seek(to: 0); panel = nil } else { model.session.play(episode, fromStart: true) }
-            }, opensShow: false,
-            preview: ItemMenuPreview(request: row.picture, landscape: true,
-                title: row.title, detail: row.detail, hidden: row.hidden))
+            // The menu every episode has; Play and Play from Beginning stay in this player.
+            .itemMenu(
+                MergedItem(id: episode.id, copies: [ItemCopy(serverID: model.copy.serverID, item: episode)]),
+                play: { _, _ in if !row.playing { model.session.play(episode) } },
+                playFromStart: { _ in
+                    if row.playing {
+                        model.seek(to: 0)
+                        panel = nil
+                    } else {
+                        model.session.play(episode, fromStart: true)
+                    }
+                }, opensShow: false,
+                preview: ItemMenuPreview(
+                    request: row.picture, landscape: true,
+                    title: row.title, detail: row.detail, overview: row.menuSynopsis, hidden: row.hidden))
     }
     private func episodePicture(_ row: EpisodeRow) -> some View {
         PlayerStill(title: nil, request: row.picture).spoilerHidden(row.hidden)

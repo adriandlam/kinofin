@@ -115,6 +115,15 @@ public struct SeerrTitle: Codable, Identifiable, Hashable, Sendable {
         return copy
     }
 
+    /// The same title as `page` has it now: each quality and the seasons too, which Request's menu goes by.
+    public func standing(as page: SeerrTitle) -> SeerrTitle {
+        var copy = with(status: page.status, download: page.download)
+        (copy.hdStatus, copy.uhdStatus) = (page.hdStatus, page.uhdStatus)
+        (copy.requestedSeasons, copy.requestedSeasons4K) = (page.requestedSeasons, page.requestedSeasons4K)
+        copy.openRequests = page.openRequests
+        return copy
+    }
+
     public var id: String { "\(mediaType.rawValue)/\(tmdbID)" }
     public var posterURL: URL? { Self.image(posterPath, width: "w500") }
     public var backdropURL: URL? { Self.image(backdropPath, width: "w1280") }

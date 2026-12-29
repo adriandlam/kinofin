@@ -90,7 +90,8 @@ struct ItemMenuPreview: View {
     var title = ""
     var detail: String? = nil
     var overview: String? = nil
-    /// Hide Spoilers: the still under its blur and eye, as on the tile, and no synopsis.
+    /// Hide Spoilers: the still under its blur and eye, as on the tile, and no synopsis. Under a poster, `overview` "" does
+    /// the second alone.
     var hidden = false
     var store: DownloadStore? = nil
     var localItem: BaseItem? = nil

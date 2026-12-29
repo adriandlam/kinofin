@@ -139,11 +139,20 @@ Settings › Downloads can set a storage limit. Nothing is deleted for it. At th
 iPhone and iPad say that the limit is reached and don't add it; only the next episodes of a show you keep wait there.
 
 On the Mac, Open With in a title's menu hands it to another player. The address that player gets has your sign-in in it,
-so don't share it.
+so don't share it. A TV gets such an address through AirPlay, because it fetches the movie from your server itself. Use
+TVs you trust.
 
 Night Audio plays everything in stereo and evens out Dolby Digital sound. Volume Boost plays at 150% or 200%. Both are in
 Settings, under Playback on the Mac and Audio & Subtitles on iPhone and iPad. They play SDR titles with mpv; HDR titles
 and those the server converts don't change.
+
+## Playing on another device
+
+On iPhone and iPad, Play On at the top of Home lists the other devices your account is signed in on: Macs and iPads with
+Kinofin, and Jellyfin's own app on a TV or in a browser. The app has to be open there. What you play next starts on the
+device you choose, and the iPhone or iPad in your hand is its remote.
+
+A Mac or iPad can be chosen while Allow Other Devices to Control Kinofin is on in its settings.
 
 ## Command bar
 

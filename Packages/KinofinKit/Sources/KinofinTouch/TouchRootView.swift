@@ -43,79 +43,103 @@ public struct TouchRootView: View {
         return TouchShell(
             // The inspector shows what the mini player would; closing it brings the mini player back.
             hasMiniPlayer: hasMiniPlayer && !(inspector && nowPlaying != nil), people: people,
-            person: settings.presentation(version: "").person, settingsPage: AnyView(RemoteSettingsView()), homePage: AnyView(RemoteHomeView()),
+            person: settings.presentation(version: "").person, settingsPage: AnyView(RemoteSettingsView()),
+            homePage: AnyView(RemoteHomeView()),
             libraryPage: AnyView(RemoteLibraryView()),
             downloadsPage: AnyView(RemoteDownloadsView()), searchPage: AnyView(RemoteSearchView()),
             searchText: Bindable(search.search).text,
             hasSeerr: seerr.hasSeerr == true, hasTrakt: trakt.signedIn,
             hasLibraries: home.serverLibraries(visibility: browse.visibility).isOffered,
             libraryOrder: browse.sidebarOrder, hiddenLibraryRows: browse.hiddenSidebarRows,
-            deviceButton: AnyView(HomeDeviceButton())) {
-                ShellAccessory { nowPlaying = NowPlayingDevice(id: $0) }
+            deviceButton: AnyView(HomeDeviceButton())
+        ) {
+            ShellAccessory { nowPlaying = NowPlayingDevice(id: $0) }
+        }
+        .modifier(MiniPlayerWatch(shown: $hasMiniPlayer))
+        .sheet(item: Binding(get: { inspector ? nil : nowPlaying }, set: { if !showsInspector { nowPlaying = $0 } })) {
+            device in
+            RemoteNowPlayingView(deviceID: device.id)
+        }
+        .inspector(
+            isPresented: Binding(
+                get: { inspector && nowPlaying != nil }, set: { if inspector && !$0 { nowPlaying = nil } })
+        ) {
+            if let device = nowPlaying {
+                RemoteNowPlayingView(deviceID: device.id, close: { nowPlaying = nil })
+                    .inspectorColumnWidth(300)
+                    // Another device's Now Playing (a link, the Live Activity) while open: a new view, as its device is kept in state.
+                    .id(device.id)
             }
-            .modifier(MiniPlayerWatch(shown: $hasMiniPlayer))
-            .sheet(item: Binding(get: { inspector ? nil : nowPlaying }, set: { if !showsInspector { nowPlaying = $0 } })) { device in
-                RemoteNowPlayingView(deviceID: device.id)
+        }
+        .onChange(of: inspector, initial: true) { showsInspector = inspector }
+        .onChange(of: away.nowPlayingID, initial: true) { _, id in
+            if let id {
+                nowPlaying = NowPlayingDevice(id: id)
+                away.nowPlayingID = nil
             }
-            .inspector(isPresented: Binding(get: { inspector && nowPlaying != nil }, set: { if inspector && !$0 { nowPlaying = nil } })) {
-                if let device = nowPlaying {
-                    RemoteNowPlayingView(deviceID: device.id, close: { nowPlaying = nil })
-                        .inspectorColumnWidth(300)
-                        // Another device's Now Playing (a link, the Live Activity) while open: a new view, as its device is kept in state.
-                        .id(device.id)
+        }
+        .sheet(item: Binding(get: { away.item }, set: { away.item = $0 })) { item in
+            // Routed as a tap in the app routes it: a collection to its grid, an episode to its show.
+            NavigationStack {
+                LibraryDestinationView(destination: .item(item)).toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button(role: .close) { away.item = nil } }
                 }
             }
-            .onChange(of: inspector, initial: true) { showsInspector = inspector }
-            .onChange(of: away.nowPlayingID, initial: true) { _, id in
-                if let id { nowPlaying = NowPlayingDevice(id: id); away.nowPlayingID = nil }
+            .titleZoomScope()
+            .modifier(SignInAgain())
+            .watchedFailureAlert(home)
+        }
+        // Through the alert that a title can't play too: the page came back over it and closed both.
+        .onChange(of: playerCoverRequested || playback.problem != nil) { _, open in
+            if open {
+                (underPlayer, away.item) = (away.item, nil)
+                if !inspector { nowPlaying = nil }
+            } else if away.item == nil, underPlayer != nil {
+                // A page a link opened is back under the player, at once, as a page opened in the app never left.
+                var cut = Transaction()
+                cut.disablesAnimations = true
+                withTransaction(cut) { (away.item, underPlayer) = (underPlayer, nil) }
             }
-            .sheet(item: Binding(get: { away.item }, set: { away.item = $0 })) { item in
-                // Routed as a tap in the app routes it: a collection to its grid, an episode to its show.
-                NavigationStack { LibraryDestinationView(destination: .item(item)).toolbar { ToolbarItem(placement: .cancellationAction) { Button(role: .close) { away.item = nil } } } }
-                    .titleZoomScope()
-                    .modifier(SignInAgain())
-                    .watchedFailureAlert(home)
-            }
-            // Through the alert that a title can't play too: the page came back over it and closed both.
-            .onChange(of: playerCoverRequested || playback.problem != nil) { _, open in
-                if open {
-                    (underPlayer, away.item) = (away.item, nil)
-                    if !inspector { nowPlaying = nil }
-                } else if away.item == nil, underPlayer != nil {
-                    // A page a link opened is back under the player, at once, as a page opened in the app never left.
-                    var cut = Transaction()
-                    cut.disablesAnimations = true
-                    withTransaction(cut) { (away.item, underPlayer) = (underPlayer, nil) }
-                }
-            }
-            .watchedFailureAlert(home, active: playback.player == nil && playback.preparing == nil
-                && (inspector || nowPlaying == nil) && away.item == nil)
-            // A Play sent to another device that went nowhere: said here, as an idle device has no Now Playing to say it.
-            .alert(remote.playIssue?.title ?? "", isPresented: Binding(
-                get: { remote.playIssue != nil && playback.player == nil && (inspector || nowPlaying == nil) && away.item == nil },
-                set: { if !$0 { remote.dismissPlayIssue() } })) {
-                if let retry = remote.queuedPlayRetry { Button("Try Again", action: retry) }
-                Button(remote.queuedPlayRetry == nil ? "OK" : "Cancel", role: .cancel) {}
-            } message: { Text(remote.playIssue?.message ?? "") }
-            // Once when a move fails, not again when the issue clears; the player's Play On sheet leaves it to here.
-            .touchHaptic(.error, trigger: playback.moveIssue) { _, new in new != nil && scenePhase == .active }
-            // Said too: the line sits in the bar's accessory, where VoiceOver's focus never is.
-            .onChange(of: playback.moveIssue) { _, issue in
-                if let issue, scenePhase == .active { AccessibilityNotification.Announcement(issue).post() }
-            }
-            // A failed move is said for a while, not for the rest of the session: from when it can be read, as the iPhone
-            // may be locked.
-            .task(id: scenePhase == .active ? playback.moveIssue : nil) {
-                guard scenePhase == .active, playback.moveIssue != nil else { return }
-                do { try await Task.sleep(for: .seconds(6)) } catch { return }
-                playback.clearMoveIssue()
-            }
-            .touchHaptic(.error, trigger: remote.directResponseFailures) { _, _ in scenePhase == .active }
-            // A download the person starts, from a title, a tile or Download Seasons; never the keep rule's.
-            .touchHaptic(.impact(weight: .light), trigger: downloads.started)
-            // Mark as Watched or Unwatched, from a tile, a page or the remote: a soft tap as the check fades in.
-            .touchHaptic(.impact(flexibility: .soft), trigger: home.watchedFeedback)
-            .onChange(of: people) { _, _ in search.search.text = "" }
+        }
+        .watchedFailureAlert(
+            home,
+            active: playback.player == nil && playback.preparing == nil
+                && (inspector || nowPlaying == nil) && away.item == nil
+        )
+        // A Play sent to another device that went nowhere: said here, as an idle device has no Now Playing to say it.
+        .alert(
+            remote.playIssue?.title ?? "",
+            isPresented: Binding(
+                get: {
+                    remote.playIssue != nil && remote.playIssue?.deviceID != remote.onScreen && playback.player == nil
+                        && (inspector || nowPlaying == nil && remote.onScreen == nil) && away.item == nil
+                },
+                set: { if !$0 { remote.dismissPlayIssue() } })
+        ) {
+            if let retry = remote.queuedPlayRetry { Button("Try Again", action: retry) }
+            Button(remote.queuedPlayRetry == nil ? "OK" : "Cancel", role: .cancel) {}
+        } message: {
+            Text(remote.playIssue?.message ?? "")
+        }
+        // Once when a move fails, not again when the issue clears; the player's Play On sheet leaves it to here.
+        .touchHaptic(.error, trigger: playback.moveIssue) { _, new in new != nil && scenePhase == .active }
+        // Said too: the line sits in the bar's accessory, where VoiceOver's focus never is.
+        .onChange(of: playback.moveIssue) { _, issue in
+            if let issue, scenePhase == .active { AccessibilityNotification.Announcement(issue).post() }
+        }
+        // A failed move is said for a while, not for the rest of the session: from when it can be read, as the iPhone
+        // may be locked.
+        .task(id: scenePhase == .active ? playback.moveIssue : nil) {
+            guard scenePhase == .active, playback.moveIssue != nil else { return }
+            do { try await Task.sleep(for: .seconds(6)) } catch { return }
+            playback.clearMoveIssue()
+        }
+        .touchHaptic(.error, trigger: remote.directResponseFailures) { _, _ in scenePhase == .active }
+        // A download the person starts, from a title, a tile or Download Seasons; never the keep rule's.
+        .touchHaptic(.impact(weight: .light), trigger: downloads.started)
+        // Mark as Watched or Unwatched, from a tile, a page or the remote: a soft tap as the check fades in.
+        .touchHaptic(.impact(flexibility: .soft), trigger: home.watchedFeedback)
+        .onChange(of: people) { _, _ in search.search.text = "" }
     }
 
 
@@ -146,9 +170,7 @@ private struct ShellAccessory: View {
         if let issue = playback.moveIssue {
             Text(issue).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).padding(.horizontal)
         }
-        if let target = remote.destinationTarget, let item = remote.playingItems[target.id],
-            target.nowPlayingItem != nil
-        {
+        if let (target, item) = remote.handoff {
             // The mini player's words: the show, then the device.
             HandoffCard(
                 device: DeviceSheetPresentation.name(for: target, among: remote.targets),

@@ -170,9 +170,12 @@ struct PhoneDownloadsView<Model: DownloadListReading>: View {
     private func row(_ group: DownloadGroup, lined: Bool) -> some View {
         let done = group.downloads.filter { $0.state == .done }
         let caption = group.rowCaption(server: server(group.downloads[0]), rates: model.rates)
-        let watched = group.isShow ? done.allSatisfy { model.item($0)?.userData?.played == true }
+        let watched =
+            group.isShow
+            ? group.downloads.allSatisfy { model.item($0)?.userData?.played == true }
             : group.item.userData?.played == true
-        let label = DownloadRowLabel(title: group.title, caption: caption, item: group.item, store: model.store,
+        let label = DownloadRowLabel(
+            title: group.title, caption: caption, item: group.item, store: model.store,
             // No watched check in Edit, where it would read as a second selection circle.
             watched: !editing && !done.isEmpty && watched, progress: group.isShow ? 0 : DownloadRowLabel.resume(group.item),
             ringed: !editing && group.progress != nil, chevron: !editing && group.isShow, lined: lined)

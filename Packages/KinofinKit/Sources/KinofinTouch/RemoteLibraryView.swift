@@ -29,12 +29,17 @@ struct RemoteLibraryView: View {
             order: Binding(get: { preferences.sidebarOrder }, set: preferences.setSidebarOrder),
             hidden: Binding(get: { preferences.hiddenSidebarRows }, set: preferences.setHiddenSidebarRows),
             shelves: hasShelves ? AnyView(RemoteExploreView(part: .shelves, openPage: { explorePage = $0 })) : nil,
-            recentUnavailable: home.isOffline)
-            .pageRefreshable { await RemoteExploreView.load(library: library, home: home, force: true) }
-            .navigationDestination(item: $explorePage) { RemoteExploreView.destination($0) }
-            .navigationDestination(item: $next) { LibraryDestinationView(destination: $0.page, zoom: $0.zoom) }
-            .task { _ = await seerr.client() }
-            .task(id: library.revision) { await RemoteExploreView.load(library: library, home: home) }
+            recentUnavailable: home.isOffline
+        )
+        .pageRefreshable { await RemoteExploreView.load(library: library, home: home, force: true) }
+        .navigationDestination(item: $explorePage) { RemoteExploreView.destination($0) }
+        .navigationDestination(item: $next) { LibraryDestinationView(destination: $0.page, zoom: $0.zoom) }
+        .task { _ = await seerr.client() }
+        .task(id: library.revision) { await RemoteExploreView.load(library: library, home: home) }
+        .onChange(of: home.failingIDs) { old, _ in
+            guard home.isBack(after: old, among: library.servers) else { return }
+            Task { await RemoteExploreView.load(library: library, home: home) }
+        }
     }
 }
 
@@ -155,10 +160,20 @@ private struct RemoteLibraryGrid: View {
     @Environment(\.inFront) private var inFront
     var body: some View {
         let onlyDownloaded = home.onlyDownloaded(held, bare: model.isBare)
-        let values = LibraryGridPresentation(kind: model.kind, choice: model.choice, items: model.projectedItems(home.projectWatched, adding: home.titles.newFavorites,
-            downloaded: onlyDownloaded == true ? downloads.titles : nil, visibility: preferences.visibility), servers: library.servers,
-            down: home.failingIDs, loaded: model.loaded, failed: model.failed, partial: model.partial, saved: downloads.savedIDs,
-            onlyDownloaded: onlyDownloaded == true)
+        let items = model.projectedItems(
+            home.projectWatched, adding: home.titles.newFavorites,
+            downloaded: onlyDownloaded == true ? downloads.titles : nil, visibility: preferences.visibility)
+        // A library was just hidden: until what it holds is known its server shows nothing, which is no empty library.
+        let listing =
+            items.isEmpty
+            && library.servers.contains {
+                !home.failingIDs.contains($0.id) && !preferences.visibility.canShowTitles(of: $0.id)
+            }
+        let values = LibraryGridPresentation(
+            kind: model.kind, choice: model.choice, items: items, servers: library.servers,
+            down: home.failingIDs, loaded: model.loaded && !listing, failed: model.failed, partial: model.partial,
+            saved: downloads.savedIDs, onlyDownloaded: onlyDownloaded == true,
+            hidden: items.isEmpty && preferences.visibility.hidesAll(model.all))
         let downloadedOnly = home.isOffline && !model.isBare
             ? Binding(get: { onlyDownloaded == true }, set: { (held, showsAll) = ($0, !$0) }) : nil
         return LibraryGridScreen(values: values, targets: remote.devices.map(\.target),

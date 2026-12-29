@@ -27,7 +27,7 @@ You need a Jellyfin server running 10.10 or later. The automatic tests run again
 - Downloads, with a set number of unwatched episodes kept per show. iPhone, iPad and Mac play them offline, and iPhone and iPad can wait for Wi-Fi to fetch them.
 - Seerr requests, signed in with an account or an API key.
 - Trakt scrobbling, and your Trakt watchlist, lists and ratings. So far only invited people can sign in to Trakt.
-- Your iPhone as a remote for Kinofin on a Mac or iPad. Playback moves between devices through Jellyfin.
+- Your iPhone as a remote for Kinofin on a Mac or iPad, and for Jellyfin's own app on a TV or in a browser. Playback moves between devices through Jellyfin.
 - Skipping intros, credits and recaps when your server marks them, and trickplay thumbnails while you scrub.
 
 ## What it doesn't do

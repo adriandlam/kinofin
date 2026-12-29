@@ -621,11 +621,11 @@ private actor HomeFetchCount {
         #expect(await !brings(back: [two], away: ["s2"]))
         #expect(await !brings(back: [one, two], away: ["s1", "s2"]))
         #expect(await !brings(back: [unnamed, two], away: ["s2"]))
-        // A grid, Playlists, a playlist, Genres and Search on iPhone, whose views these tests don't build.
+        // A grid, Playlists, a playlist, Library, Genres and Search on iPhone, whose views these tests don't build.
         let pages = try lines(in: "../../Sources/KinofinTouch", skipping: nil) {
             $0.contains("home.isBack(after: old, among: ")
         }
-        #expect(pages.count == 5)
+        #expect(pages.count == 6)
         // A title's page goes by the new client alone: asked with the last one, it stayed grey.
         let title = try lines(in: "../../Sources/KinofinTouch", skipping: nil) {
             $0.contains(".task(id: [model.expiries, library.revision])")

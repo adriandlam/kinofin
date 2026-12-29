@@ -863,14 +863,26 @@ import UserNotifications
             add(items: plan.add, serverID: rule.serverID, ruleID: rule.id)
         }
     }
+    /// Where a title stands, into its download's details: `watched` when that is its end. While it plays this is all, and
+    /// the lists show it once the player has closed.
+    @discardableResult func keepPlace(
+        copy: PlayableCopy, user: String?, ticks: Int64, runtime: Int64, credits: Int64?
+    ) -> (download: Download, watched: Bool)? {
+        let id = Download.id(serverID: copy.serverID, itemID: copy.itemID)
+        guard let download = downloads.first(where: { $0.id == id && owns($0, userID: user) }) else { return nil }
+        let file = SavedFile(store: store, manifest: download.manifest)
+        return file.saveStop(at: ticks, runtime: runtime, credits: credits).map { (download, $0) }
+    }
     /// `user`: who pressed Play, no longer the one in use when Switch User closed the player. `report`: the player's
     /// last, which may still be on its way.
     public func playbackClosed(copy: PlayableCopy, user: String?, ticks: Int64, runtime: Int64, credits: Int64?,
         report: Task<Void, Never>? = nil) async {
-        let id = Download.id(serverID: copy.serverID, itemID: copy.itemID)
-        guard let download = downloads.first(where: { $0.id == id && owns($0, userID: user) }),
-            let watched = SavedFile(store: store, manifest: download.manifest).saveStop(at: ticks, runtime: runtime, credits: credits)
-        else { refillLater(); return }
+        let kept = keepPlace(copy: copy, user: user, ticks: ticks, runtime: runtime, credits: credits)
+        guard let (download, watched) = kept else {
+            refillLater()
+            return
+        }
+        let id = download.id
         let item = store.item(for: download.manifest)
         if watched {
             let mine = user.map { "\($0)/\(id)" } ?? id

@@ -65,7 +65,9 @@ struct LibraryPlaylistScreen: View {
             ContentUnavailableView("Nothing in This Playlist", systemImage: "list.and.film",
                 description: Text(EmptyStateWords.playlist)).listRowSeparator(.hidden)
         } else {
-            let hidden = values.spoilerRows(on: hideSpoilers, known: home?.snapshot?.continueWatching ?? [])
+            let known = home?.snapshot?.continueWatching ?? []
+            let hidden = values.spoilerRows(on: hideSpoilers, known: known)
+            let ahead = values.rowsAhead(on: hideSpoilers, known: known)
             ForEach(values.rows) { row in
                 // Not a Label: its icon slot is a symbol's width, so a still in it ran out past the row's inset.
                 Button { open(row.entry.item) } label: {
@@ -98,9 +100,15 @@ struct LibraryPlaylistScreen: View {
                     .offset(x: rowOffset?(row) ?? 0)
                 }
                 .foregroundStyle(.primary)
-                .accessibilityElement(children: .ignore).accessibilityLabel(row.accessibilityLabel).accessibilityAddTraits(.isButton)
-                .itemMenu(row.entry.item, targets: targets, play: playItem, open: open, removeFromPlaylist: { await removeReporting(row.entry) },
-                    preview: ItemMenuPreview(request: row.picture, landscape: true, title: row.title, hidden: hidden.contains(row.id)))
+                .accessibilityElement(children: .ignore).accessibilityLabel(row.accessibilityLabel)
+                .accessibilityAddTraits(.isButton)
+                .itemMenu(
+                    row.entry.item, targets: targets, play: playItem, open: open,
+                    removeFromPlaylist: { await removeReporting(row.entry) },
+                    preview: ItemMenuPreview(
+                        request: row.picture, landscape: true, title: row.title,
+                        overview: ahead.contains(row.id) ? "" : nil, hidden: hidden.contains(row.id))
+                )
                 // The list's own gesture for the row's one destructive action; VoiceOver offers it as an action too.
                 // Not the destructive role, which would take the row away before the question is answered.
                 .swipeActions(edge: .trailing) {

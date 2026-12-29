@@ -8,7 +8,9 @@ import Testing
         let date = Date(timeIntervalSince1970: 1_800_000_000)
         let target = RemoteTarget(name: "Living Room", deviceID: "tv", kind: .tv, sessions: [])
         let targets = RememberedTargets.join([], live: [target])
-        let item = MergedItem(id: "film", copies: [ItemCopy(serverID: "s", item: BaseItem(id: "film", name: "Night Ferry", serverID: "s", type: "Movie"))])
+        var film = BaseItem(id: "film", name: "Night Ferry", serverID: "s", type: "Movie")
+        film.runTimeTicks = 6_000
+        let item = MergedItem(id: "film", copies: [ItemCopy(serverID: "s", item: film)])
         var queued = QueuedPlay()
         let request = QueuedPlay.Request(deviceID: "tv", item: item)
         queued.enqueue(request, now: date)
@@ -23,6 +25,9 @@ import Testing
         #expect(NowPlayingPresentation.miniPlayer(playing: playing, queued: QueuedPlay(), targets: targets, at: date) == playing)
         let started = try #require(NowPlayingPresentation.miniPlayer(playing: nil, queued: QueuedPlay(), starting: request, targets: targets, at: date))
         #expect(!started.waiting && started.title == value.title && started.miniPlayerDetail == "Living Room")
+        #expect(started.starting && !value.starting && !playing.starting)
+        #expect(started.position == 0 && started.duration == 6_000)
+        #expect(started.miniPlayerAccessibilityLabel == "Living Room, Night Ferry. Loading")
     }
     @Test(arguments: [false, true]) func waitingAndPlayingHaveTheSameFirstLineForFilmsAndEpisodes(episode: Bool) throws {
         let date = Date(timeIntervalSince1970: 0)

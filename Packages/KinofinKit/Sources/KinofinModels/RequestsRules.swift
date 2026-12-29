@@ -147,15 +147,18 @@ public enum RequestsRules {
             }
             for await (index, found) in group {
                 pages[index] = found
-                guard next < unique.count else { continue }
                 let following = next
-                group.addTask { (following, await page(unique[following])) }
+                guard next < unique.count,
+                    group.addTaskUnlessCancelled(operation: { (following, await page(unique[following])) })
+                else { continue }
                 next += 1
             }
             return pages
         }
         // A page that failed is asked for once more, after the others.
-        for index in unique.indices where pages[index] == nil { pages[index] = await page(unique[index]) }
+        for index in unique.indices where pages[index] == nil && !Task.isCancelled {
+            pages[index] = await page(unique[index])
+        }
         let held = Dictionary(known.map { ("\($0.mediaType.rawValue)/\($0.tmdbID)", $0) }) { first, _ in first }
         var missing = 0
         let titles: [SeerrTitle] = unique.indices.compactMap { index in

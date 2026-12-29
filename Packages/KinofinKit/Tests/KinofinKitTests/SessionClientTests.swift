@@ -146,7 +146,7 @@ private func title() -> MergedItem {
         #expect(route.destination.serverID == "edinburgh")
         #expect(route.play.itemID == "edinburgh-item" && route.play.mediaSourceID == "1080-hdr")
         #expect(SessionClient.playRoute(to: target, item: item, unreachable: ["edinburgh"])?.destination.serverID == "bristol")
-        target.sessions[1].session.capabilities = .init(supportedCommands: ["PlayState"])
+        target.sessions[1].session.playableMediaTypes = ["Audio"]
         #expect(SessionClient.playRoute(to: target, item: item, unreachable: [])?.destination.serverID == "bristol")
         target.sessions.removeLast()
         #expect(SessionClient.playRoute(to: target, item: item, unreachable: [])?.destination.serverID == "bristol")
@@ -183,13 +183,34 @@ private func title() -> MergedItem {
         #expect(SessionClient.commandRoute(to: idle, control: .audio, unreachable: []) == nil)
     }
 
+    /// The lists are what each app sends (SocketHandler.kt, dashboard.js and playon_service.dart, read 2026-12-28).
+    @Test func jellyfinsOwnAppsArePlayedOnAndPausedThoughTheyDontListIt() {
+        func controls(_ types: [String]?, _ commands: [String], canSeek: Bool = true) -> Set<TargetControl> {
+            let session = RemoteSessionInfo(
+                id: "s", userID: "u1", deviceID: "d", deviceName: "Living Room", client: "Jellyfin Android TV",
+                playableMediaTypes: types, supportedCommands: commands, playState: RemotePlayState(canSeek: canSeek))
+            return SessionClient.controls(for: session)
+        }
+        let transport: Set<TargetControl> = [.playPause, .nextTrack, .previousTrack, .stop, .seek]
+        let androidTV = ["DisplayContent", "SetSubtitleStreamIndex", "SetAudioStreamIndex", "DisplayMessage"]
+        let onTV: Set<TargetControl> = [.play, .audio, .subtitle, .displayContent, .displayMessage]
+        #expect(controls(["Video", "Audio"], androidTV) == transport.union(onTV))
+        #expect(controls(["Video", "Audio"], androidTV, canSeek: false).isDisjoint(with: [.seek, .volume]))
+        let web = ["ToggleMute", "SetVolume", "SetAudioStreamIndex", "SetSubtitleStreamIndex", "PlayMediaSource"]
+        let onWeb: Set<TargetControl> = [.play, .audio, .subtitle, .volume, .toggleMute]
+        #expect(controls(["Audio", "Video"], web) == transport.union(onWeb))
+        let finamp = controls(["Audio"], ["Play", "PlayState", "SetVolume"])
+        #expect(finamp == transport.union([.volume]), "it plays music only")
+        for unsaid in [nil, []] as [[String]?] { #expect(controls(unsaid, []) == transport.union([.play])) }
+    }
+
     @Test func onlyAdvertisedControlsAreOfferedAndSeekingAlsoNeedsCanSeek() throws {
         var target = try mac()
         #expect(target.controls == Set(TargetControl.allCases))
         let tv = try #require(SessionClient.merge(try servers(), deviceID: "phone-1").first { $0.kind == .tv })
         #expect(tv.controls == [.play, .playPause, .nextTrack, .previousTrack, .stop, .displayContent])
         target.sessions[1].session.capabilities = nil
-        #expect(target.controls.isEmpty)
+        #expect(target.controls == [.play, .playPause, .nextTrack, .previousTrack, .stop, .seek])
         target.sessions[0].session.capabilities = .init(supportedCommands: ["ToggleMute"])
         #expect(SessionClient.commandRoute(to: target, control: .volume, unreachable: []) == nil)
         var session = target.sessions[0].session

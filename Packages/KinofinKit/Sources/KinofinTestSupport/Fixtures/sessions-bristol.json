@@ -16,8 +16,8 @@
   {
     "Id": "22222222222222222222222222222222",
     "UserId": "u1", "DeviceId": "web-1", "DeviceName": "Safari on MacBook", "Client": "Jellyfin Web",
-    "SupportsRemoteControl": true,
-    "Capabilities": {"SupportedCommands": ["Play", "PlayState"]}
+    "SupportsRemoteControl": true, "PlayableMediaTypes": ["Audio", "Video"],
+    "Capabilities": {"SupportedCommands": ["MoveUp", "MoveDown", "MoveLeft", "MoveRight", "PageUp", "PageDown", "PreviousLetter", "NextLetter", "ToggleOsd", "ToggleContextMenu", "Select", "Back", "SendKey", "SendString", "GoHome", "GoToSettings", "VolumeUp", "VolumeDown", "Mute", "Unmute", "ToggleMute", "SetVolume", "SetAudioStreamIndex", "SetSubtitleStreamIndex", "DisplayContent", "GoToSearch", "DisplayMessage", "SetRepeatMode", "SetShuffleQueue", "ChannelUp", "ChannelDown", "PlayMediaSource", "PlayTrailers"]}
   },
   {
     "Id": "33333333333333333333333333333333",

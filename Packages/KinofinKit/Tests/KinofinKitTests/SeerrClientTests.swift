@@ -252,13 +252,19 @@ private func services(permissions: Int, failing: String? = nil) -> FakeTransport
     #expect(title.status == .requested && title.hdStatus == .requested && title.uhdStatus == .notRequested)
 }
 
-/// Cancel Request's candidates: open requests (pending, approved) with who made them, never a declined or finished one.
+/// Cancel Request's candidates: open requests (pending, approved, and one Radarr or Sonarr didn't take) with who made
+/// them, never a declined or finished one.
 /// A partly available season (4) can't be asked for again, as an available one (5) can't.
 @Test func openRequestsKeepTheirMakerAndPartlyAvailableSeasonsAreTaken() async throws {
-    let body = #"{"id":887,"name":"Harbour Lights","mediaInfo":{"status":4,"seasons":[{"seasonNumber":1,"status":5},{"seasonNumber":2,"status":4},{"seasonNumber":3,"status":2}],"requests":[{"id":1,"status":1,"requestedBy":{"id":9}},{"id":2,"status":2,"requestedBy":{"id":4}},{"id":3,"status":3,"requestedBy":{"id":9}},{"id":4,"status":5,"requestedBy":{"id":9}}]}}"#
+    let body = #"""
+        {"id":887,"name":"Harbour Lights","mediaInfo":{"status":4,"seasons":[{"seasonNumber":1,"status":5},
+        {"seasonNumber":2,"status":4},{"seasonNumber":3,"status":2}],"requests":[{"id":1,"status":1,"requestedBy":{"id":9}},
+        {"id":2,"status":2,"requestedBy":{"id":4}},{"id":3,"status":3,"requestedBy":{"id":9}},
+        {"id":4,"status":5,"requestedBy":{"id":9}},{"id":5,"status":4,"requestedBy":{"id":9}}]}}
+        """#
     let show = try await seerr(FakeTransport { _ in (200, Data(body.utf8)) }).title(.tv, tmdbID: 887)
-    #expect(show.openRequests == [SeerrOpenRequest(id: 1, requestedBy: 9), SeerrOpenRequest(id: 2, requestedBy: 4)])
-    #expect(show.requestIDs == [1, 2, 3, 4])
+    #expect(show.openRequests?.map(\.id) == [1, 2, 5] && show.openRequests?.map(\.requestedBy) == [9, 4, 9])
+    #expect(show.requestIDs == [1, 2, 3, 4, 5])
     #expect(show.librarySeasons == [1, 2] && show.requestedSeasons == [3])
 }
 

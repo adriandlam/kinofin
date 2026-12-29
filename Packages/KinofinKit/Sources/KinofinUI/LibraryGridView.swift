@@ -218,7 +218,7 @@ struct LibraryGridView: View {
             }
             .centeredInPage(taken: Self.taken)
         } else if model.loaded, items.isEmpty {
-            let words = Self.emptyWords(model)
+            let words = Self.emptyWords(model, hidden: library.visibility.hidesAll(model.all))
             ContentUnavailableView(words.title, systemImage: Self.emptySymbol(model), description: words.detail.map(Text.init))
                 .centeredInPage(taken: Self.taken)
         } else {
@@ -275,9 +275,9 @@ struct LibraryGridView: View {
 
     /// The first screen of each cut the filter isn't on: what its next click shows. Their posters are fetched while
     /// the page is up, so the click shows posters and not their grey for a second. `everything`: the grid's whole
-    /// list, whatever its filter.
+    /// list, whatever its filter. None where there is no filter to click: Favorites, Collections, a folder.
     static func otherFirstScreens(_ model: LibraryGridModel, in everything: [MergedItem]) -> [MergedItem] {
-        if case .favorites = model.kind { return [] }
+        guard model.kind != .favorites, GridRules.hasFilter(model.kind) else { return [] }
         let (kind, choice) = (model.kind, model.choice)
         return ItemFilter.allCases.filter { $0 != choice.filter }.flatMap { other in
             everything.lazy.filter {
@@ -303,8 +303,9 @@ struct LibraryGridView: View {
 
     /// The iPhone's words for a grid with nothing in it.
     /// The second line only where it is true here: the filter is on the title line, not in the sort menu.
-    static func emptyWords(_ model: LibraryGridModel) -> (title: String, detail: String?) {
-        let page = LibraryGridPresentation(kind: model.kind, choice: model.choice, items: [], servers: [], down: [])
+    static func emptyWords(_ model: LibraryGridModel, hidden: Bool = false) -> (title: String, detail: String?) {
+        let page = LibraryGridPresentation(
+            kind: model.kind, choice: model.choice, items: [], servers: [], down: [], hidden: hidden)
         return (page.emptyTitle, page.isFavorites || page.choice.filter != .all ? nil : page.emptyDetail)
     }
 

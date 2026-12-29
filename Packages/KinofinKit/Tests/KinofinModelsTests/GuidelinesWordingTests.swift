@@ -94,6 +94,20 @@ private func shelfItem(_ name: String, type: String = "Movie", year: Int = 2026)
         #expect(favorites.emptyDetail.contains("heart"))
         let server = LibraryGridPresentation(kind: .collections, choice: GridChoice(availableOn: "bristol"), items: [], servers: [], down: [])
         #expect(server.emptyDetail == "Choose All Servers from the sort menu.")
+        let hidden = LibraryGridPresentation(
+            kind: .shows, choice: GridChoice(), items: [], servers: [], down: [], hidden: true)
+        #expect(hidden.emptyDetail == "Their library is hidden in Settings.")
+        // A favorite show in a hidden library says nothing of movies.
+        let movies = LibraryGridPresentation(
+            kind: .favorites, choice: GridChoice(favoriteFilter: .movies), items: [], servers: [], down: [],
+            hidden: true)
+        #expect(movies.emptyDetail == favorites.emptyDetail)
+        let library = LibraryID(server: "bristol", item: "shows")
+        let show = MergedItem(
+            serverID: "bristol", item: BaseItem(id: "lights", name: "Lights", serverID: "bristol", type: "Series"))
+        #expect(LibraryVisibility(hidden: [library], members: [library: ["lights"]]).hidesAll([show]))
+        #expect(!LibraryVisibility(hidden: [library], members: [library: []]).hidesAll([show]))
+        #expect(!LibraryVisibility(hidden: [library]).hidesAll([show]), "not known yet")
     }
 
     @Test func alertTitlesAreTitleCaseFragmentsWithAMessage() {

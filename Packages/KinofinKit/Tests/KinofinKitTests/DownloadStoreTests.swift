@@ -333,6 +333,115 @@ private final class BusyServer: HTTPTransport {
     #expect(try saved() == ["2.eng.srt", "3.eng.srt", "4.spa.srt"])
 }
 
+/// A film that only mpv plays has its picture subtitles inside, where mpv reads them. A copy that AVPlayer opens needs
+/// each as a file, as does one that is a file of its own on the server.
+@Test(arguments: [("mkv", nil), ("mp4", nil), ("mp4", 4_000_000)] as [(String, Int?)])
+func pictureSubtitlesInsideAnMKVAreNotFetchedToo(container: String, convertedBitrate: Int?) async throws {
+    let s = store()
+    defer { try? FileManager.default.removeItem(at: s.root) }
+    var m = DownloadManifest(itemID: "e1", serverID: "s1", sourceID: "e1-src", container: container, total: 10)
+    m.convertedBitrate = convertedBitrate
+    try s.create(m)
+    var film = BaseItem(id: "e1", name: "The Lamp Room", serverID: "s1", type: "Movie")
+    let tracks = [(0, "PGSSUB", true), (3, "PGSSUB", false), (4, "PGSSUB", false), (5, "subrip", false)]
+    film.mediaSources = [
+        MediaSource(
+            id: "e1-src", container: "mkv",
+            mediaStreams: tracks.map { index, codec, isExternal in
+                var track = MediaStream(type: .subtitle, index: index, codec: codec, language: "eng")
+                track.isExternal = isExternal
+                return track
+            })
+    ]
+    let page = try JellyfinJSON.encoder.encode(film)
+    let transport = FakeTransport { request in
+        let path = request.url?.path ?? ""
+        if path == "/Items/e1" { return (200, page) }
+        return path.contains("/Subtitles/") ? (200, Data("1\n".utf8)) : (404, Data())
+    }
+    let client = JellyfinClient(
+        baseURL: URL(string: "https://jellyfin.example.com")!,
+        identity: ClientIdentity(deviceID: "D", deviceName: "Phone"), token: "T", userID: "u1", transport: transport)
+    #expect(await s.saveSidecars(m, client: client, includeEmbeddedSubtitles: true) { _, _ in [] })
+    let asked = transport.requests.compactMap(\.url).filter { $0.path.contains("/Subtitles/") }
+    #expect(asked.count { $0.pathExtension == "sup" } == (container == "mkv" ? 1 : 3))
+    let saved = try FileManager.default.contentsOfDirectory(atPath: s.folder(m).appending(path: "subs").path).sorted()
+    let inside = container == "mkv" ? [] : ["3.eng.sup", "4.eng.sup"]
+    #expect(saved == ["0.eng.sup"] + inside + ["5.eng.srt"])
+}
+
+/// Left inside the film, they are still found by their number when the server counts all tracks anew for a subtitle file
+/// it has gained, which comes to the download as well.
+@Test func aPictureSubtitleInsideTheFilmIsFoundOnceTheServerNumbersAnew() async throws {
+    let s = store()
+    defer { try? FileManager.default.removeItem(at: s.root) }
+    let m = manifest("e1")
+    try s.create(m)
+    func film(_ added: [MediaStream]) throws -> Data {
+        var film = BaseItem(id: "e1", name: "The Lamp Room", serverID: "s1", type: "Movie")
+        let inside = [("Video", "hevc"), ("Audio", "dts"), ("Subtitle", "PGSSUB"), ("Subtitle", "PGSSUB")]
+        let tracks = inside.enumerated().map { place, track in
+            var stream = MediaStream(
+                type: .init(rawValue: track.0), index: added.count + place, codec: track.1, language: "eng")
+            stream.isExternal = false
+            return stream
+        }
+        film.mediaSources = [MediaSource(id: "e1-src", container: "mkv", mediaStreams: added + tracks)]
+        return try JellyfinJSON.encoder.encode(film)
+    }
+    let served = Locked(try film([]))
+    let transport = FakeTransport { request in
+        let path = request.url?.path ?? ""
+        if path == "/Items/e1" { return (200, served.value) }
+        return path.contains("/Subtitles/") ? (200, Data("1\n".utf8)) : (404, Data())
+    }
+    let client = JellyfinClient(
+        baseURL: URL(string: "https://jellyfin.example.com")!,
+        identity: ClientIdentity(deviceID: "D", deviceName: "Phone"), token: "T", userID: "u1", transport: transport)
+    func found(_ index: Int) throws -> Int? {
+        let inFile = #"""
+            [{"id":1,"type":"sub","lang":"eng","ff-index":2}, {"id":2,"type":"sub","lang":"eng","ff-index":3}]
+            """#
+        return MPVTrack.subtitleID(
+            for: index, streams: try #require(s.item(for: m)?.mediaSources?.first?.mediaStreams), sidecars: [:],
+            in: try JSONDecoder().decode([MPVTrack].self, from: Data(inFile.utf8)))
+    }
+    await s.saveSidecars(m, client: client, includeEmbeddedSubtitles: true) { _, _ in [] }
+    #expect(try found(2) == 1 && found(3) == 2)
+
+    var added = MediaStream(type: .subtitle, index: 0, codec: "subrip", language: "fre")
+    added.isExternal = true
+    served.value = try film([added])
+    await s.saveSidecars(m, client: client, includeEmbeddedSubtitles: true, keepSaved: true) { _, _ in [] }
+    #expect(try found(3) == 1 && found(4) == 2)
+    let saved = try FileManager.default.contentsOfDirectory(atPath: s.folder(m).appending(path: "subs").path)
+    #expect(saved == ["0.fre.srt"])
+}
+
+/// The server's file replaced by one without its picture subtitles: the download is still the old file and has them.
+@Test func aFilmReplacedOnTheServerKeepsItsOwnTracksHere() async throws {
+    let s = store()
+    defer { try? FileManager.default.removeItem(at: s.root) }
+    let m = manifest("e1")
+    try s.create(m)
+    func film(_ codecs: [(StreamKind, String)]) throws -> Data {
+        var film = BaseItem(id: "e1", name: "The Lamp Room", serverID: "s1", type: "Movie")
+        let tracks = codecs.enumerated().map { MediaStream(type: $1.0, index: $0, codec: $1.1, language: "eng") }
+        film.mediaSources = [MediaSource(id: "e1-src", container: "mkv", mediaStreams: tracks)]
+        return try JellyfinJSON.encoder.encode(film)
+    }
+    let served = Locked(try film([(.video, "hevc"), (.audio, "dts"), (.subtitle, "PGSSUB")]))
+    let transport = FakeTransport { $0.url?.path == "/Items/e1" ? (200, served.value) : (404, Data()) }
+    let client = JellyfinClient(
+        baseURL: URL(string: "https://jellyfin.example.com")!,
+        identity: ClientIdentity(deviceID: "D", deviceName: "Phone"), token: "T", userID: "u1", transport: transport)
+    func codecs() -> [String?] { s.item(for: m)?.mediaSources?.first?.mediaStreams.map(\.codec) ?? [] }
+    await s.saveSidecars(m, client: client, includeEmbeddedSubtitles: true) { _, _ in [] }
+    served.value = try film([(.video, "hevc"), (.audio, "aac")])
+    await s.saveSidecars(m, client: client, includeEmbeddedSubtitles: true, keepSaved: true) { _, _ in [] }
+    #expect(codecs() == ["hevc", "dts", "PGSSUB"])
+}
+
 /// A subtitle keeps its own format: Jellyfin's codec names become the file's extension.
 @Test func subtitleKeepsItsFormat() {
     #expect(DownloadStore.subtitleExtension("subrip") == "srt")

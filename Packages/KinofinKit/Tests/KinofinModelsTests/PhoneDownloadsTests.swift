@@ -387,6 +387,37 @@ import Testing
         #expect(playback.player?.localManifest != nil && playback.player?.time == 1_195)
         await playback.close()
     }
+    /// Paused at home and never closed: iOS ends the app overnight, and on the plane the film goes on where it was. Only
+    /// what the server didn't take was written down here.
+    @Test func aDownloadKeepsItsPlaceUnderAPlayerThatWasNeverClosed() async throws {
+        let store = store()
+        var manifest = DownloadManifest(itemID: "s4e7", serverID: "s", sourceID: "s4e7", container: "mp4", total: 1)
+        manifest.ownerUserID = "u"
+        try store.create(manifest)
+        try Data([1]).write(to: store.partURL(manifest))
+        try store.finish(manifest)
+        store.saveItem(episode(7), for: manifest)
+        let server = SignedInServer(id: "s", name: "Home", client: client())
+        let playback = TouchPlayback()
+        let downloads = model(store: store)
+        downloads.servers = [server]
+        playback.downloads = downloads
+        await playback.play(
+            try #require(downloads.merged(downloads.downloads[0])), explicit: nil,
+            start: .resume(2_400 * PlaybackClock.tick), servers: [server], down: [],
+            display: .init(supportsHDR: true, maxHeight: 2160), preferDownload: true)
+        let reporter = try #require(playback.player).reporter
+        reporter.begin(
+            session: "one", decision: .localFile(try store.fileURL(manifest)), engine: .avPlayer, streams: [],
+            position: 0, playing: true)
+        await reporter.announce()
+        // In the credits, before 90%: the server has a place there, and calls nothing watched.
+        playback.player?.session.use([MediaSegment(kind: .outro, start: 2_350, end: 2_800)])
+        await reporter.progress()
+        #expect(store.item(for: manifest)?.userData?.playbackPositionTicks == 2_395 * PlaybackClock.tick)
+        #expect(store.item(for: manifest)?.userData?.played != true)
+        await playback.close()
+    }
     /// Watched further from another server that has the film, it goes on there too: its own server only knows the older place.
     @Test func aDownloadGoesOnWhereItWasLeftOnAnotherServer() async throws {
         let store = store(); var item = episode(7)

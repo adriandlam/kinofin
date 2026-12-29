@@ -6,7 +6,7 @@ import Testing
 private func entry(
     _ id: String = "device", name: String = "Den", kind: RemoteTarget.Kind = .mac,
     open: Bool = true, item: RemoteNowPlayingItem? = nil, client: String = "Kinofin", deviceName: String? = nil,
-    serverID: String = "server", supportedCommands: [String] = []
+    serverID: String = "server", plays: [String] = ["Video"], supportedCommands: [String] = []
 ) -> RememberedTargetEntry {
     if !open {
         return RememberedTargets.join([
@@ -14,7 +14,8 @@ private func entry(
         ], live: [])[0]
     }
     let session = RemoteSessionInfo(
-        id: "session-\(id)", userID: "owner", deviceID: id, deviceName: deviceName ?? name, client: client, supportedCommands: supportedCommands, nowPlayingItem: item)
+        id: "session-\(id)", userID: "owner", deviceID: id, deviceName: deviceName ?? name, client: client,
+        playableMediaTypes: plays, supportedCommands: supportedCommands, nowPlayingItem: item)
     let target = RemoteTarget(name: name, deviceID: id, kind: kind, sessions: [TargetSession(serverID: serverID, session: session)])
     return RememberedTargets.join([], live: [target])[0]
 }
@@ -24,12 +25,14 @@ private func entry(
         let mac = entry("mac", name: "Living Room", supportedCommands: ["Play"])
         let tv = entry("tv", name: "Living Room", kind: .tv, open: false)
         let web = entry("web", name: "Kitchen", kind: .other, client: "Jellyfin Web")
-        let rows = DeviceSheetPresentation.moveRows(targets: [mac, tv, web], item: nil, serverName: "Home")
-        #expect(rows.map(\.name) == ["Living Room, Mac", "Living Room, Apple TV", "Kitchen"])
-        #expect(rows.map(\.glyph) == ["desktopcomputer", "appletv", "tv"])
-        #expect(rows.map(\.isOtherPlayer) == [false, false, true])
-        #expect(rows.map(\.isEnabled) == [true, false, false])
-        #expect(rows.map(\.status) == ["Idle", "Kinofin isn’t open", "Can’t start playback on this device"])
+        let music = entry("music", name: "Study", kind: .other, client: "Finamp", plays: ["Audio"])
+        let rows = DeviceSheetPresentation.moveRows(targets: [mac, tv, web, music], item: nil, serverName: "Home")
+        #expect(rows.map(\.name) == ["Living Room, Mac", "Living Room, Apple TV", "Kitchen", "Study"])
+        #expect(rows.map(\.glyph) == ["desktopcomputer", "appletv", "tv", "tv"])
+        #expect(rows.map(\.isOtherPlayer) == [false, false, true, true])
+        #expect(rows.map(\.isEnabled) == [true, false, true, false])
+        let status = ["Idle", "Kinofin isn’t open", "Jellyfin Web, idle", "Can’t start playback on this device"]
+        #expect(rows.map(\.status) == status)
         #expect(DeviceSheetPresentation.moveRows(targets: [], item: nil, serverName: "Home").isEmpty)
     }
 
@@ -206,10 +209,10 @@ private func entry(
         #expect(!row.isEnabled && row.status == "Kinofin isn’t open")
     }
 
-    /// A player that takes orders but not titles can't be chosen, with nothing playing too.
+    /// A music player can't be chosen, with nothing playing too.
     @Test func aPlayerThatCantBeSentTitlesCantBeChosen() {
-        let web = entry("web", kind: .other, client: "Jellyfin Web", supportedCommands: ["PlayState"])
-        let row = DeviceSheetPresentation.rows(targets: [web], destination: .phone, idiom: .phone)[1]
+        let music = entry("music", kind: .other, client: "Finamp", plays: ["Audio"], supportedCommands: ["Play"])
+        let row = DeviceSheetPresentation.rows(targets: [music], destination: .phone, idiom: .phone)[1]
         #expect(!row.isEnabled && row.status == "Can’t start playback on this device")
     }
 
@@ -222,7 +225,7 @@ private func entry(
         let elsewhere = entry("ipad", kind: .iPad, serverID: "other-server", supportedCommands: ["Play"])
         #expect(DeviceSheetPresentation.routeProblem(elsewhere.target, item: item, unreachable: [], serverName: "Bristol")
             == "Not signed in to Bristol")
-        let noPlay = entry("ipad", kind: .iPad)
+        let noPlay = entry("ipad", kind: .iPad, plays: ["Audio"])
         #expect(DeviceSheetPresentation.routeProblem(noPlay.target, item: item, unreachable: [], serverName: "Bristol")
             == "Can’t start playback on this device")
         // Another player is sent a copy's own source, which this title's copy doesn't have.

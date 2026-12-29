@@ -897,6 +897,10 @@ private func gridServer(_ id: String, items: [BaseItem]? = nil) -> SignedInServe
         // Without Home, the playlist's own first unwatched is where you are.
         #expect(values.spoilerRows(on: true, known: []) == ["s1-E5"])
         #expect(values.spoilerRows(on: false, known: []).isEmpty)
+        // A poster gives nothing away: only the words stay back.
+        let posters = LibraryPlaylistPresentation(
+            playlist: values.playlist, entries: entries, servers: [], episodeArtwork: .show)
+        #expect(posters.spoilerRows(on: true, known: []).isEmpty && posters.rowsAhead(on: true, known: []) == ["s1-E5"])
     }
 
     @Test func playlistEntriesNameTheShowAndTheKindInWords() {

@@ -71,6 +71,7 @@ public struct RemoteSessionInfo: Decodable, Equatable, Sendable {
     public var deviceName: String
     public var client: String
     public var supportsRemoteControl: Bool?
+    public var playableMediaTypes: [String]?
     public var capabilities: Capabilities?
     public var nowPlayingItem: RemoteNowPlayingItem?
     public var playState: RemotePlayState?
@@ -84,9 +85,12 @@ public struct RemoteSessionInfo: Decodable, Equatable, Sendable {
 
     public var supportedCommands: [String] { capabilities?.supportedCommands ?? [] }
 
+    /// A music player says "Audio" alone. One that says nothing is taken for a video player.
+    public var playsVideo: Bool { playableMediaTypes.map { $0.isEmpty || $0.contains("Video") } ?? true }
+
     public init(
         id: String, userID: String?, deviceID: String, deviceName: String, client: String,
-        supportsRemoteControl: Bool = true, supportedCommands: [String] = [],
+        supportsRemoteControl: Bool = true, playableMediaTypes: [String]? = nil, supportedCommands: [String] = [],
         nowPlayingItem: RemoteNowPlayingItem? = nil, playState: RemotePlayState? = nil, lastPlaybackCheckIn: Date? = nil
     ) {
         self.id = id
@@ -95,6 +99,7 @@ public struct RemoteSessionInfo: Decodable, Equatable, Sendable {
         self.deviceName = deviceName
         self.client = client
         self.supportsRemoteControl = supportsRemoteControl
+        self.playableMediaTypes = playableMediaTypes
         self.capabilities = Capabilities(supportedCommands: supportedCommands)
         self.nowPlayingItem = nowPlayingItem
         self.playState = playState
@@ -103,7 +108,9 @@ public struct RemoteSessionInfo: Decodable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id = "Id", userID = "UserId", deviceID = "DeviceId", deviceName = "DeviceName", client = "Client"
-        case supportsRemoteControl = "SupportsRemoteControl", capabilities = "Capabilities"
+        case supportsRemoteControl = "SupportsRemoteControl"
+        case playableMediaTypes = "PlayableMediaTypes"
+        case capabilities = "Capabilities"
         case nowPlayingItem = "NowPlayingItem", playState = "PlayState", lastPlaybackCheckIn = "LastPlaybackCheckIn"
     }
 }
