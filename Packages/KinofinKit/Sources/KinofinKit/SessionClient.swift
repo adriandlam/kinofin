@@ -75,7 +75,7 @@ public struct RemoteTarget: Equatable, Identifiable, Sendable {
         (servingSession ?? sessions.first).map { SessionClient.controls(for: $0.session) } ?? []
     }
 
-    /// False for a player that is there and lists no Play among its commands. A closed one is asked once it opens.
+    /// False for a player that is there and plays no video. A closed one is asked once it opens.
     public var takesTitles: Bool {
         sessions.isEmpty || sessions.contains { SessionClient.controls(for: $0.session).contains(.play) }
     }
@@ -177,7 +177,6 @@ public enum SessionClient {
             if control == .seek {
                 // The other session can be idle while the target's one player is seekable.
                 return target.playState?.canSeek == true && $0.session.supportsRemoteControl == true
-                    && $0.session.supportedCommands.contains("PlayState")
             }
             return controls(for: $0.session).contains(control)
         }
@@ -186,13 +185,12 @@ public enum SessionClient {
 
     public static func controls(for session: RemoteSessionInfo) -> Set<TargetControl> {
         guard session.supportsRemoteControl == true else { return [] }
+        // Play, Pause, Stop and seeking are messages of their own: Jellyfin's apps for Android TV, Samsung, LG and
+        // the web take them and leave them out of their list, which decides only the rest.
+        var controls: Set<TargetControl> = [.playPause, .nextTrack, .previousTrack, .stop]
+        if session.playsVideo { controls.insert(.play) }
+        if session.playState?.canSeek == true { controls.insert(.seek) }
         let commands = Set(session.supportedCommands)
-        var controls = Set<TargetControl>()
-        if commands.contains("Play") { controls.insert(.play) }
-        if commands.contains("PlayState") {
-            controls.formUnion([.playPause, .nextTrack, .previousTrack, .stop])
-            if session.playState?.canSeek == true { controls.insert(.seek) }
-        }
         let named: [(String, TargetControl)] = [
             ("SetAudioStreamIndex", .audio), ("SetSubtitleStreamIndex", .subtitle), ("SetVolume", .volume),
             ("ToggleMute", .toggleMute), ("DisplayContent", .displayContent), ("DisplayMessage", .displayMessage),

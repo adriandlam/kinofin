@@ -60,8 +60,11 @@ struct SeasonSelectionSheet<Top: View>: View {
                         SelectionRow(mark: allState.mark) {
                             chosen = picked.count == open.count ? [] : Set(open)
                         } content: {
-                            LabeledContent("All Seasons") {
-                                if let allDetail { Text(allDetail).foregroundStyle(.secondary) }
+                            // With no content of its own it lost its label too for VoiceOver.
+                            if let allDetail {
+                                LabeledContent("All Seasons") { Text(allDetail).foregroundStyle(.secondary) }
+                            } else {
+                                Text("All Seasons")
                             }
                         }
                         .disabled(open.isEmpty)

@@ -48,7 +48,13 @@ struct TouchFirstRunView: View {
 
     private func act(_ action: FirstRunAction) {
         switch action {
-        case .next: runRequest { await model.next() }
+        case .next:
+            runRequest {
+                let from = model.step
+                await model.next()
+                // The next page has its button in the same place: a double tap on Continue sent an empty password.
+                if model.step != from { try? await Task.sleep(for: .milliseconds(400)) }
+            }
         case .submitCredentials: runRequest { await model.submitCredentials() }
         case .back: cancelRequest(); model.back()
         case .server(let id):

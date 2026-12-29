@@ -157,6 +157,8 @@ public struct LibraryGridPresentation: Equatable, Sendable {
     public let failed: Bool
     /// Not every server answered, so titles may be missing: one line over the posters.
     public let note: String?
+    /// It has titles, all of them in libraries hidden in Settings.
+    private var hidden = false
     /// The loaded count and every choice that narrows the grid, so a short grid says why.
     public let subtitle: String
     /// Favorites' own Movies and TV Shows say so: under those names alone they passed for Library's.
@@ -182,6 +184,9 @@ public struct LibraryGridPresentation: Equatable, Sendable {
         if choice.filter == .all, genre == nil, kind.library?.collectionType == .homeVideos || kind.isPhotoAlbum {
             return EmptyStateWords.photos
         }
+        if hidden, choice.filter == .all, choice.favoriteFilter == .all, genre == nil, choice.availableOn == nil {
+            return EmptyStateWords.hidden
+        }
         return EmptyStateWords.grid(favorites: kind == .favorites || choice.filter == .favorites,
             filtered: choice.filter != .all || genre != nil, server: choice.availableOn != nil)
     }
@@ -196,9 +201,12 @@ public struct LibraryGridPresentation: Equatable, Sendable {
         return ["\(count) \(noun)", span, LibraryWords.totalRuntime(posters.map(\.item))].compactMap { $0 }
     }
     /// `onlyDownloaded` (`HomeModel.onlyDownloaded`): `items` are. With none, the page says which servers are away.
-    public init(kind: GridKind, choice: GridChoice, items: [MergedItem], servers: [SignedInServer], down: Set<String>,
+    public init(
+        kind: GridKind, choice: GridChoice, items: [MergedItem], servers: [SignedInServer], down: Set<String>,
         loaded: Bool = true, failed: Bool = false, partial: Bool = false, saved: Set<String> = [],
-        onlyDownloaded: Bool = false) {
+        onlyDownloaded: Bool = false, hidden: Bool = false
+    ) {
+        self.hidden = hidden
         let failed = failed || onlyDownloaded && loaded && items.isEmpty, loaded = loaded || onlyDownloaded && !items.isEmpty
         self.kind = kind; self.choice = choice; self.loaded = loaded; self.failed = failed
         note = partial && !failed ? EmptyStateWords.incomplete : nil
@@ -310,10 +318,15 @@ public struct LibraryPlaylistPresentation: Equatable, Sendable {
         rows = entries.map { LibraryPlaylistEntry($0, servers: servers, episodeArtwork: episodeArtwork) }
     }
 
-    /// Hide Spoilers: the rows whose stills stay blurred, each episode judged by its show's next one, in this playlist
-    /// or on Home (`known`).
+    /// Hide Spoilers: the rows whose stills stay blurred.
     public func spoilerRows(on: Bool, known: [MergedItem]) -> Set<String> {
-        guard on, episodeArtwork == .still else { return [] }
+        rowsAhead(on: on && episodeArtwork == .still, known: known)
+    }
+
+    /// The rows whose synopsis stays back, whatever their picture: each episode judged by its show's next one, in this
+    /// playlist or on Home (`known`).
+    public func rowsAhead(on: Bool, known: [MergedItem]) -> Set<String> {
+        guard on else { return [] }
         let next = Spoilers.next(among: rows.map(\.entry.item) + known)
         return Set(rows.filter { row in
             Spoilers.hidden(row.entry.item.representative, next: next(row.entry.item), on: true)

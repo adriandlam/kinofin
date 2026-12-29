@@ -83,8 +83,9 @@ struct PhonePlayerView: View {
         keepsControls: Bool = false, scrubbingAt: Double? = nil, level: (target: PlayerGestures.DragTarget, value: Double)? = nil,
         notice: String? = nil, airPlay: String? = nil, cable: Bool = false, fills: Bool = false, panel: PhonePlayerPanel? = nil,
         display: (any PhonePlaybackReading)? = nil, pictureContent: ((Bool) -> AnyView)? = nil,
-        optionsOverlay: PhonePlayerOverlay? = nil, sheet: PlayerSheet? = nil, locked: Bool = false,
-        showsUnlock: Bool = false, unlockHintDuration: Duration? = .seconds(3), canStartPiP: Bool? = nil
+        optionsOverlay: PhonePlayerOverlay? = nil, sheet: PlayerSheet? = nil, locked: Binding<Bool> = .constant(false),
+        brightnessBefore: Binding<CGFloat?> = .constant(nil), showsUnlock: Bool = false,
+        unlockHintDuration: Duration? = .seconds(3), canStartPiP: Bool? = nil
     ) {
         self.commands = commands
         self.cable = cable
@@ -96,7 +97,8 @@ struct PhonePlayerView: View {
         _panel = State(initialValue: panel)
         _presentedSheet = State(initialValue: sheet)
         _pictureFills = State(initialValue: fills)
-        _locked = State(initialValue: locked)
+        _locked = locked
+        _brightnessBefore = brightnessBefore
         _unlockReveal = State(initialValue: showsUnlock ? UUID() : nil)
         (self.model, self.surface, self.close) = (model, surface, close)
         (self.scrubbingAt, self.level, self.notice, self.airPlay) = (scrubbingAt, level, notice, airPlay)
@@ -113,7 +115,8 @@ struct PhonePlayerView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .footnote) private var timesLine: CGFloat = 16
     @ScaledMetric(relativeTo: .headline) private var noticeClearance: CGFloat = 52
-    @State private var locked = false
+    /// The presenter's: this view is made anew for every title, and the lock was gone when the next episode began.
+    @Binding private var locked: Bool
     @State private var unlockReveal: UUID?
     @State private var unlocked = 0
     @State private var panel: PhonePlayerPanel?
@@ -128,7 +131,8 @@ struct PhonePlayerView: View {
     @GestureState private var pictureDragging = false
     @State private var volume = SystemVolume()
     @State private var buttonVolume: (level: Double, change: UUID)?
-    @State private var brightnessBefore: CGFloat?
+    /// The presenter's too: put back between two episodes, the screen went bright in a dark room.
+    @Binding private var brightnessBefore: CGFloat?
     @State private var pictureFills = false
     @State private var taps = PictureTaps()
     @State private var waitingTap: Task<Void, Never>?
@@ -191,15 +195,15 @@ struct PhonePlayerView: View {
                     AirPlayPlaceholder(device: external, cable: cable || surface?.physicalDisplay == true, centred: isPad)
                         .padding(bars).allowsHitTesting(false)
                 }
+                // Not for the moment AVPlayer waits on every resume (`PlayerSpinner`).
+                if showsLoading || showsSwitching {
+                    LoadingIndicator(colour: .white).allowsHitTesting(false).padding(bars)
+                }
                 if locked {
                     lockedControls(side: side, top: max(clockHeight - safe.top, 0))
                 } else {
                     GeometryReader { screen in touches(size: screen.size) }
                         .ignoresSafeArea()
-                    // Not for the moment AVPlayer waits on every resume (`PlayerSpinner`).
-                    if showsLoading || showsSwitching {
-                        LoadingIndicator(colour: .white).allowsHitTesting(false).padding(bars)
-                    }
                     if panel == .episodes {
                         // The Episodes button stays reachable above the tap-to-dismiss surface.
                         PlayerScrim(dims: false) { tappedPanel.wrappedValue = nil }
@@ -282,6 +286,10 @@ struct PhonePlayerView: View {
             guard unlockReveal != nil, let unlockHintDuration else { return }
             do { try await Task.sleep(for: unlockHintDuration) } catch { return }
             unlockReveal = nil
+        }
+        // "Still watching?" isn't drawn under the lock: the film would stand on its last picture and not say why.
+        .onChange(of: display.upNext != nil && display.asksStillWatching, initial: true) { _, asks in
+            if asks { unlockScreen() }
         }
     }
 
@@ -370,7 +378,6 @@ struct PhonePlayerView: View {
         // on it.
         .onChange(of: model.opening) { _, opening in if !opening, !display.showsPlaying { controls.show() } }
         .onDisappear {
-            if let brightnessBefore { UIScreen.current?.brightness = brightnessBefore }
             buttonVolume = nil
             model.scrubbing = false
             model.panelOpen = false

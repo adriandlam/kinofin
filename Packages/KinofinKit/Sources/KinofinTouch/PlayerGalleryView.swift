@@ -323,6 +323,7 @@ struct PlayerGalleryScreen: View {
     var external: String? = nil
     var cable = false
     @State private var panel: PlayerGalleryDrawer?
+    @State private var locked: Bool
 
     init(name: String, model: TouchPlayerModel, controlsShown: Bool, external: String? = nil, cable: Bool = false) {
         self.name = name
@@ -337,6 +338,7 @@ struct PlayerGalleryScreen: View {
         default: PlayerGalleryDrawer(rawValue: name.replacingOccurrences(of: "player-", with: ""))
         }
         _panel = State(initialValue: panel)
+        _locked = State(initialValue: name.hasPrefix("player-locked"))
     }
 
     var body: some View {
@@ -356,7 +358,7 @@ struct PlayerGalleryScreen: View {
             fills: name == "player-fill", panel: name == "player-episodes" ? .episodes : nil,
             display: display, pictureContent: { AnyView(PlayerStandInFrame(title: model.title, fills: $0)) },
             optionsOverlay: overlay, sheet: name == "player-info" || name == "player-info-engine" ? .playbackInfo : nil,
-            locked: name.hasPrefix("player-locked"), showsUnlock: name == "player-locked-unlock",
+            locked: $locked, showsUnlock: name == "player-locked-unlock",
             unlockHintDuration: name == "player-locked-unlock" ? nil : .seconds(3), canStartPiP: name != "player-pip-waiting")
             .environment(\.images, GalleryImages().source)
     }

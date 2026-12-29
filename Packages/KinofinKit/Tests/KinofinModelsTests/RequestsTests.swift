@@ -675,7 +675,9 @@ private final class Hits: @unchecked Sendable {
     /// Cancel Request shows on the tap, as Request does: the button read Requested until Seerr answered. Seerr saying
     /// no puts the request back and says so.
     @Test func cancelShowsOnTheClick() async {
-        let refuse = Flag(), gone = Flag()
+        let refuse = Flag()
+        let gone = Flag()
+        let anew = Flag()
         let seerrServer = FakeTransport { request in
             let path = request.url!.path
             if request.httpMethod == "DELETE" {
@@ -685,7 +687,8 @@ private final class Hits: @unchecked Sendable {
             }
             if path.hasSuffix("/auth/me") { return (200, Data(#"{"permissions":2,"id":9}"#.utf8)) }
             if path.contains("/service/") { return (200, Data("[]".utf8)) }
-            return (200, Data((gone.on ? #"{"id":603,"title":"The Paper Fleet"}"# : Self.page).utf8))
+            let page = anew.on ? Self.page.replacing(#"{"id":1,"#, with: #"{"id":5,"#) : Self.page
+            return (200, Data((gone.on ? #"{"id":603,"title":"The Paper Fleet"}"# : page).utf8))
         }
         let gate = GatedTransport(seerrServer)
         let client = SeerrClient(baseURL: URL(string: "https://seerr.example.com")!, credential: .apiKey("key"), transport: gate)
@@ -701,6 +704,26 @@ private final class Hits: @unchecked Sendable {
         gate.open()
         #expect(await cancel.value)
         #expect(page.title.status == .notRequested)
+        // Discover's own copy, asked for before: its poster went on saying Requested.
+        var tile = title(603, "The Paper Fleet", .requested)
+        tile.hdStatus = .requested
+        #expect(seerr.shown(tile).status == .notRequested)
+        #expect(seerr.shown(tile).hdStatus == .notRequested, "its menu offered no Request")
+        // Asked for once more, on Seerr's own page or on another device: a request of its own.
+        tile.openRequests = [SeerrOpenRequest(id: 90, requestedBy: 9)]
+        #expect(seerr.shown(tile).status == .requested)
+        // Requested again. Discover, which names no requests, says since then that it is on its way.
+        (gone.on, anew.on) = (false, true)
+        await page.load()
+        #expect(page.title.openRequests?.first?.id == 5)
+        tile.openRequests = nil
+        #expect(seerr.shown(tile.with(status: .downloading)).status == .downloading)
+        // Cancelled again: a copy from before the first time still names that request.
+        #expect(await page.cancel())
+        #expect(seerr.shown(tile).status == .notRequested)
+        tile.openRequests = [SeerrOpenRequest(id: 1, requestedBy: 9)]
+        #expect(seerr.shown(tile).status == .notRequested)
+        anew.on = false
 
         refuse.on = true
         gone.on = false
@@ -711,6 +734,43 @@ private final class Hits: @unchecked Sendable {
         // Back as Seerr's page had it (this one still waits for approval), with Cancel Request offered again.
         #expect(again.title.status == .needsApproval && again.canCancel && !again.canRequest)
         #expect(again.refusal?.title == "Couldn’t Cancel")
+        #expect(other.shown(title(603, "The Paper Fleet", .requested)).status == .requested)
+    }
+
+    /// Done meanwhile on Seerr's own page, or by somebody else: a request that is there is said to be there, one that is
+    /// gone is gone. Both said to refresh and try again, and each try ended the same.
+    @Test func whatSeerrHasAlreadyIsNoFailure() async {
+        let there = Flag()
+        let transport = FakeTransport { request in
+            let path = request.url!.path
+            switch request.httpMethod {
+            case "POST":
+                there.on = true
+                return (409, Data())
+            case "DELETE":
+                there.on = false
+                return (404, Data())
+            default: break
+            }
+            if path.hasSuffix("/auth/me") { return (200, Data(#"{"permissions":2,"id":9}"#.utf8)) }
+            if path.hasSuffix("/service/radarr") {
+                return (200, Data(#"[{"id":1,"isDefault":true,"is4k":false}]"#.utf8))
+            }
+            if path.contains("/service/") { return (200, Data("[]".utf8)) }
+            return (200, Data((there.on ? Self.page : #"{"id":603,"title":"The Paper Fleet"}"#).utf8))
+        }
+        let client = SeerrClient(
+            baseURL: URL(string: "https://seerr.example.com")!, credential: .apiKey("key"), transport: transport)
+        let seerr = SeerrModel(client: { client })
+        let found = title(603, "The Paper Fleet", .notRequested)
+        let page = seerr.page(found)
+        await page.load()
+        #expect(!(await page.request(.hd)))
+        #expect(page.refusal?.message == "This title has already been requested.")
+        #expect(seerr.shown(found).status == .requested, "its poster offered Request again")
+        await waitUntil { page.canCancel }
+        #expect(await page.cancel())
+        #expect(page.title.status == .notRequested && seerr.shown(found).status == .notRequested)
     }
 
     /// A title marked by the Seerr before has that one's request numbers: another title's here, whoever's ID is the same.

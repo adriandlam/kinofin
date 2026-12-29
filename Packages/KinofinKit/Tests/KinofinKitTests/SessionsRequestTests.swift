@@ -72,7 +72,7 @@ private func sessionFixture(_ name: String) -> Data { Fixture.data(name) }
         #expect(session.client == "Jellyfin Web" && session.deviceName == "Firefox")
         #expect(session.supportedCommands.isEmpty && session.nowPlayingItem == nil)
         #expect(session.playState?.positionTicks == nil && session.lastPlaybackCheckIn == nil)
-        #expect(SessionClient.controls(for: session).isEmpty)
+        #expect(SessionClient.controls(for: session) == [.play, .playPause, .nextTrack, .previousTrack, .stop])
     }
 
     @Test func sessionsAreNeverRequestedWithoutASignedInUser() async {

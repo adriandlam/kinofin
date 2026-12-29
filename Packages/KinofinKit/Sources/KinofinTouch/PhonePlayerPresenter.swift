@@ -38,6 +38,9 @@ struct PhonePlayerPresenter: ViewModifier {
     @State private var sideways = false
     @State private var rotationRequest: UUID?
     @State private var portraitControls = false
+    /// Lock Screen, and the screen's own brightness before a drag changed it: both from the first title to the last.
+    @State private var locked = false
+    @State private var brightnessBefore: CGFloat?
     @State private var dismissing = false
     /// Black over the page as the iPhone's cover opens: the page turns with the screen a moment before the cover is drawn.
     /// And as it closes: the page turns upright under it, then it fades off.
@@ -160,8 +163,11 @@ struct PhonePlayerPresenter: ViewModifier {
                 } else if let title = playback.preparing {
                     PlayerPreparingView(title: title, close: end)
                 } else if let session {
-                    PhonePlayerView(model: session.model, surface: session.surface, close: end, commands: { commands = $0 })
-                        .watchedFailureAlert(home)
+                    PhonePlayerView(
+                        model: session.model, surface: session.surface, close: end, commands: { commands = $0 },
+                        locked: $locked, brightnessBefore: $brightnessBefore
+                    )
+                    .watchedFailureAlert(home)
                 }
             }
         }
@@ -281,7 +287,9 @@ struct PhonePlayerPresenter: ViewModifier {
 
     private func synchronize() {
         if let accounts { playback.currentServers = { await accounts.servers(finding: $0) } }
-        if let model = playback.player {
+        // Another title was tapped while one is in Picture in Picture: that one goes, though its player is still there
+        // until the new title's server is found. It left its small window behind, empty, and nothing said it loads.
+        if playback.preparing == nil, let model = playback.player {
             guard model !== session?.model else { return }
             releaseSession()
             open(model)
@@ -356,6 +364,9 @@ struct PhonePlayerPresenter: ViewModifier {
     private func hideCover() {
         hidesCoverWhenActive = false
         guard !dismissing, coverVisible || presented else { return }
+        locked = false
+        if let brightnessBefore { UIScreen.current?.brightness = brightnessBefore }
+        brightnessBefore = nil
         dismissing = presented
         coverVisible = false
         // iPhone: the page is black under the cover before the turn, so the cut below uncovers black, not the page.

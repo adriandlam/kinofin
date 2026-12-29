@@ -25,7 +25,10 @@ public struct EpisodeRow: Equatable, Identifiable, Sendable {
     public let picture: URLRequest?
     public let playing: Bool
     public let watched: Bool
+    /// Hide Spoilers: the still is blurred. A poster gives nothing away and isn't.
     public let hidden: Bool
+    /// "" keeps the synopsis off the card over its menu, whatever its picture; with nil the card takes the episode's own.
+    public let menuSynopsis: String?
     public let progress: Double
     public var id: String { item.id }
 
@@ -34,6 +37,7 @@ public struct EpisodeRow: Equatable, Identifiable, Sendable {
         playing = item.id == current?.id
         watched = item.userData?.played == true
         hidden = episodeArtwork.hidesSpoilers(item, next: current, on: hideSpoilers)
+        menuSynopsis = Spoilers.hidden(item, next: current, on: hideSpoilers) ? "" : nil
         title = item.indexNumber.map { "\($0). \(item.name)" } ?? item.name
         // Started and left: how far, and what is left of it, as the show's own page says.
         let left = playing || watched ? nil : PageRules.watchBar(started: EpisodesPresentation.itemToPlay(item, playingID: nil), isShow: false)

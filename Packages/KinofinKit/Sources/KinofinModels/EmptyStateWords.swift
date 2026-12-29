@@ -103,6 +103,8 @@ public enum EmptyStateWords {
     static func nothingToPlay(in list: String) -> String { String(localized: "There’s nothing in “\(list)” to play.") }
     /// A home video library or an album with only pictures in it.
     public static let photos = String(localized: "Kinofin shows videos, not photos.")
+    /// A library grid all of whose titles are in libraries hidden in Settings.
+    public static let hidden = "Their library is hidden in Settings."
     /// A library grid with nothing in it: why, by what narrowed it.
     /// `server`: only Available On narrows it, which is all some grids' menus offer.
     public static func grid(favorites: Bool, filtered: Bool, server: Bool = false) -> String {

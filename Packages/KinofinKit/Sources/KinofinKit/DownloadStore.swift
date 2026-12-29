@@ -409,10 +409,17 @@ public struct DownloadStore: Sendable {
         func tracks(_ item: BaseItem?) -> [MediaStream] {
             (item?.mediaSources?.first { $0.id == m.sourceID } ?? item?.mediaSources?.first)?.mediaStreams ?? []
         }
-        var served: [MediaStream] = []
+        /// The tracks inside a film, whatever the server's numbers for them are by now.
+        func inside(_ tracks: [MediaStream]) -> [String?] {
+            tracks.filter { $0.isExternal != true }.flatMap { [$0.type.rawValue, $0.codec, $0.language] }
+        }
+        var (served, keepsList) = ([MediaStream](), false)
         if var full = await inTurn({ try await client.item(id: m.itemID) }) {
             served = tracks(full)
-            if !savedSubs.isEmpty { full.mediaSources = item(for: m)?.mediaSources ?? full.mediaSources }
+            // So does the list of a film the server has replaced since: what is here is still the old file.
+            let before = keepSaved ? tracks(item(for: m)) : []
+            keepsList = !savedSubs.isEmpty || !before.isEmpty && inside(before) != inside(served)
+            if keepsList { full.mediaSources = item(for: m)?.mediaSources ?? full.mediaSources }
             if preserveUserData { full.userData = item(for: m)?.userData ?? full.userData }
             if let data = try? JellyfinJSON.encoder.encode(full) { write(data, "item.json") }
         }
@@ -436,11 +443,15 @@ public struct DownloadStore: Sendable {
             guard let data = await inTurn(shared: ref.cacheName, { try await client.pictureData(ref) }) else { continue }
             write(data, "images/\(ref.cacheName)")
         }
+        let isForMPV = m.convertedBitrate == nil && !DeviceProfile.containers.contains(m.container.lowercased())
         for track in tracks(item) where track.type == .subtitle && (track.isExternal == true || includeEmbeddedSubtitles) {
             // Nor a subtitle the server already extracted for it, nor one by a number that means another track by now.
             if savedSubs.contains(where: { $0.hasPrefix("\(track.index).") }) { continue }
-            if !savedSubs.isEmpty, !served.contains(track) { continue }
+            if keepsList, !served.contains(track) { continue }
             guard let ext = Self.subtitleExtension(track.codec) else { continue }
+            // mpv shows the picture tracks inside a film and opens no .sup beside it: each was 20 to 60 MB that nobody
+            // read, and the server went through the whole film for it.
+            if isForMPV, ext == "sup", track.isExternal == false { continue }
             let fetch: SubtitleFetch = { onlyWiFi in
                 var client = client
                 client.onlyWiFi = onlyWiFi

@@ -255,6 +255,7 @@ struct NowPlayingView: View {
             if presentation.controls.contains(.seek) {
                 StepButton(forward: false, seconds: presentation.step) { command(.rewind) }
             }
+            if presentation.starting { LoadingIndicator().frame(width: 76, height: 76) }
             if presentation.controls.contains(.playPause) {
                 Button {
                     playFeedback += 1
@@ -308,7 +309,10 @@ struct NowPlayingView: View {
             if !presentation.menu.isEmpty {
                 Menu {
                     // The handoff card's name for the same move.
-                    if let playHere { Button("Play Here", systemImage: DeviceIdiom.current.glyph, action: playHere) }
+                    // Only what the device reports can move.
+                    if let playHere, !presentation.starting {
+                        Button("Play Here", systemImage: DeviceIdiom.current.glyph, action: playHere)
+                    }
                     // The version line as the commands' section header, not a greyed row that reads as unavailable.
                     Section {
                         ForEach(presentation.menu, id: \.self) { item in

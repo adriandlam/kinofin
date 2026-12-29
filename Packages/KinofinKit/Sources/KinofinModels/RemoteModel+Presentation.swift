@@ -11,6 +11,7 @@ extension RemoteModel {
                 controls: move.source.controls, step: seekStep, issue: presentationIssue(for: move.destination),
                 chip: move.destination, isMoving: true, picture: metadata.picture, chapters: metadata.item?.chapters ?? [])
         }
+        if let starting = startingPresentation(on: target, at: date) { return starting }
         let state = state(for: target)
         let metadata = metadata(for: target, resolved: playingItems[target.id])
         let position = position(for: target, at: date)
@@ -38,11 +39,15 @@ extension RemoteModel {
         guard let session = target.servingSession, let playing = session.session.nowPlayingItem,
             let item = resolved?.copies.first(where: { $0.serverID == session.serverID && $0.item.id == playing.id })?.item
         else { return (nil, nil) }
+        return (item, picture(for: item, on: session.serverID))
+    }
+
+    func picture(for item: BaseItem, on serverID: String) -> URLRequest? {
         guard let ref = NowPlayingExtras.picture(for: item, hideSpoilers: hideSpoilers),
-            let server = servers.first(where: { $0.id == session.serverID }), let token = server.client.token
-        else { return (item, nil) }
+            let server = servers.first(where: { $0.id == serverID }), let token = server.client.token
+        else { return nil }
         var request = URLRequest(url: ref.url(baseURL: server.client.baseURL))
         request.setValue(server.client.identity.authorization(token: token), forHTTPHeaderField: "Authorization")
-        return (item, request)
+        return request
     }
 }

@@ -34,6 +34,8 @@ If you have more time:
 
 - Sign in from away from home. If your server is behind a login page such as Cloudflare Access or Authelia, or has a
   certificate of its own, play something from there. We have only tried this against a stand-in.
+- If you have Jellyfin's own app on a TV, open it, choose that TV under Play On in Kinofin and play something. We have
+  only tried this with Jellyfin in a browser: say which TV you have and how it went.
 - Subtitles, audio tracks and Picture in Picture, in a movie and in an episode.
 - Without a connection, download a movie whose page you opened before: it should come in once you are back online.
 - With a VPN such as Tailscale on, Wi-Fi Only downloads go on only while Kinofin runs. Leave Wi-Fi while one comes in: it

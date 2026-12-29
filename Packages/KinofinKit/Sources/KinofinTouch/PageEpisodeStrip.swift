@@ -27,20 +27,32 @@ struct PageEpisodeStrip: View {
         ScrollView(.horizontal) {
             LazyHStack(alignment: .top, spacing: 16) {
                 ForEach(rows) { episode in
-                    let downloaded = episode.merged.copies.contains { saved.contains(Download.id(serverID: $0.serverID, itemID: $0.item.id)) }
-                    Button { select(episode.id) } label: { tile(episode, downloaded: downloaded) }
-                        .buttonStyle(TilePress()).hoverEffect(.lift, isEnabled: !episode.dimmed).id(episode.id)
-                        .disabled(episode.dimmed)
-                        .accessibilityElement(children: .ignore).accessibilityLabel(episode.accessibilityLabel + (downloaded ? ", Downloaded" : ""))
-                        .accessibilityAddTraits(episode.dimmed ? [] : .isButton)
-                        // Its show is this page: no Go to Show. A still kept from spoilers stays hidden in the preview too.
-                        .itemMenu(episode.merged, targets: targets, play: { item, target in
+                    let downloaded = episode.merged.copies.contains {
+                        saved.contains(Download.id(serverID: $0.serverID, itemID: $0.item.id))
+                    }
+                    Button {
+                        select(episode.id)
+                    } label: {
+                        tile(episode, downloaded: downloaded)
+                    }
+                    .buttonStyle(TilePress()).hoverEffect(.lift, isEnabled: !episode.dimmed).id(episode.id)
+                    .disabled(episode.dimmed)
+                    .accessibilityElement(children: .ignore).accessibilityLabel(
+                        episode.accessibilityLabel + (downloaded ? ", Downloaded" : "")
+                    )
+                    .accessibilityAddTraits(episode.dimmed ? [] : .isButton)
+                    // Its show is this page: no Go to Show. A still kept from spoilers stays hidden in the preview too.
+                    .itemMenu(
+                        episode.merged, targets: targets,
+                        play: { item, target in
                             if let target { playOn(item.id, target) } else { select(item.id) }
                         }, playFromStart: { playFromStart($0.id) }, playHere: { playHere($0.id) },
-                            open: episode.dimmed ? nil : { select($0.id) }, opensShow: false,
-                            preview: ItemMenuPreview(request: episode.row.picture, landscape: true,
-                                title: episode.row.title, detail: episode.detail, hidden: episode.row.hidden),
-                            mark: { markUpTo(episode.merged) })
+                        open: episode.dimmed ? nil : { select($0.id) }, opensShow: false,
+                        preview: ItemMenuPreview(
+                            request: episode.row.picture, landscape: true,
+                            title: episode.row.title, detail: episode.detail, overview: episode.row.menuSynopsis,
+                            hidden: episode.row.hidden),
+                        mark: { markUpTo(episode.merged) })
                 }
             }.scrollTargetLayout()
         }

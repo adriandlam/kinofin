@@ -232,6 +232,13 @@ import UIKit
                 copy: copy, user: client.userID, ticks: ticks, runtime: runtime, credits: credits,
                 report: model?.reporter.boundary)
         }
+        model.reporter.took = { [weak downloads, weak model] ticks in
+            guard let model else { return }
+            // What the server made of the same report: it knows of no credits.
+            downloads?.keepPlace(
+                copy: copy, user: client.userID, ticks: ticks, runtime: PlaybackClock.ticks(model.duration),
+                credits: nil)
+        }
         let title = fresh.copies.isEmpty ? merged : fresh
         model.moveItem = title
         model.queue = queue?.map(\.item)

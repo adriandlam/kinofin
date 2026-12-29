@@ -53,6 +53,26 @@ import Testing
         guard case .progress(900_0000000, _, finished: false)? = waiting.first ?? nil else { Issue.record("\(waiting)"); return }
     }
 
+    /// Where it stopped is written as the player closes: an older report's answer, come after that, is no news.
+    @Test func anAnswerThatComesAfterTheEndMovesNoPlace() async {
+        let gate = GatedTransport(FakeTransport { _ in (204, Data()) })
+        let reporter = reporter(gate)
+        var took: [Int64] = []
+        reporter.took = { took.append($0) }
+        reporter.begin(session: "one", decision: file, engine: .avPlayer, streams: [], position: 0, playing: true)
+        await reporter.announce()
+        await reporter.progress()
+        #expect(took == [600 * PlaybackClock.tick])
+        gate.hold { $0.url!.path.hasSuffix("/Progress") }
+        let late = Task { await reporter.progress() }
+        await gate.untilHeld()
+        let end = reporter.end(at: 900 * PlaybackClock.tick)
+        gate.open()
+        await late.value
+        await end?.value
+        #expect(took.count == 1)
+    }
+
     /// The password was changed meanwhile, the account is outside its hours, a proxy answers for a server that is off:
     /// where a download got to waits.
     @Test(arguments: [401, 403, 404]) func aRefusedReportWaits(_ status: Int) async {

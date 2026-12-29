@@ -40,6 +40,7 @@ extension SeerrError {
         case .noSeasonsAvailable: "Seerr has no seasons left to request."
         case .server(200..<300): "Kinofin couldn’t read Seerr’s response. Check that the address in Settings › Integrations opens Seerr."
         case .server(404): "Seerr couldn’t find what Kinofin asked for. Refresh and try again."
+        case .server(409): "This title has already been requested."
         case .server(429): "Seerr is receiving too many requests. Wait a moment and try again."
         case .server(500...599): "Seerr is having trouble completing this. Try again in a moment."
         case .server: "Seerr refused the request. Refresh and try again."

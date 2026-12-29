@@ -124,6 +124,8 @@ private func catalogue(_ lists: [String: [BaseItem]]) -> FakeTransport {
     #expect(transport.requests.count == asked)
     // What the filter's next click will show is known before the click, for its posters to be fetched.
     #expect(Set(LibraryGridView.otherFirstScreens(model, in: library.everything(in: model)).map(\.title)) == ["The Boat", "Cargo"])
+    // Nor for a page without the filter, where nothing shows them.
+    #expect(LibraryGridView.otherFirstScreens(library.grid(.collections), in: library.everything(in: model)).isEmpty)
     // A title marked from this Mac joins or leaves the cut at once.
     model.choice.filter = .unwatched
     await library.titles.change(library.items(in: model)[0], .played(true))

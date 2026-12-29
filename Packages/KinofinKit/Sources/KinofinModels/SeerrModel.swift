@@ -44,13 +44,17 @@ public struct RequestRefusal: Equatable, Sendable {
     @ObservationIgnored private var asking: Task<Bool, Never>?
     private var watchlistChecks: [String: SeerrStatus] = [:]
     fileprivate var requestedHere: Set<String> = []
+    /// Requests withdrawn here: Discover and Search went on saying "Requested" from the lists they had.
+    fileprivate var withdrawnHere: [String: Set<Int>] = [:]
     @ObservationIgnored private var watchlistRequestedAt: [String: ContinuousClock.Instant] = [:]
     public var requestsFilter = RequestsFilter.all
     public private(set) var userID: Int?
     public private(set) var accountID = UUID()
     public private(set) var changingAccount = false
     @ObservationIgnored private var discoverLoad = UUID()
-    @ObservationIgnored private var requestsLoad = UUID()
+    /// Which load counts. The one before asks for no more pages.
+    @ObservationIgnored private var requestsLoad = UUID() { didSet { requestsPages?.cancel() } }
+    @ObservationIgnored private var requestsPages: Task<(titles: [SeerrTitle], missing: Int, whole: Bool)?, Never>?
     /// When the last whole answer was asked for, until something outdates it.
     @ObservationIgnored private var requestsAsked: Date?
     /// Counts what an answer already on its way can't know of.
@@ -274,10 +278,11 @@ public struct RequestRefusal: Equatable, Sendable {
         critics.forget()
         accountID = UUID(); userID = nil; lastQuality = nil
         optionsLoad?.cancel()
+        requestsPages?.cancel()
         for page in pages.values { page.invalidate() }
         (requestOptions, optionsLoad, optionsFailed) = (nil, nil, nil)
         requestOptionsError = nil
-        (discover, requests, requestedHere, pages) = (nil, nil, [], [:])
+        (discover, requests, requestedHere, withdrawnHere, pages) = (nil, nil, [], [:], [:])
         (known, asked, asking) = ([:], [], nil)
         watchlistRequestedAt = [:]
         watchlistChecks = [:]
@@ -345,7 +350,14 @@ public struct RequestRefusal: Equatable, Sendable {
         userID = me
         // The next visit may follow a cancellation by someone whose request never appears in this list.
         watchlistChecks = [:]
-        let found = await RequestsRules.titles(seerr, known: requests ?? [], requestedBy: me)
+        let known = requests ?? []
+        let pages = Task { await RequestsRules.titles(seerr, known: known, requestedBy: me) }
+        requestsPages = pages
+        let found = await withTaskCancellationHandler {
+            await pages.value
+        } onCancel: {
+            pages.cancel()
+        }
         guard account == accountID, requestsLoad == ticket, !Task.isCancelled else { return }
         requestsMissing = found?.missing ?? 0
         requestsAsked = nil
@@ -501,6 +513,15 @@ public struct RequestRefusal: Equatable, Sendable {
     /// A title just requested here stays requested while Seerr's lists catch up.
     public func shown(_ title: SeerrTitle) -> SeerrTitle {
         let requested = requestedHere.contains(title.id) || watchlistRequestJustSent(title.id)
+        // As its page has it: somebody else's request can be left. Not one asked for since, elsewhere.
+        if !requested, let gone = withdrawnHere[title.id], title.status != .available, let page = pages[title.id]?.title
+        {
+            let named = title.openRequests ?? []
+            // Discover's names none and can be newer than the page, which has a say only while nobody asks for it.
+            if named.isEmpty ? page.status == .notRequested : named.allSatisfy({ gone.contains($0.id) }) {
+                return title.standing(as: page)
+            }
+        }
         return RequestRules.shown(title, page: pages[title.id]?.title, requestedHere: requested ? .requested : nil)
     }
 
@@ -704,7 +725,12 @@ public struct RequestRefusal: Equatable, Sendable {
                 markRequested(seasons, hd: true, uhd: false)
                 refusal = RequestRefusal(title: asking4K ? "Couldn’t Request 4K" : "Couldn’t Request 1080p", message: message)
             } else {
-                if newlyRequestedHere { seerr.requestedHere.remove(title.id) }
+                // Somebody asked for it meanwhile: the page and its poster say so now, not another Request.
+                if error as? SeerrError == .server(status: 409) {
+                    Task { await load() }
+                } else if newlyRequestedHere {
+                    seerr.requestedHere.remove(title.id)
+                }
                 refusal = RequestRefusal(title: "Couldn’t Request", message: message)
             }
             return false
@@ -735,12 +761,14 @@ public struct RequestRefusal: Equatable, Sendable {
         var withdrawn = 0
         do {
             for id in ids {
-                try await client.cancel(requestID: id)
+                // Gone already, withdrawn on Seerr's own page: that is what was asked for.
+                do { try await client.cancel(requestID: id) } catch SeerrError.server(status: 404) {}
                 guard self.seerr === seerr else { return false }
                 withdrawn += 1
             }
             // Both qualities and the seasons open again; Seerr's page says what anyone else still has asked for.
             pendingSeasons = [:]
+            seerr.withdrawnHere[title.id, default: []].formUnion(ids)
             seerr.forgetRequest(title.id)
             title.openRequests = title.openRequests?.filter { !ids.contains($0.id) }
             (title.hdStatus, title.uhdStatus, title.requestedSeasons, title.requestedSeasons4K) = (.notRequested, .notRequested, nil, nil)

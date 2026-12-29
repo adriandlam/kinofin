@@ -171,6 +171,11 @@ import UIKit
             let id = NowPlayingLink.deviceID(url) ?? UserDefaults.standard.string(forKey: Preferences.Key.awayLastTarget.rawValue) ?? selected
             guard let id else { issue = "Choose a device to open Now Playing."; return }
             await syncRemote(); await remote.setActive(true)
+            // As the app starts, its own call can begin the connection anew: the list waited for here never came, a TV
+            // that played was said to be gone, and the card on the Lock Screen went away.
+            if remote.targets.first(where: { $0.id == id })?.target.sessions.isEmpty != false {
+                await remote.refreshSessions()
+            }
             guard remote.targets.contains(where: { $0.id == id }) else { issue = "That device isn’t available. Open Kinofin on it and try again."; return }
             nowPlayingID = id
             await begin(id)
@@ -262,7 +267,9 @@ import UIKit
         }
         let artKey = deviceID + "/" + (target.nowPlayingItem?.id ?? "")
         state.step = remote.seekStep
-        var picture = remote.presentation(for: target, at: .now).picture
+        // While another title is on its way there, Now Playing's picture is that one's.
+        let shown = remote.presentation(for: target, at: .now)
+        var picture = shown.starting ? nil : shown.picture
         picture?.timeoutInterval = 2
         if artwork[artKey] == nil, let request = picture.flatMap(TouchPictures.artwork)?.request,
             // Never `URLSession.shared`: its cache keeps the request, sign-in and all, in a file.

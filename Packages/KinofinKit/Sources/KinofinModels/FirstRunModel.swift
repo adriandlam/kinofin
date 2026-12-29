@@ -167,6 +167,8 @@ import Observation
     }
 
     public func go(to next: Step) {
+        // A double tap opened the page twice, and Back from the second Quick Connect took the first one's code away.
+        guard next != step else { return }
         clearFailures()
         forward = true
         path.append(next)

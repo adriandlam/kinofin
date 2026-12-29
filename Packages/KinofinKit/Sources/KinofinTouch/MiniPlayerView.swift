@@ -31,7 +31,9 @@ struct MiniPlayerView: View {
                     .accessibilityLabel(presentation.miniPlayerAccessibilityLabel)
             }
             controls
-                .animation(reduceMotion ? TouchMotion.easeOut(0.2) : TouchMotion.toggle, value: presentation.waiting)
+                .animation(
+                    reduceMotion ? TouchMotion.easeOut(0.2) : TouchMotion.toggle,
+                    value: [presentation.waiting, presentation.starting])
         }
         .padding(.horizontal, 16)
         .padding(.vertical, panel ? 10 : 0)
@@ -67,6 +69,10 @@ struct MiniPlayerView: View {
                 }
                 .accessibilityLabel(presentation.cancelPlayLabel)
                 .transition(.opacity)
+            }
+            if presentation.starting {
+                LoadingIndicator(small: true).frame(width: 44, height: rowHeight)
+                    .frame(maxHeight: inline ? .infinity : nil).transition(.opacity)
             }
             if presentation.controls.contains(.playPause) {
                 Button {

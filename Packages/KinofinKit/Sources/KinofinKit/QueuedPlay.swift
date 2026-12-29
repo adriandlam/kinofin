@@ -14,6 +14,13 @@ public struct QueuedPlay: Equatable, Sendable {
         /// this title starts at the first it has.
         public let queue: [MergedItem]
 
+        /// Whether a title a device reports is one of those sent. A show sent as itself reports an episode, which isn't.
+        public func holds(_ playing: RemoteNowPlayingItem, on serverID: String) -> Bool {
+            ([item] + queue).contains { title in
+                title.copies.contains { $0.serverID == serverID && $0.item.id == playing.id }
+            }
+        }
+
         public init(
             deviceID: String, item: MergedItem, explicit: PlayableCopy? = nil, anyCopy: Bool = false, audioStreamIndex: Int? = nil,
             subtitleStreamIndex: Int? = nil, startPositionTicks: Int64? = nil, queue: [MergedItem] = []

@@ -21,6 +21,9 @@ import KinofinKit
     /// After each Progress and Stopped report: where the session got to when the server didn't take it, which waits
     /// for the server; nil when it landed.
     package var reported: (StateChange.Kind?) async -> Void = { _ in }
+    /// Where the title stood in each Progress report the server took. A download keeps it too: iOS may end the app under a
+    /// film that was paused and never closed, and with no server the film started over.
+    package var took: (Int64) -> Void = { _ in }
 
     /// Another once the server is found at another address.
     package var client: JellyfinClient
@@ -217,6 +220,8 @@ import KinofinKit
             if !movedOn {
                 try await client.report(event)
                 landed = sent.positionTicks
+                // Closed meanwhile, the last place is written already.
+                if case .progress = event, current() { took(sent.positionTicks) }
                 // Jellyfin calls a title watched from 90%. Left in credits that start earlier it is watched too, as it
                 // is when the report waits. Not marked again when the server did: its Trakt plugin counts each mark.
                 if ended, case .stopped = event, case .progress(_, _, finished: true)? = waiting,

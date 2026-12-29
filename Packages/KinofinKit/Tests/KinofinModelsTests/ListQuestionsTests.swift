@@ -93,4 +93,15 @@ import Testing
         let rows = await BrowseSources.titles(of: [box], servers: [server], skipping: [], visibility: visibility).rows
         #expect(rows[box.id]?.first?.representative.id == "f20")
     }
+
+    /// Twenty at a time, a row most of which is in a hidden library took 53 questions here, one after the other.
+    @Test func aRowThatIsMostlyHiddenIsReadInFewQuestions() async throws {
+        let (server, lists) = server(films: 1_050)
+        let hidden = LibraryID(server: "s1", item: "private")
+        let visibility = LibraryVisibility(hidden: [hidden], members: [hidden: Set((0..<1_045).map { "f\($0)" })])
+        let box = HomePin(.collection(LibraryID(server: "s1", item: "box")), title: "Voyages")
+        let rows = await BrowseSources.titles(of: [box], servers: [server], skipping: [], visibility: visibility).rows
+        #expect(rows[box.id]?.count == 5)
+        #expect(lists().map(\.start) == [0, 20, 220, 420, 620, 820, 1_020])
+    }
 }

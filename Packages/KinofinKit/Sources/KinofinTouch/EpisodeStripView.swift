@@ -21,15 +21,21 @@ struct EpisodeStripView: View {
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 12) {
                     ForEach(rows) { row in
-                        Button { select(row) } label: { tile(row) }
-                            .buttonStyle(TilePress()).hoverEffect(.lift).id(row.id)
-                            .accessibilityElement(children: .ignore).accessibilityLabel(row.accessibilityLabel)
-                            .accessibilityAddTraits(.isButton)
-                            // The menu every episode has; its plays go where this one is playing.
-                            .itemMenu(EpisodesPresentation.itemToPlay(row.item, playingID: nil), play: { _, _ in select(row) },
-                                playFromStart: { _ in playFromStart(row) }, open: { _ in select(row) }, opensShow: false,
-                                preview: ItemMenuPreview(request: row.picture, landscape: true, title: row.title,
-                                    detail: row.detail, hidden: row.hidden))
+                        Button {
+                            select(row)
+                        } label: {
+                            tile(row)
+                        }
+                        .buttonStyle(TilePress()).hoverEffect(.lift).id(row.id)
+                        .accessibilityElement(children: .ignore).accessibilityLabel(row.accessibilityLabel)
+                        .accessibilityAddTraits(.isButton)
+                        // The menu every episode has; its plays go where this one is playing.
+                        .itemMenu(
+                            EpisodesPresentation.itemToPlay(row.item, playingID: nil), play: { _, _ in select(row) },
+                            playFromStart: { _ in playFromStart(row) }, open: { _ in select(row) }, opensShow: false,
+                            preview: ItemMenuPreview(
+                                request: row.picture, landscape: true, title: row.title,
+                                detail: row.detail, overview: row.menuSynopsis, hidden: row.hidden))
                     }
                 }.scrollTargetLayout()
             }

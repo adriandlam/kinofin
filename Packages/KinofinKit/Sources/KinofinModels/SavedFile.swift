@@ -200,10 +200,12 @@ public struct SavedFile: Sendable {
     }
 
     /// Continue Watching with no server: the downloads part way through, the last one watched first. One seen before and
-    /// started again too: a place is only kept in a title that isn't finished.
+    /// started again too: a place is only kept in a title that isn't finished. One episode of a show, as with a server.
     public static func underWay(_ downloads: [Download], item: (Download) -> BaseItem?) -> [Download] {
-        downloads.compactMap { download in item(download)?.userData.map { (download, $0) } }
+        var shows = Set<String>()
+        return downloads.compactMap { download in item(download)?.userData.map { (download, $0) } }
             .filter { $0.1.playbackPositionTicks > 0 }
             .sorted { ($0.1.lastPlayedDate ?? .distantPast) > ($1.1.lastPlayedDate ?? .distantPast) }.map(\.0)
+            .filter { d in d.manifest.seriesID.map { shows.insert("\(d.manifest.serverID)/\($0)").inserted } ?? true }
     }
 }

@@ -212,6 +212,11 @@ import Testing
         }
         #expect(rows.compactMap { $0.picture?.url?.path } == ["/Items/episode/Images/Primary", "/Items/season/Images/Primary", "/Items/show/Images/Primary"])
         #expect(rows.map(\.hidden) == [true, false, false])
+        // The card over its menu had the synopsis under a poster, which the tile keeps back.
+        #expect(rows.map(\.menuSynopsis) == ["", "", ""])
+        let shown = EpisodeRow(
+            item: next, current: next, position: nil, hideSpoilers: true, client: client, episodeArtwork: .show)
+        #expect(shown.menuSynopsis == nil)
         let seasonURL = try #require(rows[1].picture?.url)
         #expect(URLComponents(url: seasonURL, resolvingAgainstBaseURL: false)?.queryItems?.contains { $0.name == "tag" } == false)
         episode.seasonID = nil

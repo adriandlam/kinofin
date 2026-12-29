@@ -52,6 +52,8 @@ public struct SearchTitleRow: Identifiable, Equatable, Sendable {
     public let dimmed: Bool
     /// Hide Spoilers: an episode's still stays blurred, as on its show's page.
     public let hidden: Bool
+    /// As `EpisodeRow.menuSynopsis`.
+    public let menuSynopsis: String?
     public let accessibilityLabel: String
     /// `down`: the servers not answering. `showsKind`: false under a Movies or TV Shows heading, which says it already.
     /// `next`: the episode of its show you're on, for Hide Spoilers (`hideSpoilers`).
@@ -90,6 +92,7 @@ public struct SearchTitleRow: Identifiable, Equatable, Sendable {
         progress = base.type == .person ? 0 : PageRules.tileProgress(item)
         dimmed = base.type != .person && Reachability.dimmed(item, down: down, saved: saved)
         hidden = base.type == .episode && episodeArtwork.hidesSpoilers(base, next: next, on: hideSpoilers)
+        menuSynopsis = base.type == .episode && Spoilers.hidden(base, next: next, on: hideSpoilers) ? "" : nil
         let state = watched ? "Watched" : progress > 0 ? PageRules.watchBar(started: item, isShow: false)?.timeLeft : nil
         accessibilityLabel = [title, spoken, state, dimmed ? "Server Unavailable" : nil].compactMap { $0 }.joined(separator: ", ")
     }

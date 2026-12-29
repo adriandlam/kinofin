@@ -111,13 +111,16 @@ struct RemoteNowPlayingView: View {
         .onChange(of: awake, initial: true) { _, value in
             UIApplication.shared.isIdleTimerDisabled = value || playback.player?.showsPlaying == true
         }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = playback.player?.showsPlaying == true }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = playback.player?.showsPlaying == true
+            if remote.onScreen == deviceID { remote.onScreen = nil }
+        }
         .onChange(of: target?.nowPlayingItem?.id) { _, _ in showingEpisodes = false }
         .onChange(of: remote.move?.id, initial: true) { _, _ in
             if let move = remote.move, move.source.id == deviceID || move.destination.id == deviceID { followedMove = move.id }
         }
         .onChange(of: target?.id, initial: true) { _, id in
-            if let id { deviceID = id } else { finish() }
+            if let id { (deviceID, remote.onScreen) = (id, id) } else { finish() }
         }
 
     }

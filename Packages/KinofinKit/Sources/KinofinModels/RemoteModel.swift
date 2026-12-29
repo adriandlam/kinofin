@@ -19,17 +19,29 @@ import Observation
         case nothingToPlay(deviceID: String, name: String, list: String)
     }
 
-    /// A Play sent to another device that went nowhere, for an alert where no Now Playing shows it: its title and words.
-    public var playIssue: (title: String, message: String)? {
+    /// The device whose Now Playing is on screen. A Play that went nowhere is said there, so not again as it closes.
+    public var onScreen: String? {
+        didSet { if let oldValue, oldValue != onScreen, playIssue?.deviceID == oldValue { commandIssue = nil } }
+    }
+
+    /// A Play sent to another device that went nowhere, for an alert unless that device is `onScreen`: its device,
+    /// title and words.
+    public var playIssue: (deviceID: String, title: String, message: String)? {
         switch commandIssue {
         case .cannotPlay(let id, let name) where targets.first(where: { $0.id == id })?.target.takesTitles == false:
-            ("Can’t Play on \(name)", "\(name) can’t be sent titles to play. Choose another device in Play On.")
-        case .cannotPlay(_, let name):
-            ("Can’t Play on \(name)", "\(name) isn’t signed in to a server that has this title, or that server can’t be reached.")
-        case .nothingToPlay(_, let name, let list):
-            ("Can’t Play on \(name)", EmptyStateWords.nothingToPlay(in: list))
-        case .queuedPlayExpired(_, let name):
-            ("Can’t Play on \(name)", "\(name) didn’t open in time. Open Kinofin there and try again.")
+            (id, "Can’t Play on \(name)", "\(name) can’t be sent titles to play. Choose another device in Play On.")
+        case .cannotPlay(let id, let name):
+            (
+                id, "Can’t Play on \(name)",
+                "\(name) isn’t signed in to a server that has this title, or that server can’t be reached."
+            )
+        case .nothingToPlay(let id, let name, let list):
+            (id, "Can’t Play on \(name)", EmptyStateWords.nothingToPlay(in: list))
+        case .queuedPlayExpired(let id, let name):
+            (id, "Can’t Play on \(name)", "\(name) didn’t open in time. Open Kinofin there and try again.")
+        // Only a Play: a Pause or a jump that got lost is Now Playing's to say.
+        case .targetDidNotRespond(let id, let name) where retriesPlay:
+            (id, "Can’t Play on \(name)", "\(name) didn’t respond.")
         default: nil
         }
     }
@@ -249,8 +261,9 @@ import Observation
     public private(set) var devices: [RememberedTargetEntry] = []
     public private(set) var destination: Destination
     public private(set) var queuedPlay = QueuedPlay()
-    private var startingQueuedPlay: QueuedPlay.Request? { didSet { if startingQueuedPlay == nil { startingDeadline = nil } } }
-    /// A fired queued Play the device never starts stops standing in for what it plays after this.
+    /// What a device that played nothing was sent, until it reports a title.
+    private var startingPlay: QueuedPlay.Request? { didSet { if startingPlay == nil { startingDeadline = nil } } }
+    /// Until then it stands in for what the device plays. After that the device "didn’t respond".
     private var startingDeadline: Date?
     static let startingWait: TimeInterval = 30
     private var states: [String: State] = [:]
@@ -272,8 +285,11 @@ import Observation
     }
     private var commandIssue: Issue? { didSet { retryAction = nil } }
     private var retryAction: RetryAction?
+    private var retriesPlay: Bool { if case .play = retryAction { true } else { false } }
     @ObservationIgnored private var lastControl: [String: SentControl] = [:]
-    @ObservationIgnored private var playAttempts: [String: UUID] = [:]
+    @ObservationIgnored private var playAttempts: [String: (id: UUID, play: QueuedPlay.Request)] = [:]
+    /// The Play that `startingPlay` was sent after, before its device had reported a title: its report may still come.
+    @ObservationIgnored private var overtakenPlay: QueuedPlay.Request?
     /// The Play last pressed for each device, until its Stop (`playFromLibrary`).
     @ObservationIgnored var playTickets: [String: UUID] = [:]
     public private(set) var directResponseFailures = 0
@@ -367,6 +383,15 @@ import Observation
         return targets.first { $0.id == id }?.target
     }
 
+    /// What plays on the device chosen in Play On, which the bar offers to play here. Not while another title is on its
+    /// way there: the bar has that one.
+    public var handoff: (device: RemoteTarget, item: MergedItem)? {
+        guard let device = destinationTarget, device.nowPlayingItem != nil, let item = playingItems[device.id],
+            startingDeadline == nil || startingPlay?.deviceID != device.id
+        else { return nil }
+        return (device, item)
+    }
+
     /// The same out of `devices`, for a page that only says which it is.
     public var destinationDevice: RemoteTarget? { devices.first { destination == .target(deviceID: $0.id) }?.target }
 
@@ -377,7 +402,16 @@ import Observation
 
     public func miniPlayerPresentation(at date: Date) -> NowPlayingPresentation? {
         NowPlayingPresentation.miniPlayer(playing: miniPlayerTarget.map { presentation(for: $0, at: date) },
-            queued: queuedPlay, starting: startingQueuedPlay, targets: targets, at: date)
+            queued: queuedPlay, starting: startingDeadline == nil ? nil : startingPlay, targets: targets, at: date)
+    }
+
+    /// What `target` was sent and hasn't reported yet, for the sheet the bar opens.
+    func startingPresentation(on target: RemoteTarget, at date: Date) -> NowPlayingPresentation? {
+        guard startingDeadline != nil, let startingPlay, startingPlay.deviceID == target.deviceID else { return nil }
+        let picture = startingPlay.item.copies.lazy.compactMap { self.picture(for: $0.item, on: $0.serverID) }.first
+        return .miniPlayer(
+            playing: nil, queued: QueuedPlay(), starting: startingPlay, picture: picture,
+            issue: presentationIssue(for: target), targets: targets, at: date)
     }
 
     public var miniPlayerTarget: RemoteTarget? {
@@ -476,7 +510,7 @@ import Observation
         lastControl = [:]
         playAttempts = [:]
         queuedPlay.cancel()
-        startingQueuedPlay = nil
+        startingPlay = nil
         commandIssue = nil
         unreachable = []
         reconnecting = []
@@ -649,11 +683,18 @@ import Observation
         // Whatever their order: a server lists the last to report first, so two that play change places at each push.
         if steady.count != devices.count || !steady.allSatisfy(devices.contains) { devices = steady }
         for target in live { targetNames[target.deviceID] = target.name }
-        // A queued Play fires only at a device with no session, so whatever it reports next is that Play's doing: a
-        // show sent as itself reports an episode, not its own ID.
-        if let starting = startingQueuedPlay, let target = live.first(where: { $0.id == starting.deviceID }),
-            target.servingSession?.session.nowPlayingItem != nil {
-            startingQueuedPlay = nil
+        // The device played nothing, so whatever it reports next is that Play's doing: a show sent as itself reports an
+        // episode, not its own ID. Only the title of a Play sent just before it isn't.
+        if let starting = startingPlay,
+            let serving = live.first(where: { $0.id == starting.deviceID })?.servingSession,
+            let playing = serving.session.nowPlayingItem,
+            starting.holds(playing, on: serving.serverID)
+                || overtakenPlay?.holds(playing, on: serving.serverID) != true
+        {
+            startingPlay = nil
+            // It arrived: should its answer still get lost, nothing failed.
+            playAttempts[starting.deviceID] = nil
+            clearResponseIssue(starting.deviceID)
         }
         receiveStates(from: updatedServer)
         resolvePlayingItems()
@@ -676,6 +717,12 @@ import Observation
             if skipKeys[target.id] != key {
                 skipStates[target.id] = RemoteSkipState()
                 skipKeys[target.id] = key
+                // Sent while another title played, it has arrived too: its answer getting lost now is no failure.
+                if let playing = source.session.nowPlayingItem,
+                    playAttempts[target.id]?.play.holds(playing, on: source.serverID) == true
+                {
+                    playAttempts[target.id] = nil
+                }
             }
             // Its place, once for each report. Between two the server moves it on by itself, a second at a time, and
             // another device's report brings a list with this one's up to a second old.
@@ -784,7 +831,7 @@ import Observation
         case .subtitle(let index): state.subtitle.set(index.flatMap { $0 < 0 ? nil : $0 }, now: time)
         case .stop:
             state.playing.set(false, now: time)
-            if startingQueuedPlay?.deviceID == target.id { startingQueuedPlay = nil }
+            if startingPlay?.deviceID == target.id { startingPlay = nil }
             playTickets[target.id] = nil
         default: break
         }
@@ -903,7 +950,7 @@ import Observation
         moveResult = nil
         queuedPlay.cancel()
         failedPlays = [:]
-        startingQueuedPlay = nil
+        (overtakenPlay, startingPlay) = (startingPlay, nil)
         commandIssue = nil
         defer { scheduleDeadline() }
         guard let target = target ?? destinationTarget else { return destination == .phone ? .phone : .unavailable }
@@ -952,17 +999,14 @@ import Observation
 
     public func cancelQueuedPlay() {
         queuedPlay.cancel()
-        startingQueuedPlay = nil
+        startingPlay = nil
         scheduleDeadline()
     }
 
     private func advanceQueue() {
         guard let pending = queuedPlay.pending else { return }
         switch queuedPlay.advance(targets: isActive ? targets.map(\.target) : [], unreachable: unreachable, now: now()) {
-        case .fire(let route):
-            startingQueuedPlay = pending
-            startingDeadline = now().addingTimeInterval(Self.startingWait)
-            sendPlay(route, request: pending, direct: false)
+        case .fire(let route): sendPlay(route, request: pending, direct: false)
         case .elsewhere(let target): resend(pending, to: target)
         case .expired(let id):
             commandIssue = .queuedPlayExpired(deviceID: id, name: name(of: id))
@@ -976,8 +1020,14 @@ import Observation
         lastCommanded = deviceID
         let generation = self.generation
         guard let server = servers.first(where: { $0.id == route.destination.serverID }) else { return }
+        // A device that plays nothing shows what it was sent until it reports a title. It may never: a server takes a
+        // Play for a TV that was just switched off, or for a browser that waits for a click.
+        if targets.first(where: { $0.id == deviceID })?.target.nowPlayingItem == nil {
+            startingPlay = request
+            startingDeadline = now().addingTimeInterval(Self.startingWait)
+        }
         let attempt = UUID()
-        playAttempts[deviceID] = attempt
+        playAttempts[deviceID] = (attempt, request)
         Task { [weak self] in
             guard self?.isActive == true, self?.generation == generation else { return }
             do {
@@ -990,7 +1040,8 @@ import Observation
                 self.didSendPlay(deviceID, item)
             }
             catch {
-                guard let self, self.isActive, self.generation == generation, self.playAttempts[deviceID] == attempt else { return }
+                guard let self, self.isActive, self.generation == generation, self.playAttempts[deviceID]?.id == attempt
+                else { return }
                 self.playAttempts[deviceID] = nil
                 if Self.isTransportFailure(error) {
                     self.unreachable.insert(server.id)
@@ -1002,7 +1053,7 @@ import Observation
                     }
                     if other == nil { self.unreachable.subtract(self.connections.keys) }
                 }
-                if self.startingQueuedPlay?.deviceID == deviceID { self.startingQueuedPlay = nil }
+                if self.startingPlay?.deviceID == deviceID { self.startingPlay = nil }
                 self.failedPlays[deviceID] = (item.copies, route.play.startPositionTicks)
                 self.didNotRespond(deviceID, direct: direct, retry: .play(request))
             }
@@ -1358,7 +1409,7 @@ import Observation
 
     /// An expired Play can be retried even when the destination is idle and has no Now Playing sheet.
     public var queuedPlayRetry: (@MainActor () -> Void)? {
-        guard case .queuedPlayExpired = commandIssue, case .play(let request, _) = retryAction,
+        guard case .play(let request, _) = retryAction,
             let target = targets.first(where: { $0.id == request.deviceID })?.target, canRetryCommand(for: target)
         else { return nil }
         return { [weak self] in self?.resend(request, to: target) }
@@ -1407,14 +1458,29 @@ import Observation
                     self.didNotRespond(id, direct: true, retry: self.controlRetry(for: id, failures: self.states[id]?.failures ?? []))
                 }
             }
-            if let deadline = self.startingDeadline, time >= deadline, let request = self.startingQueuedPlay {
-                self.startingQueuedPlay = nil
-                self.didNotRespond(request.deviceID, direct: false, retry: .play(request))
+            if let deadline = self.startingDeadline, time >= deadline, let request = self.startingPlay {
+                self.startingDeadline = nil
+                // Put away right after Play, or woken by Siri only to send it, the app hears nothing: hours later it would
+                // say that the TV never answered.
+                if self.isActive, time < deadline.addingTimeInterval(Self.startingWait) {
+                    Task { await self.missed(request) }
+                } else {
+                    self.startingPlay = nil
+                }
             }
             self.advanceQueue()
             self.driveMove()
             self.scheduleDeadline()
         }
+    }
+
+    /// The servers are asked first: where a proxy lets no live connection through, nothing has said that the device plays.
+    private func missed(_ request: QueuedPlay.Request) async {
+        await refreshSessions()
+        guard startingPlay == request, startingDeadline == nil else { return }
+        let on = targets.first { $0.id == request.deviceID }?.target.sessions.map(\.serverID) ?? []
+        if !on.isEmpty, unreachable.isSuperset(of: on) { return }
+        didNotRespond(request.deviceID, direct: false, retry: .play(request))
     }
 }
 

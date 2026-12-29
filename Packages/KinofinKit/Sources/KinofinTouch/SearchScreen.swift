@@ -264,8 +264,11 @@ struct SearchScreen: View {
         }
         .buttonStyle(TilePress(title: PageRules.show(from: row.item) ?? row.item)).hoverEffect(.lift)
         .accessibilityElement(children: .ignore).accessibilityLabel(row.accessibilityLabel).accessibilityAddTraits(.isButton)
-        .itemMenu(row.item, targets: targets, play: play, open: { show(.item($0, zoom: "Episodes/\(row.id)")) },
-            preview: ItemMenuPreview(request: row.picture, landscape: true, title: row.title, hidden: row.hidden))
+        .itemMenu(
+            row.item, targets: targets, play: play, open: { show(.item($0, zoom: "Episodes/\(row.id)")) },
+            preview: ItemMenuPreview(
+                request: row.picture, landscape: true, title: row.title, overview: row.menuSynopsis,
+                hidden: row.hidden))
     }
 
     /// A face opens what the person is in, as a cast face on a title's page does.

@@ -217,6 +217,25 @@ import Testing
         #expect(mark(805) == nil && mark(902) == nil)
     }
 
+    /// Requests opened on the Mac while Home still warmed it, or pulled again: the first load went through all its pages
+    /// for nothing.
+    @Test func aLoadThatWasOvertakenAsksForNoMorePages() async {
+        func pages(_ films: Range<Int>) -> Int {
+            server.requests.count {
+                $0.url!.path.contains("/movie/") && films.contains(Int($0.url!.lastPathComponent)!)
+            }
+        }
+        gate.hold { $0.url!.path.contains("/movie/8") }
+        let overtaken = Task { await seerr.loadRequests() }
+        await gate.untilHeld(6)
+        household.change { $0.requested = Set(900..<940) }
+        await seerr.loadRequests()
+        gate.open()
+        await overtaken.value
+        #expect(pages(800..<840) == 6 && pages(900..<940) == 40)
+        #expect(seerr.requests?.count == 40 && mark(905) == .searching && mark(805) == nil)
+    }
+
     /// Cut off by opening a title, a look has learned nothing. Nor does an answer outlive its Seerr.
     @Test func aLookCutOffAndAnotherSeerrAskAtOnce() async {
         gate.hold { $0.url!.path.hasSuffix("/movie/820") }
