@@ -268,7 +268,7 @@ jobs:
       - *remove_mac_signing_material
 
       - name: Upload Mac disk image
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: ${{ steps.mac_dmg.outputs.path }}
           if-no-files-found: error
@@ -319,7 +319,7 @@ jobs:
 
       # For the crash reports people mail: Apple reads only its own. A build can be tested for 90 days, so they stay as long.
       - name: Keep the debug symbols
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Kinofin-iOS-dSYMs-${{ github.run_number }}
           path: build/Kinofin-iOS.xcarchive/dSYMs
