@@ -61,11 +61,12 @@ import Testing
         if let user { phone.servers = [bristol(as: user)] }
         return phone
     }
-    /// A film that comes in about two seconds, and says how it is asked for.
-    private func comesSlowly() {
+    /// The film in pieces this large, `pause` apart or, without one, held back after the first (`hold`).
+    private func comes(in chunk: Int, pause: Duration = .zero) {
         files.answer(
             StubServer.file(
-                Self.file, lastModified: "Wed, 02 Dec 2026 10:00:00 GMT", chunk: 50_000, pause: .milliseconds(100)))
+                Self.file, lastModified: "Wed, 02 Dec 2026 10:00:00 GMT", chunk: chunk, pause: pause,
+                hold: pause == .zero ? hold : nil))
     }
     /// Where each request for a film began.
     private var starts: [Int] {
@@ -211,7 +212,8 @@ import Testing
     /// piece as it comes, and goes on each time from there. Its row says nothing of that, and one of somebody who no longer
     /// uses Kinofin goes on as well.
     @Test(arguments: ["alex", "robin"]) func aLargeFilmIsKeptPieceByPiece(user: String) async throws {
-        comesSlowly()
+        // Ten seconds of it: in two, with the main actor busy, all of it was here before the first piece was kept.
+        comes(in: 10_000, pause: .milliseconds(100))
         let phone = opened()
         phone.keptEvery = 300_000
         phone.inFront = true
@@ -229,6 +231,30 @@ import Testing
         try await areWhole(phone)
         #expect(await rows.value == [.downloading, .done])
         #expect(starts.count >= 2 && zip(starts, starts.dropFirst()).allSatisfy { $1 - $0 >= 300_000 }, "\(starts)")
+    }
+
+    /// Not with hardly any of it still to come: there would be no rest to ask for, or it would be in its place already.
+    @Test func aLargeFilmsEndIsLeftToCome() async throws {
+        comes(in: Self.file.count - 20_000)
+        let phone = opened()
+        phone.keptEvery = 300_000
+        phone.inFront = true
+        phone.add(items: [Self.film("a")], serverID: "bristol", copy: .original)
+        await waitUntil { phone.downloads[0].bytes > 300_000 }
+        try await areWhole(phone)
+        #expect(ranges == [false])
+    }
+
+    /// Paused in the moment before its transfer ends, with all of it here. Its server had no rest to give, and the row said
+    /// that it can't be downloaded.
+    @Test func pausedAtItsVeryEndItStillComes() async throws {
+        comes(in: Self.file.count)
+        let phone = await begun("a")
+        phone.pause("bristol/a")
+        await settled(phone)
+        phone.resume("bristol/a")
+        try await areWhole(phone)
+        #expect(ranges == [false, false])
     }
 
     /// Each film by itself: a smaller copy is never cut, as it would start over, and past its first gigabyte it had what
@@ -293,6 +319,51 @@ import Testing
         who.value = "bristol"
         try await areWhole(phone)
         #expect(activities > 0 && ranges == (hasPart ? [false, true] : [false]))
+    }
+
+    /// The line drops on the way: the rest is asked for a second later, as on the Mac, not after half a minute. Where little
+    /// had come, or nothing comes by then, the server is waited for as one that is away, whatever the others do.
+    @Test func aLineThatDroppedOnTheWayGoesOnASecondLater() async throws {
+        let film = Data((0..<4_500_000).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ 1) })
+        /// Each answer in turn breaks off after so many bytes; those after them are whole.
+        func dropping(after sent: Int...) -> StubServer {
+            let serve = StubServer.file(film, lastModified: "Wed, 02 Dec 2026 10:00:00 GMT", chunk: 1_100_000)
+            let left = Locked(sent)
+            return StubServer { request in
+                var reply = serve(request)
+                guard !left.value.isEmpty else { return reply }
+                let sent = left.value.removeFirst()
+                // The pause: what came just before the line dropped is not always handed on.
+                (reply.body, reply.error, reply.pause) = (
+                    Data(reply.body.prefix(sent)), URLError(.networkConnectionLost), .milliseconds(500)
+                )
+                return reply
+            }
+        }
+        let servers = [
+            "bristol": dropping(after: 1_100_000, 1_100_000, 1_100_000), "cardiff": dropping(after: 10_000),
+            "leeds": dropping(after: 1_100_000, 10_000),
+        ]
+        let phone = opened(as: nil)
+        phone.servers = servers.sorted { $0.key < $1.key }.map { id, server in
+            bristol(
+                id: id, at: server.baseURL,
+                api: FakeTransport { _ in
+                    (200, Data(#"{"Id":"\#(id)","ServerName":"\#(id)","Version":"12.4.0"}"#.utf8))
+                })
+        }
+        phone.inFront = true
+        for id in servers.keys { phone.add(items: [Self.film("a")], serverID: id, copy: .original) }
+        func download(_ id: String) -> Download? { phone.downloads.first { $0.manifest.serverID == id } }
+        await waitUntil { download("bristol")?.state == .done }
+        func asked(_ id: String) -> [String?] {
+            servers[id]?.requests.map { $0.value(forHTTPHeaderField: "Range") } ?? []
+        }
+        #expect(asked("bristol") == [nil, "bytes=1100000-", "bytes=2200000-", "bytes=3300000-"])
+        let whole = try #require(download("bristol")).manifest
+        #expect(try Data(contentsOf: phone.store.fileURL(whole)) == film)
+        #expect(asked("cardiff") == [nil] && asked("leeds") == [nil, "bytes=1100000-"])
+        #expect(["cardiff", "leeds"].allSatisfy { download($0)?.state == .waiting(.unreachable) })
     }
 
     // MARK: Taken back
@@ -451,8 +522,10 @@ import Testing
         #expect(wentOn)
     }
     private func goesOnOverARealConnection() async throws -> Bool {
-        let film = SecureStubServer.File(patternOf: 5_000_000, pace: 0.05)
-        let server = try await SecureStubServer.guarded { _ in .file(film) }
+        let film = SecureStubServer.File(patternOf: 24_000_000)
+        // Ten seconds until it is cut: still on its way when the test looks, however busy this Mac is.
+        let slow = SecureStubServer.File(patternOf: film.count, pace: 0.1)
+        let server = try await SecureStubServer.guarded { .file($0.value("Range") == nil ? slow : film) }
         let phone = opened(as: nil)
         phone.servers = [bristol(at: server.url)]
         phone.inFront = true
@@ -697,6 +770,28 @@ import Testing
         if byDownloadNow { phone.downloadNow("bristol/a") } else { phone.wifiOnly = false }
         await waitUntil { !phone.downloads[0].manifest.wantsDetails }
         #expect(api.requests.count { $0.url?.pathExtension == "sup" } == 2)
+    }
+
+    /// Whoever sees cellular used switches Wi-Fi Only on: one that began without it stops, as its film does.
+    @Test(arguments: [true, false]) func wifiOnlySwitchedOnStopsAPictureSubtitle(hasVPN: Bool) async throws {
+        network.value = NetworkUnderneath(type: .cellular, isMetered: true, hasVPN: hasVPN)
+        let (film, api) = try subtitled()
+        let server = SlowPictures(api)
+        let phone = opened(as: nil)
+        phone.wifiOnly = false
+        phone.servers = [bristol(api: server)]
+        phone.inFront = true
+        phone.networkChanged(wifi: false)
+        phone.add(items: [film], serverID: "bristol", copy: .original)
+        await waitUntil { server.begun.value == 1 }
+        phone.wifiOnly = true
+        await waitUntil { phone.artworkRevisions["bristol/a"] == 1 }
+        #expect(server.silent.calledOff == 1 && server.begun.value == 1 && phone.downloads[0].manifest.wantsDetails)
+        server.isSlow.value = false
+        network.value = NetworkUnderneath(type: .wifi, hasVPN: hasVPN)
+        phone.networkChanged(wifi: true)
+        await waitUntil { !phone.downloads[0].manifest.wantsDetails }
+        #expect(server.begun.value == 3)
     }
 
     /// Its server can take minutes to begin one, and Wi-Fi be gone by then, or the app about to be suspended. With a

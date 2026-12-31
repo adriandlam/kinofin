@@ -39,7 +39,7 @@ struct MiniPlayerView: View {
         .padding(.vertical, panel ? 10 : 0)
         .buttonStyle(.borderless).foregroundStyle(.primary)
         .overlay(alignment: .bottom) {
-            if !presentation.waiting {
+            if !presentation.waiting, !presentation.isLive {
                 Capsule().fill(.white.opacity(0.26)).frame(height: 2)
                     .overlay(alignment: .leading) {
                         GeometryReader { bar in

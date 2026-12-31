@@ -130,6 +130,7 @@ struct LibrariesPane: View {
     private func pane(_ library: LibraryModel, browse: TouchBrowsePreferences) -> some View {
         let kinds = [LibraryLink.Group.catalog, .personal].flatMap {
             $0.rows(hasSeerr: false, hasTrakt: library.trakt.signedIn, hasLibraries: library.libraries.isOffered,
+                hasLiveTV: !library.homeModel.liveTVServers.isEmpty,
                 order: browse.sidebarOrder)
         }
         let shown = browse.libraries.filter(\.canHide)

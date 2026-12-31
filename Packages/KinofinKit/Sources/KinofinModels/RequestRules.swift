@@ -67,6 +67,9 @@ public enum RequestRules {
         var rows: [RequestChoice] = []
         if options.hd != nil { rows.append(RequestChoice(quality: .hd, detail: name(false), taken: taken(title.hdStatus))) }
         if options.uhd != nil { rows.append(RequestChoice(quality: .uhd, detail: name(true), taken: taken(title.uhdStatus))) }
+        // No server in Seerr to send it to, or a person who may not ask: Seerr takes it for its owner to see to, or says why
+        // not. With no row at all Request was grey on the iPhone and did nothing on the Mac.
+        if rows.isEmpty { rows.append(RequestChoice(quality: .hd, taken: taken(title.hdStatus))) }
         if rows.count == 2, rows.allSatisfy(\.open) {
             let names = [name(false), name(true)].compactMap { $0 }
             rows.append(RequestChoice(quality: .both, detail: names.count == 2 ? names.joined(separator: " and ") : nil))

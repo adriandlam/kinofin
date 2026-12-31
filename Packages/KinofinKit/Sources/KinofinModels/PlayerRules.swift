@@ -481,6 +481,10 @@ package struct RoomyLink {
 
     package init() {}
 
+    /// Another stream plays. With the last one's samples counted on, the original was offered back three seconds after
+    /// a still lower quality had been picked.
+    package mutating func begin() { inARow = 0 }
+
     package mutating func offer(seen: Int, original: Int?, lighter: Bool, allowed: Quality) -> KeepUpOffer? {
         let cap = if case .limit(let cap) = allowed { cap } else { Int.max }
         inARow = lighter && original.map { seen * 2 > $0 * 3 && $0 <= cap } == true ? inARow + 1 : 0
@@ -596,6 +600,14 @@ public enum PlaybackFailure {
         }
     }
 
+    /// A TV channel that won't open or stops for good, for any `JellyfinError.server` and when it took too long; other
+    /// errors have `opening`'s words. The server doesn't say which of the two it is.
+    /// `name`: the channel's, or nil on the Mac, whose card names it already.
+    public static func channel(_ name: String?, server: String) -> String {
+        name.map { String(localized: "\($0) has no signal, or \(server) has no free tuner.") }
+            ?? String(localized: "No signal, or no free tuner on \(server).")
+    }
+
     /// Another quality, track or player that the server didn't give: the stream plays on as it was.
     public static let change = "Couldn’t make that change. Try again."
 
@@ -701,6 +713,9 @@ package struct StreamOutage {
 public enum PlayerSessionRules {
     public static let recoveryWindow: Duration = .seconds(60)
     public static let retryInterval: Duration = .seconds(4)
+    /// How long a stream the server said it can't make may still come. AVPlayer asks for it again by itself, and a
+    /// converter that was only busy, as with the title before, has it by then.
+    public static let refusalWait: Duration = .seconds(3)
 
     public static let shortEnd: Double = 30
     public static let unattendedLimit = 3

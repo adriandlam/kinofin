@@ -27,6 +27,7 @@ import Observation
     @ObservationIgnored private var seerrTask: Task<Void, Never>?
     @ObservationIgnored private let visibility: @MainActor () -> LibraryVisibility
     @ObservationIgnored private let clips: @MainActor (String) -> Bool
+    @ObservationIgnored private let people: Bool
     @ObservationIgnored private let renew: (@MainActor ([MergedItem]) async -> Void)?
     /// The quality last requested: the next Request asks for it again while it's open.
 
@@ -39,10 +40,12 @@ import Observation
         project: @escaping @MainActor (MergedItem) -> MergedItem = { $0 },
         seerr: @escaping @MainActor () async -> SeerrClient? = { nil },
         visibility: @escaping @MainActor () -> LibraryVisibility = { LibraryVisibility() },
-        clips: @escaping @MainActor (String) -> Bool = { _ in true }) {
+        clips: @escaping @MainActor (String) -> Bool = { _ in true }, people: Bool = true
+    ) {
         self.defaults = defaults
         self.visibility = visibility
         self.clips = clips
+        self.people = people
         self.renew = renew
         memory = RecentSearches(defaults: defaults)
         recent = memory.read()
@@ -61,7 +64,7 @@ import Observation
         let (servers, failing) = servers()
         askSeerr(term)
         let results = await SearchBuilder.library(term, servers: servers, failing: failing, clips: clips,
-            visibility: visibility(), held: { held() ?? [] }, renewal: renewal, renew: renew,
+            people: people, visibility: visibility(), held: { held() ?? [] }, renewal: renewal, renew: renew,
             late: { [weak self] in self?.search.show($0, for: term) })
         // No Results is said once Seerr has answered, or after a while without it.
         Task { [weak self] in

@@ -380,6 +380,12 @@ func aJumpOnTheTimelineEndsOnTheKeyframeBefore(file: String, place: Double, land
 @MainActor @Test func thePictureDropsForTheBackgroundAndTheSoundPlaysOn() async throws {
     let (engine, recorder) = try engine(MPVMedia(url: try fixtureFile("mpv-audio-switch.mkv")))
     defer { engine.close() }
+    // Whether a frame is up each time that is said.
+    var up: [Bool] = []
+    engine.onEvent = {
+        recorder.events.append($0)
+        if $0 == .picture(true) { up.append(engine.property("video-frame-info/interlaced") != nil) }
+    }
     engine.start(at: 0)
     await waitUntil { recorder.events.contains(.landed) }
     let track = try #require(engine.property("vid"))
@@ -396,13 +402,89 @@ func aJumpOnTheTimelineEndsOnTheKeyframeBefore(file: String, place: Double, land
     await waitUntil { (engine.currentTime ?? 0) > 0.3 }
     #expect(engine.property("pause") == "no")
     engine.setPictureShown(true)
-    await waitUntil { engine.property("vid") == track }
-    #expect(!recorder.events.contains(.ended) && ahead() == whole)
+    #expect(recorder.events.last == .picture(false))
+    await waitUntil { !up.isEmpty }
+    #expect(engine.property("vid") == track && !recorder.events.contains(.ended) && ahead() == whole)
+    engine.setPictureShown(false)
+    await waitUntil { engine.property("video-frame-info/interlaced") == nil }
+    try await Task.sleep(for: .milliseconds(50))
+    engine.setPictureShown(true)
+    await waitUntil { up.count > 1 }
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(up == [true, true], "once for each return")
     engine.setPictureShown(false)
     #if os(iOS)
     engine.setPictureInPictureActive(true)
     await waitUntil { engine.property("vid") == track }
     #endif
+    // Back in the app after the film was closed meanwhile.
+    engine.close()
+    engine.setPictureShown(false)
+    engine.setPictureShown(true)
+}
+
+/// For the picture's return mpv throws away all it has loaded and reads the film again. Ten seconds of sound, decoded while
+/// the picture is gone, are no part of that, and mpv plays them on instead of stopping until its buffer is full. A channel
+/// comes back as it did.
+@MainActor @Test(arguments: [false, true]) func theSoundIsReadyForThePicturesReturn(isLive: Bool) async throws {
+    var film = MPVMedia(url: try fixtureFile("mpv-forty-seconds.mkv"))
+    film.isLive = isLive
+    let (engine, recorder) = try engine(film)
+    defer { engine.close() }
+    // As on an iPhone.
+    for (name, value) in MPVEngine.soundAhead { engine.command("set", name, value) }
+    func told() -> [String?] { ["ad-queue-max-samples", "cache-pause"].map(engine.property) }
+    func plays(to seconds: Double) async throws {
+        await waitUntil { (engine.currentTime ?? 0) > seconds }
+        try #require((engine.currentTime ?? 0) > seconds)
+    }
+    engine.start(at: 0)
+    engine.play()
+    try await plays(to: 0.2)
+    #expect(recorder.events.contains(.landed) && told() == ["4800", "yes"])
+    engine.setPictureShown(false)
+    try await plays(to: 0.6)
+    #expect(told() == [isLive ? "4800" : "100000000", "yes"])
+    if !isLive { await waitUntil { (engine.soundDecoded ?? 0) > 9 } }
+    let decoded = try #require(engine.soundDecoded)
+    engine.setPictureShown(true)
+    #expect(told() == ["4800", isLive ? "yes" : "no"] && engine.property("vid") == "1")
+    guard !isLive else { return }
+    // Before that sound is over it stops as ever again: a second before, eight at this speed.
+    engine.rate = 8
+    await waitUntil { engine.property("cache-pause") == "yes" }
+    #expect((decoded - 8..<decoded).contains(engine.currentTime ?? 0))
+    // So it does after a jump, which throws the sound away.
+    for leaves in [true, false] {
+        engine.rate = 1
+        // Left again right after a return, mpv may say nothing of the sound for a moment, and the film comes back as it did.
+        await waitUntil {
+            engine.setPictureShown(false)
+            guard (engine.soundDecoded ?? 0) > (engine.currentTime ?? 0) + 5 else { return false }
+            engine.setPictureShown(true)
+            return engine.property("cache-pause") == "no"
+        }
+        if leaves { engine.setPictureShown(false) } else { engine.seek(to: 30) }
+        #expect(engine.property("cache-pause") == "yes")
+    }
+}
+
+/// Another decoder has none of what the old one had decoded ahead: the sound would be silent for as long.
+@MainActor @Test(arguments: [false, true]) func lessLoudSoundsLoseNoneOfTheSound(pictureIsBack: Bool) async throws {
+    let (engine, recorder) = try engine(MPVMedia(url: try fixtureFile("mpv-forty-seconds.mkv")))
+    defer { engine.close() }
+    for (name, value) in MPVEngine.soundAhead { engine.command("set", name, value) }
+    engine.start(at: 0)
+    engine.play()
+    await waitUntil { (engine.currentTime ?? 0) > 0.2 }
+    engine.setReduceLoudSounds(true)
+    engine.setPictureShown(false)
+    await waitUntil { (engine.soundDecoded ?? 0) > 5 }
+    if pictureIsBack { engine.setPictureShown(true) }
+    #expect(!recorder.events.contains(.jumped))
+    engine.setReduceLoudSounds(false)
+    await waitUntil { recorder.events.contains(.jumped) }
+    #expect((engine.currentTime ?? 40) < 4)
 }
 
 /// The next episode starting in the background: dropped before the file is open, the picture is never decoded, the
@@ -420,6 +502,23 @@ func aJumpOnTheTimelineEndsOnTheKeyframeBefore(file: String, place: Double, land
     engine.setPictureShown(true)
     await waitUntil { engine.property("vid") == "1" && engine.property("dwidth") != nil }
     #expect(!recorder.events.contains(.ended) && !recorder.events.contains(.failed))
+}
+
+/// Radio among the channels: nothing is on its way back.
+@MainActor @Test func soundAloneMissesNoPicture() async throws {
+    let sound = SecureStubServer.File(silence: 5)
+    let radio = try scratchFolder().appending(path: "radio.wav")
+    try sound.read(0..<sound.count).write(to: radio)
+    let (engine, recorder) = try engine(MPVMedia(url: radio))
+    defer { engine.close() }
+    engine.setPictureShown(false)
+    engine.start(at: 0)
+    // Before mpv knows what is in it, and after.
+    engine.setPictureShown(true)
+    await waitUntil { recorder.events.contains(.landed) }
+    engine.setPictureShown(false)
+    engine.setPictureShown(true)
+    #expect(!recorder.events.contains(.picture(false)) && engine.property("aid") == "1")
 }
 
 /// The same for a file with no sound: its tracks are only known once it is open, and it must not end or fail there.
@@ -554,6 +653,18 @@ func onlyAnMP4IsReadWithMuchRoom(file: String, mp4: Bool, bytes: Int) throws {
     isMetered = false
     engine.start(at: 60)
     #expect(held() == [1 << 30, 1000 << 20])
+}
+
+/// A channel's line that dropped comes back as another stream, which the model asks for. A film's is the same file, and
+/// mpv waits ten minutes for it.
+@MainActor @Test(arguments: [true, false]) func redialsForASecond(isLive: Bool) throws {
+    var media = MPVMedia(url: URL(string: "http://127.0.0.1:9/stream")!)
+    media.isLive = isLive
+    let engine = MPVEngine(media, video: false, isMetered: { false })
+    defer { engine.close() }
+    engine.start(at: 0)
+    let options = engine.property("stream-lavf-o")?.split(separator: ",").map(String.init) ?? []
+    #expect(Set(options) == ["reconnect=1", "reconnect_streamed=1", "reconnect_delay_max=\(isLive ? 1 : 600)"])
 }
 
 /// An untouched DVD rip or a 1080i recording showed comb lines on movement: mpv leaves frames marked interlaced as they

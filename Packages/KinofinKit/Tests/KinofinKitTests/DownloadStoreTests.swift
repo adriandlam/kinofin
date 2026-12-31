@@ -304,9 +304,10 @@ private final class BusyServer: HTTPTransport {
     }
     let before = try film([track(2, "Full", "eng"), track(3, "SDH", "eng"), track(4, "Full", "spa")])
     let served = Locked(before), spanishIsReady = Locked(false)
+    let listComes = Locked(true)
     let transport = FakeTransport { request in
         let path = request.url?.path ?? ""
-        if path == "/Items/e1" { return (200, served.value) }
+        if path == "/Items/e1" { return listComes.value ? (200, served.value) : (503, Data()) }
         guard path.contains("/Subtitles/"), spanishIsReady.value || !path.contains("/Subtitles/4/") else { return (404, Data()) }
         return (200, Data("1\n".utf8))
     }
@@ -326,6 +327,11 @@ private final class BusyServer: HTTPTransport {
     await pass()
     #expect(numbers() == ["2 Full eng", "3 SDH eng", "4 Full spa"])
     #expect(try saved() == ["2.eng.srt", "3.eng.srt"])
+    // Nor when the new list doesn't come: English was fetched as number 4 and shown as Spanish.
+    listComes.value = false
+    await pass()
+    #expect(try saved() == ["2.eng.srt", "3.eng.srt"])
+    listComes.value = true
 
     // Numbered as before, the one still missing is fetched.
     served.value = before
@@ -418,28 +424,36 @@ func pictureSubtitlesInsideAnMKVAreNotFetchedToo(container: String, convertedBit
     #expect(saved == ["0.fre.srt"])
 }
 
-/// The server's file replaced by one without its picture subtitles: the download is still the old file and has them.
+/// The server's file replaced by one with its two sounds the other way round: the download is still the old file. The same
+/// file read anew is told by its size, and what the server calls its tracks by now is taken over.
 @Test func aFilmReplacedOnTheServerKeepsItsOwnTracksHere() async throws {
     let s = store()
     defer { try? FileManager.default.removeItem(at: s.root) }
     let m = manifest("e1")
     try s.create(m)
-    func film(_ codecs: [(StreamKind, String)]) throws -> Data {
+    func film(_ titles: [String], size: Int64) throws -> Data {
         var film = BaseItem(id: "e1", name: "The Lamp Room", serverID: "s1", type: "Movie")
-        let tracks = codecs.enumerated().map { MediaStream(type: $1.0, index: $0, codec: $1.1, language: "eng") }
-        film.mediaSources = [MediaSource(id: "e1-src", container: "mkv", mediaStreams: tracks)]
+        let tracks = titles.enumerated().map { index, title in
+            var track = MediaStream(type: .audio, index: index, codec: "aac", language: "eng")
+            track.title = title
+            return track
+        }
+        film.mediaSources = [MediaSource(id: "e1-src", container: "mkv", mediaStreams: tracks, size: size)]
         return try JellyfinJSON.encoder.encode(film)
     }
-    let served = Locked(try film([(.video, "hevc"), (.audio, "dts"), (.subtitle, "PGSSUB")]))
+    let served = Locked(try film(["Main", "Commentary"], size: 10))
     let transport = FakeTransport { $0.url?.path == "/Items/e1" ? (200, served.value) : (404, Data()) }
     let client = JellyfinClient(
         baseURL: URL(string: "https://jellyfin.example.com")!,
         identity: ClientIdentity(deviceID: "D", deviceName: "Phone"), token: "T", userID: "u1", transport: transport)
-    func codecs() -> [String?] { s.item(for: m)?.mediaSources?.first?.mediaStreams.map(\.codec) ?? [] }
+    func titles() -> [String?] { s.item(for: m)?.mediaSources?.first?.mediaStreams.map(\.title) ?? [] }
     await s.saveSidecars(m, client: client, includeEmbeddedSubtitles: true) { _, _ in [] }
-    served.value = try film([(.video, "hevc"), (.audio, "aac")])
+    served.value = try film(["Commentary", "Main"], size: 12)
     await s.saveSidecars(m, client: client, includeEmbeddedSubtitles: true, keepSaved: true) { _, _ in [] }
-    #expect(codecs() == ["hevc", "dts", "PGSSUB"])
+    #expect(titles() == ["Main", "Commentary"])
+    served.value = try film(["Surround", "Commentary"], size: 10)
+    await s.saveSidecars(m, client: client, includeEmbeddedSubtitles: true, keepSaved: true) { _, _ in [] }
+    #expect(titles() == ["Surround", "Commentary"])
 }
 
 /// A subtitle keeps its own format: Jellyfin's codec names become the file's extension.

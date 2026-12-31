@@ -17,6 +17,16 @@ private func merged(_ type: String, position: Int64 = 0) -> MergedItem {
     return MergedItem(id: "m1", copies: [ItemCopy(serverID: "s1", item: item)])
 }
 
+/// The Title menu's and a right-click's: nothing about a file, a page or having watched it.
+@Test func aChannelsMenu() {
+    func menu(omit: Set<ItemMenuEntry>) -> [[ItemMenuEntry]] {
+        ItemMenuRule.entries(for: merged("TvChannel"), copies: [], hasTrailer: false, omit: omit, watchlisted: false)
+    }
+    #expect(menu(omit: []) == [[.play], [.addFavorite]])
+    // Its server is away: nothing starts it.
+    #expect(menu(omit: ItemMenu.plays) == [[.addFavorite]])
+}
+
 /// The page's ⋯ leaves out what its Play and heart already do.
 @Test func ellipsisOmitsButtons() {
     let copies = [copy("s1", 1080), copy("s2", 2160)]

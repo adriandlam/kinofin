@@ -4,10 +4,18 @@ import KinofinWidgetsKit
 import SwiftUI
 
 struct AwayGalleryView: View {
-    static let names: Set<String> = ["live-activity", "live-activity-paused", "dynamic-island", "controls"]
+    static let names: Set<String> = [
+        "live-activity", "live-activity-paused", "live-activity-channel", "dynamic-island", "controls",
+    ]
     let name: String
     private var state: AwayPlayback {
-        AwayPlayback(deviceID: "gallery", title: "Harbour Lights", detail: "S4, E7 on Living Room",
+        if name == "live-activity-channel" {
+            return AwayPlayback(
+                deviceID: "gallery", title: "Harbour News", detail: "On Den", position: 0, duration: 0, paused: false,
+                sampledAt: .now, canSeek: false, isEndless: true)
+        }
+        return AwayPlayback(
+            deviceID: "gallery", title: "Harbour Lights", detail: "S4, E7 on Living Room",
             position: 1940, duration: 3180, paused: name == "live-activity-paused", sampledAt: .now)
     }
     var body: some View {

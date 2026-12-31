@@ -26,6 +26,8 @@ import QuartzCore
     public var holdsSeeks = false
 
     public private(set) var started: Double?
+    /// The last stream to take the place of its first.
+    public private(set) var replacement: URL?
     public private(set) var played = false
     public private(set) var playCount = 0
     public private(set) var closed = false
@@ -68,7 +70,10 @@ import QuartzCore
         currentTime = seconds
         if !holdsLanding { onEvent?(.landed) }
     }
-    public func replace(with url: URL, at seconds: Double) async { start(at: seconds) }
+    public func replace(with url: URL, at seconds: Double, while wanted: @escaping @MainActor () -> Bool) async {
+        replacement = url
+        start(at: seconds)
+    }
     public func play() {
         played = true
         playCount += 1
@@ -114,9 +119,9 @@ import QuartzCore
         onEvent = nil
     }
     /// What happens while it ends, before `closeAndWait` returns.
-    public var whileEnding: (@MainActor () -> Void)?
+    public var whileEnding: (@MainActor () async -> Void)?
     public func closeAndWait() async {
         close()
-        whileEnding?()
+        await whileEnding?()
     }
 }

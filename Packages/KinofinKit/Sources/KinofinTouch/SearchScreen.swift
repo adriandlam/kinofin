@@ -336,7 +336,7 @@ struct SearchScreen: View {
 /// Puts the keyboard away as a finger lands on the tab bar, which stays in reach on the iPad. Asked at the change of tab
 /// it was too late: iOS took Search away with its field in use, never brought the next page, and left the keyboard over
 /// every tab (iPadOS 27.2, 26 December 2026).
-private struct TypingEndsAtTabBar: UIViewRepresentable {
+struct TypingEndsAtTabBar: UIViewRepresentable {
     func makeUIView(context: Context) -> UIView { Page() }
     func updateUIView(_ view: UIView, context: Context) {}
 

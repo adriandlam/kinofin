@@ -10,9 +10,10 @@ public enum SearchBuilder {
     /// its server since, or no longer this person's to see, so it is looked at once more when they are in. `renew`: the same,
     /// asking only for the titles found on those lists alone. `late`: what is in so far, once one has answered and the rest
     /// have had a moment, and again as each of them answers: a server that is slow or doesn't answer held every result back.
-    /// `clips`: whether a server may have home or music videos to find.
+    /// `clips`: whether a server may have home or music videos to find. `people` false: nothing will show any.
     @MainActor public static func library(_ term: String, servers: [SignedInServer], failing: Set<String>,
-        clips: @MainActor (String) -> Bool = { _ in true }, visibility: LibraryVisibility = LibraryVisibility(),
+        clips: @MainActor (String) -> Bool = { _ in true }, people: Bool = true,
+        visibility: LibraryVisibility = LibraryVisibility(),
         held: @escaping @MainActor () -> [MergedItem], renewal: Task<Void, Never>? = nil,
         renew: (@MainActor ([MergedItem]) async -> Void)? = nil,
         late: @escaping @MainActor (SearchResults) -> Void = { _ in }) async -> SearchResults {
@@ -37,14 +38,15 @@ public enum SearchBuilder {
             onLists = shown.filter { title in !top.contains(where: title.sharesCopy) }
             return results
         }
-        let found = await answers(to: asked.map { server in
-            { @Sendable [clips = clips(server.id)] in
-                async let found = try? await server.client.search(term: term)
-                async let lists = try? await server.client.lists(term: term, clips: clips)
-                async let named = try? await server.client.people(term: term)
-                return (titles: await found, lists: await lists, people: await named)
-            }
-        }, patience: PageBuilder.patience, enough: { $0.titles != nil }, late: { late(await results($0)) })
+        let found = await answers(
+            to: asked.map { server in
+                { @Sendable [clips = clips(server.id)] in
+                    async let found = try? await server.client.search(term: term)
+                    async let lists = try? await server.client.lists(term: term, clips: clips)
+                    async let named = people ? try? await server.client.people(term: term) : []
+                    return (titles: await found, lists: await lists, people: await named)
+                }
+            }, patience: PageBuilder.patience, enough: { $0.titles != nil }, late: { late(await results($0)) })
         let now = await results(found)
         guard renewal != nil || renew != nil, !onLists.isEmpty, now.answered else { return now }
         late(now)

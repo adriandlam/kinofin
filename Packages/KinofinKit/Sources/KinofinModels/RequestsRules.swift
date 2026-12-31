@@ -84,13 +84,17 @@ public enum RequestsRules {
         return words.compactMap { $0 }.joined(separator: " ")
     }
 
+    /// "7 hr 12 min", until a download is there; nil where Seerr doesn't say, or that time is over.
+    static func left(_ title: SeerrTitle, now: Date) -> String? {
+        guard let finishes = title.download?.finishes, finishes > now else { return nil }
+        return span(finishes.timeIntervalSince(now))
+    }
+
     /// A title's state in a line, where nothing else says it (its own page, a Discover tile): "Ready in 20 min",
     /// "In Theaters 18 Dec", "Searching".
     public static func line(_ title: SeerrTitle, now: Date = .now) -> String {
         switch title.status {
-        case .downloading:
-            guard let finishes = title.download?.finishes, finishes > now else { return "Downloading" }
-            return "Ready in \(span(finishes.timeIntervalSince(now)))"
+        case .downloading: return left(title, now: now).map { "Ready in \($0)" } ?? "Downloading"
         case .comingSoon(let date):
             guard let date else { return "Coming Soon" }
             let day = releaseDay(date, month: .abbreviated)

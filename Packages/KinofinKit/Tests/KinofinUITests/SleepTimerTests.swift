@@ -52,3 +52,8 @@ private let e8 = BaseItem(id: "e8", name: "E8", serverID: "s1", type: "Episode")
         "15 Minutes", "30 Minutes", "45 Minutes", "60 Minutes", "90 Minutes", "End of Episode",
     ])
 }
+
+@Test func noEndOfTitle() {
+    #expect(SleepTimer.choices(live: true) == [15, 30, 45, 60, 90].map(SleepTimer.Choice.minutes))
+    #expect(SleepTimer.choices(live: false) == SleepTimer.choices)
+}

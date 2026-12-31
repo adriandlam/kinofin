@@ -278,9 +278,19 @@ struct PlayerSurface: NSViewRepresentable {
 /// The system's AirPlay route picker, drawn white like the controls beside it.
 struct AirPlayButton: NSViewRepresentable {
     let player: AVPlayer?
+    /// Its list of TVs opens.
+    let opens: () -> Void
+
+    @MainActor final class Coordinator: NSObject, @preconcurrency AVRoutePickerViewDelegate {
+        var opens: () -> Void = {}
+        func routePickerViewWillBeginPresentingRoutes(_ view: AVRoutePickerView) { opens() }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> AVRoutePickerView {
         let view = AVRoutePickerView()
+        view.delegate = context.coordinator
         view.isRoutePickerButtonBordered = false
         view.setRoutePickerButtonColor(.white, for: .normal)
         view.setRoutePickerButtonColor(NSColor.white.withAlphaComponent(0.7), for: .normalHighlighted)
@@ -289,6 +299,7 @@ struct AirPlayButton: NSViewRepresentable {
     }
 
     func updateNSView(_ view: AVRoutePickerView, context: Context) {
+        context.coordinator.opens = opens
         if view.player !== player { view.player = player }
     }
 }

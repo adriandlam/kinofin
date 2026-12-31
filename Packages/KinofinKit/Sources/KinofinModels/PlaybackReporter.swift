@@ -37,6 +37,10 @@ import KinofinKit
     /// The newest of the reports that start and end a session: once closed, the last one.
     private(set) var boundary: Task<Void, Never>?
     private var ended = false
+    /// A TV channel. One may have no live stream's ID.
+    private var isLive: Bool { item?.type == .channel }
+    /// A channel's newest Progress, until it is answered.
+    private var progressing: Task<Void, Never>?
     private let defaults: UserDefaults
     /// Where playback stands still, and since when; nil while it plays.
     private var still: (at: Int64, since: Date)?
@@ -56,9 +60,10 @@ import KinofinKit
 
     /// A new play session: the report every later event updates. `announce` tells the server. The file's `bitrate`, the
     /// `limit` it was asked for under and why this player (`choice`) are for the diagnostics only.
+    /// `liveStreamID`: a channel's, with each stream of it. The server then gives the tuner back when the app dies.
     package func begin(
         session: String, decision: PlaybackDecision, engine: Engine, streams: [MediaStream], position: Int64,
-        playing: Bool, bitrate: Int? = nil, limit: Int? = nil, choice: String? = nil
+        playing: Bool, bitrate: Int? = nil, limit: Int? = nil, choice: String? = nil, liveStreamID: String? = nil
     ) {
         guard let now = state() else { return }
         // Copy and Share Diagnostics and a crash report say how the last title played; kept on disk so a crash can't
@@ -71,6 +76,8 @@ import KinofinKit
         replaced = report
         report = PlayerPolicy.report(copy: copy, session: session, method: decision.method, position: position,
             playing: playing, volume: now.volume, muted: now.muted, tracks: now.tracks)
+        report?.liveStreamID = liveStreamID
+        report?.canSeek = !isLive
     }
 
     /// Ends the session `begin` replaced, where it was left, and starts the new one. Returns once both reports have
@@ -90,21 +97,6 @@ import KinofinKit
     /// report would end the session of the title that follows.
     package func follow(_ last: PlaybackReporter) { boundary = last.boundary }
 
-    /// A stream that began loading and won't play: told its session stopped, the server ends the conversion now, not
-    /// when it notices nobody is there. After the reports on their way, before the next stream's. With the position,
-    /// as a stop without one marks the title watched. Not queued when it can't be sent: it says nothing new.
-    package func drop(session: String, method: PlayMethod) {
-        guard method != .directPlay, let now = state() else { return }
-        var dropped = PlayerPolicy.report(copy: copy, session: session, method: method, position: now.position,
-            playing: false, volume: now.volume, muted: now.muted, tracks: now.tracks)
-        // Nor is the position news to the server: after a long pause it can be older than what it has.
-        dropped.failed = true
-        boundary = Task { [client, dropped, previous = boundary] in
-            await previous?.value
-            try? await client.report(.stopped(dropped))
-        }
-    }
-
     /// The title can't play, or play on. One that never opened has no note yet: the one there is about another title.
     /// `limit`: the bit rate the stream that failed was to stay under.
     package func noteFailed(_ why: String?, limit: Int?) {
@@ -123,9 +115,26 @@ import KinofinKit
     /// The last report, on its way; nil when no session is open. Nothing is sent after it.
     package func end(at ticks: Int64) -> Task<Void, Never>? {
         ended = true
+        return leave(at: ticks)
+    }
+
+    /// The last report of a channel that is let go while its player stays: the next `begin` and `announce` go on from
+    /// here. Its task belongs into `LivePlayback.letGo(after:)`. nil when no session is open.
+    package func leave(at ticks: Int64) -> Task<Void, Never>? {
         guard let last = report else { return nil }
         report = nil
         return cross(ending: last, at: ticks, starting: nil)
+    }
+
+    /// Before a channel's next stream begins, with the old one's player closed. The server's converter reads until it
+    /// hears that its session has ended, from the provider itself where the channel isn't shared, and a provider may
+    /// allow one line at a time: the next stream was refused, and the third in a minute said that there is no signal.
+    /// The line is free after a third of a second. The answer takes almost two (10.11, 12.4), so nobody waits for that.
+    package func freeLine(of source: MediaSource?) async {
+        guard source?.isShared != true, report?.playMethod != .directPlay else { return }
+        _ = leave(at: 0)
+        // Also the one of a change that this one overtook.
+        _ = await boundary?.value(within: .seconds(1), cancelling: false)
     }
 
     /// A report asked for while one is on its way goes once that one has landed, with the state then: a drag's seeks or
@@ -140,7 +149,14 @@ import KinofinKit
             let updated = PlayerPolicy.update(report, position: now.position, playing: now.playing, volume: now.volume,
                 muted: now.muted, tracks: now.tracks)
             self.report = updated
-            await send(.progress(updated), updated)
+            if isLive {
+                // For Stopped to wait for, whoever asked for this one and was called off.
+                let sending = Task { _ = await send(.progress(updated), updated) }
+                progressing = sending
+                await sending.value
+            } else {
+                await send(.progress(updated), updated)
+            }
         } while rules.next(session: report?.playSessionID)
     }
 
@@ -152,9 +168,10 @@ import KinofinKit
         }
     }
 
-    /// Since when playback has stood still at `ticks`, once that is a long pause.
+    /// Since when playback has stood still at `ticks`, once that is a long pause. Never for a channel: its position is
+    /// always 0, and the server ends one it hears nothing of.
     private func pausedLong(at ticks: Int64) -> Date? {
-        guard let still, abs(still.at - ticks) < PlaybackClock.tick,
+        guard !isLive, let still, abs(still.at - ticks) < PlaybackClock.tick,
             session.now().timeIntervalSince(still.since) >= Self.longPause
         else { return nil }
         return still.since
@@ -167,11 +184,17 @@ import KinofinKit
 
     private func cross(ending old: PlaybackReport?, at ticks: Int64, starting next: PlaybackReport?) -> Task<Void, Never> {
         rules.announcedSession = nil
-        let sending = Task { [previous = boundary] in
+        let sending = Task { [previous = boundary, progressing] in
             await previous?.value
+            // Arriving after Stopped, a Progress makes the channel play again on the server, and the end of the socket
+            // then counts this viewer out a second time.
+            await progressing?.value
             var movedOn = false
             if var old {
                 (old.positionTicks, old.isPaused) = (ticks, true)
+                // With it the server counts this viewer out, and the Close does so again: somebody else watching the
+                // same channel would lose the picture.
+                old.liveStreamID = nil
                 movedOn = await send(.stopped(old), old)
             }
             if let next {
@@ -240,8 +263,9 @@ import KinofinKit
             // replay an older position after the Stopped one's. A Stopped report always waits.
             if case .progress = event, Task.isCancelled || !current() { return movedOn }
             // Whatever the answer was, it waits: Jellyfin takes a report even of a title it no longer has, so a refusal is
-            // about the sign-in, the account's hours or a proxy in front, and passes.
-            await reported(waiting)
+            // about the sign-in, the account's hours or a proxy in front, and passes. With too little watched to keep, what
+            // waits already stays: a film finished with no server lost its tick when it was opened again for a moment.
+            if let waiting { await reported(waiting) }
         }
         return movedOn
     }

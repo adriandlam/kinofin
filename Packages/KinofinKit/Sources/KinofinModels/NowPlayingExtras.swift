@@ -30,6 +30,8 @@ public enum NowPlayingPill: Equatable, Sendable {
 public enum NowPlayingExtras {
     public static func picture(for item: BaseItem?, hideSpoilers: Bool) -> ImageRef? {
         guard let item else { return nil }
+        // A channel's logo: it has no backdrop.
+        if item.type == .channel { return item.image(.primary, maxWidth: 1280) }
         guard item.type == .episode else { return item.image(.backdrop, maxWidth: 1280) }
         if hideSpoilers {
             guard let show = item.parentBackdropItemID, let tag = item.parentBackdropImageTags?.first else { return nil }

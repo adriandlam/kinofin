@@ -16,6 +16,19 @@ private func target(_ id: String = "tv") -> RemoteTarget {
 }
 
 @Suite struct QueuedPlayTests {
+    /// A show sent as itself starts one of its episodes. The one sent just before it left the TV without Pause.
+    @Test func aShowSentAsItselfIsKnownByItsEpisodes() {
+        let show = BaseItem(id: "show", name: "Harbour Lights", serverID: "server", type: "Series")
+        let request = QueuedPlay.Request(
+            deviceID: "tv", item: MergedItem(id: "show", copies: [ItemCopy(serverID: "server", item: show)]))
+        func holds(episodeOf name: String?, on server: String = "server") -> Bool {
+            request.holds(RemoteNowPlayingItem(id: "e1", name: "Pilot", seriesName: name), on: server)
+        }
+        #expect(holds(episodeOf: "Harbour Lights"))
+        #expect(!holds(episodeOf: "Low Tide") && !holds(episodeOf: nil))
+        #expect(!holds(episodeOf: "Harbour Lights", on: "other"))
+    }
+
     @Test func playWaitsForItsOwnTargetAndFiresOnceAsSoonAsItHasASession() throws {
         var queue = QueuedPlay()
         queue.enqueue(.init(deviceID: "tv", item: item()), now: now)

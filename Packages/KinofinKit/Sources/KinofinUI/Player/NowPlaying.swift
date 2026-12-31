@@ -9,9 +9,10 @@ import MediaPlayer
     private weak var model: PlayerModel?
     private var targets: [(MPRemoteCommand, Any)] = []
     private var artwork: MPMediaItemArtwork?
+    private static weak var shown: NowPlaying?
 
     func attach(_ model: PlayerModel, images: ImageLoader?) {
-        self.model = model
+        (self.model, Self.shown) = (model, self)
         let center = MPRemoteCommandCenter.shared()
         func on(_ command: MPRemoteCommand, _ act: @escaping @MainActor (PlayerModel, MPRemoteCommandEvent) -> Void) {
             command.isEnabled = true
@@ -55,19 +56,24 @@ import MediaPlayer
         return MPMediaItemArtwork(boundsSize: size) { _ in NSImage(cgImage: picture, size: size) }
     }
 
-    /// The position, rate and state as they are now; the system runs the clock between updates.
+    /// The position, rate and state as they are now; the system runs the clock between updates. Not for a title that
+    /// the next one has followed: its picture can still come while its window fades out.
     func update() {
-        guard let model else { return }
-        SystemNowPlaying.offer(for: model.item, queued: model.shuffling, next: model.next)
+        guard let model, Self.shown === self else { return }
+        SystemNowPlaying.offer(for: model.item, queued: model.shuffling, next: model.next, live: model.isLive)
         MPNowPlayingInfoCenter.default().nowPlayingInfo = SystemNowPlaying.info(
             item: model.item, title: model.title, duration: model.duration, time: model.time,
-            playing: model.pictureRuns, speed: model.speed, artwork: artwork)
+            playing: model.pictureRuns, speed: model.speed, artwork: artwork,
+            live: model.live.map { ($0.title, $0.line) })
         MPNowPlayingInfoCenter.default().playbackState = model.showsPlaying ? .playing : .paused
     }
 
     func detach() {
         targets.forEach { $0.0.removeTarget($0.1) }
         targets.removeAll()
+        // The next title can be on before this one's window has faded out: what the system shows is that one's.
+        guard Self.shown === self else { return }
+        Self.shown = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         MPNowPlayingInfoCenter.default().playbackState = .stopped
     }

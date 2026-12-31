@@ -173,9 +173,10 @@ extension JellyfinClient {
         return StreamList.absolute(list, at: address)
     }
 
-    /// `segments` for a player that starts at `seconds`, with what it needs for that in `folder`: it opens the film there and
-    /// asks the server only for what follows. mpv asked for the film's beginning first, whatever its place, so Jellyfin
-    /// converted from 0:00, stopped, and began again. When that can't be had it is the list alone.
+    /// `segments` for a player that starts at `seconds`, with what it needs for that in `folder`: it opens the film
+    /// there and asks the server only for what follows. mpv asked for the film's beginning first, whatever its place,
+    /// so Jellyfin converted from 0:00, stopped, and began again. When that can't be had it is the list alone, but not
+    /// from a server that says it can't make them (`begin`).
     package func segments(
         of stream: URL, lasting ticks: Int64, from seconds: Double, in folder: URL
     ) async throws -> Data {
@@ -197,7 +198,11 @@ extension JellyfinClient {
             try await next.write(to: files.next)
             try Data().write(to: files.empty)
             return placed.list
-        } catch { return list }
+        } catch JellyfinError.server(status: 500) {
+            throw JellyfinError.server(status: 500)
+        } catch {
+            return list
+        }
     }
 
     /// The server has it once it has converted that far, which on disks that were asleep takes longer than an answer may.
@@ -214,24 +219,37 @@ extension JellyfinClient {
         }
     }
 
-    /// Has the server make `stream` from `seconds` on, for a player about to go there. AVPlayer asks for what comes before
-    /// every segment first, and Jellyfin starts at 0:00 for that; asked for the place then, it stops and starts again, and
-    /// the film waited for both. Too late or with an error this changes nothing.
-    package func begin(_ stream: URL, at seconds: Double, lasting ticks: Int64) async {
-        guard let address = try? await list(of: stream),
-            let (list, _) = try? await transport.send(
+    /// Has the server make `stream` from `seconds` on, for a player about to go there. AVPlayer asks for what comes
+    /// before every segment first, and Jellyfin starts at 0:00 for that; asked for the place then, it stops and starts
+    /// again, and the film waited for both. Too late this changes nothing.
+    ///
+    /// False when the server says that it can't: its converter breaks over the first segment, as with a graphics driver
+    /// that doesn't work, or has no folder to write to. Jellyfin 12.4 tells only whoever asks first, and leaves
+    /// everybody after that without an answer. A proxy's 502 or 504 says nothing of the kind: the server may still be
+    /// at it.
+    @discardableResult package func begin(_ stream: URL, at seconds: Double, lasting ticks: Int64) async -> Bool {
+        do {
+            let address = try await list(of: stream)
+            let (list, answer) = try await transport.send(
                 URLRequest(url: address),
                 whole: { head, size in
                     let list = StreamList.whole(head, size: size, lasting: ticks) ?? head
                     return StreamList.segment(at: seconds, in: list).map { _ in list }
-                }),
-            let name = StreamList.segment(at: seconds, in: list), let segment = URL(string: name, relativeTo: address)
-        else { return }
-        var request = URLRequest(url: segment)
-        // One byte: it comes when the segment is there, and the player fetches that itself.
-        request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
-        request.setValue(KinofinInfo.agent, forHTTPHeaderField: "User-Agent")
-        _ = try? await transport.send(request)
+                })
+            guard answer.statusCode != 500 else { return false }
+            guard let name = StreamList.segment(at: seconds, in: list),
+                let segment = URL(string: name, relativeTo: address)
+            else { return true }
+            var request = URLRequest(url: segment)
+            // One byte: it comes when the segment is there, and the player fetches that itself.
+            request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+            request.setValue(KinofinInfo.agent, forHTTPHeaderField: "User-Agent")
+            return try await transport.send(request).1.statusCode != 500
+        } catch JellyfinError.server(status: 500) {
+            return false
+        } catch {
+            return true
+        }
     }
 
     /// The address of the list of its segments, which its first playlist names.

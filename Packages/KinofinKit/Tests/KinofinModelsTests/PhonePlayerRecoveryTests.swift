@@ -437,6 +437,7 @@ final class ManualClock: @unchecked Sendable {
     private let lock = NSLock()
     private var now: Duration = .zero
     private var started = 0
+    private var sleeps: [UUID: Duration] = [:]
     var date: Date {
         let (seconds, attoseconds) = lock.withLock { now.components }
         return Date(timeIntervalSinceReferenceDate: Double(seconds) + Double(attoseconds) / 1e18)
@@ -445,9 +446,17 @@ final class ManualClock: @unchecked Sendable {
     func untilSleeping(_ count: Int) async {
         for _ in 0..<4_000 where lock.withLock({ started }) < count { try? await Task.sleep(for: .milliseconds(5)) }
     }
+    /// Whether somebody sleeps for so long. Moved before that, the clock would let them start at the new time.
+    func sleeps(for length: Duration) -> Bool { lock.withLock { sleeps.values.contains(length) } }
     var sleep: @Sendable (Duration) async throws -> Void {
         { [self] length in
-            let end = lock.withLock { started += 1; return now + length }
+            let id = UUID()
+            let end = lock.withLock {
+                started += 1
+                sleeps[id] = length
+                return now + length
+            }
+            defer { lock.withLock { sleeps[id] = nil } }
             while lock.withLock({ now }) < end { try await Task.sleep(for: .milliseconds(2)) }
         }
     }

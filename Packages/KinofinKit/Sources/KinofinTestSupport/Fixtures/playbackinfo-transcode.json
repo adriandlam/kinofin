@@ -1,7 +1,7 @@
 {
   "MediaSources": [
     {
-      "Id": "m1", "Container": "avi", "SupportsDirectPlay": false, "SupportsDirectStream": false, "SupportsTranscoding": true,
+      "Id": "m1", "Container": "avi", "RunTimeTicks": 30000000000, "SupportsDirectPlay": false, "SupportsDirectStream": false, "SupportsTranscoding": true,
       "TranscodingUrl": "/videos/i1/master.m3u8?DeviceId=D&MediaSourceId=m1&VideoCodec=hevc,h264&AudioCodec=aac&allowVideoStreamCopy=false&PlaySessionId=ps1&ApiKey=T&TranscodeReasons=VideoCodecNotSupported",
       "MediaStreams": [
         { "Type": "Video", "Index": 0, "Codec": "mpeg4", "Width": 720, "Height": 480 },

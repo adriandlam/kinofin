@@ -23,11 +23,12 @@ import Testing
     // MARK: Progress reports
 
     private func reporter(
-        _ transport: any HTTPTransport, at seconds: Int64 = 600, defaults: UserDefaults = testDefaults(suiteName: "reporter-\(UUID())")!,
-        now: @escaping () -> Date = { .now }
+        _ transport: any HTTPTransport, of item: BaseItem? = nil, at seconds: Int64 = 600,
+        defaults: UserDefaults = testDefaults(suiteName: "reporter-\(UUID())")!, now: @escaping () -> Date = { .now }
     ) -> PlaybackReporter {
         let prefs = Preferences(defaults: defaults)
-        let reporter = PlaybackReporter(client: client(transport), copy: copy, item: film,
+        let reporter = PlaybackReporter(
+            client: client(transport), copy: copy, item: item ?? film,
             session: PlaybackSession(prefs: prefs, now: now, sleep: { _ in try await Task.sleep(for: .seconds(3_600)) }), defaults: defaults)
         reporter.state = {
             .init(position: seconds * PlaybackClock.tick, playing: true, volume: 1, muted: false, tracks: TrackChoice(audio: 1, subtitle: nil))
@@ -36,6 +37,7 @@ import Testing
     }
 
     private let file = PlaybackDecision.localFile(URL(string: "https://server.invalid/file.mp4")!)
+    private let channel = BaseItem(id: "c1", name: "Harbour News", serverID: "s", type: .channel)
 
     /// A server that takes nothing: the Started report is let go, the Stopped one waits even when its caller was
     /// called off.
@@ -83,6 +85,34 @@ import Testing
         await reporter.end(at: 900 * PlaybackClock.tick)?.value
         #expect(waiting.count == 1)
         guard case .progress(900_0000000, _, finished: false)? = waiting.first ?? nil else { Issue.record("\(waiting)"); return }
+    }
+
+    /// Finished with no server, then opened again for a moment before it is back: its tick still waits to be sent. A report
+    /// that lands is the later word.
+    @Test func aShortLookWithNoServerLeavesTheTickWaiting() async throws {
+        let folder = try scratchFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let queue = StateQueue(file: folder.appending(path: "changes.json"))
+        func plays(to seconds: Int64, lands: Bool = false) async {
+            let server = FakeTransport { _ in
+                guard lands else { throw JellyfinError.unreachable }
+                return (204, Data())
+            }
+            let reporter = reporter(server, at: seconds)
+            reporter.reported = { await queue.wait($0, itemID: "film", serverID: "s") }
+            reporter.begin(session: "one", decision: file, engine: .avPlayer, streams: [], position: 0, playing: true)
+            await reporter.announce()
+            await reporter.progress()
+            await reporter.end(at: seconds * PlaybackClock.tick)?.value
+        }
+        await plays(to: 2_990)
+        await plays(to: 20)
+        guard case .progress(_, _, finished: true)? = await queue.pending.first?.kind else {
+            Issue.record("the tick is gone")
+            return
+        }
+        await plays(to: 20, lands: true)
+        #expect(await queue.pending.isEmpty)
     }
 
     /// A new stream of the same title: the old session ends where it was left before the new one starts, and nothing
@@ -221,6 +251,107 @@ import Testing
         await reporter.progress()
         await reporter.progress(regular: true)
         #expect(kept.sent.withLock { $0 }.count == 5)
+    }
+
+    /// "Playing one" and its body, for each report sent.
+    private func sent(_ transport: FakeTransport) throws -> [(line: String, body: [String: Any])] {
+        try transport.requests.map { request in
+            let body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data("{}".utf8)) as? [String: Any]
+            return ("\(request.url!.lastPathComponent) \(body?["PlaySessionId"] ?? "")", body ?? [:])
+        }
+    }
+
+    /// A channel let go and opened again in one player. Stopped has no `LiveStreamId`: with it the server counts the viewer
+    /// out, and the Close does so again.
+    @Test func leaveThenBegin() async throws {
+        let transport = FakeTransport { _ in (204, Data()) }
+        let reporter = reporter(transport, of: channel, at: 0)
+        func begin(_ session: String) {
+            reporter.begin(
+                session: session, decision: file, engine: .mpv, streams: [], position: 0, playing: true,
+                liveStreamID: "live")
+        }
+        begin("one")
+        await reporter.announce()
+        await reporter.progress()
+        await reporter.leave(at: 0)?.value
+        await reporter.progress()
+        #expect(reporter.leave(at: 0) == nil)
+        begin("two")
+        await reporter.announce()
+        await reporter.progress()
+        // Another quality keeps the stream, and its session ends as any other.
+        begin("three")
+        await reporter.announce()
+        await reporter.end(at: 0)?.value
+        let sent = try sent(transport)
+        #expect(
+            sent.map(\.line) == [
+                "Playing one", "Progress one", "Stopped one", "Playing two", "Progress two", "Stopped two",
+                "Playing three", "Stopped three",
+            ])
+        for (line, body) in sent {
+            #expect(body["LiveStreamId"] as? String == (line.hasPrefix("Stopped") ? nil : "live"))
+            #expect(body["CanSeek"] as? Bool == false && body["PositionTicks"] as? Int == 0)
+        }
+    }
+
+    /// Paused for hours a channel goes on reporting, and asks nothing before its Stopped. Also one whose stream has no
+    /// ID, which a server's plugin can hand over: it was taken for a film, and other devices showed buttons to skip.
+    @Test(arguments: ["live", nil]) func aChannelsPauseIsReported(liveStreamID: String?) async throws {
+        let transport = FakeTransport { _ in (204, Data()) }
+        let clock = ManualClock()
+        let reporter = reporter(transport, of: channel, at: 0, now: { clock.date })
+        reporter.begin(
+            session: "one", decision: file, engine: .mpv, streams: [], position: 0, playing: true,
+            liveStreamID: liveStreamID)
+        await reporter.announce()
+        reporter.state = { Self.state(playing: false, at: 0) }
+        for _ in 0..<3 {
+            await reporter.progress(regular: true)
+            clock.advance(.seconds(600))
+        }
+        await reporter.leave(at: 0)?.value
+        let sent = try sent(transport)
+        #expect(
+            sent.map(\.line) == ["Playing one", "Progress one", "Progress one", "Progress one", "Stopped one"])
+        #expect(sent.allSatisfy { $0.body["CanSeek"] as? Bool == false })
+    }
+
+    /// One that arrives after Stopped makes the channel play again on the server.
+    @Test func stoppedWaitsForAChannelsProgress() async throws {
+        let transport = FakeTransport { _ in (204, Data()) }
+        let gate = GatedTransport(transport)
+        let reporter = reporter(gate, of: channel, at: 0)
+        reporter.begin(
+            session: "one", decision: file, engine: .mpv, streams: [], position: 0, playing: true, liveStreamID: "live")
+        await reporter.announce()
+        gate.hold { _ in true }
+        // Its caller is called off as the player closes, and the server may have it all the same.
+        let late = Task { await reporter.progress() }
+        await gate.untilHeld()
+        late.cancel()
+        let last = reporter.end(at: 0)
+        for _ in 0..<50 { await Task.yield() }
+        #expect(gate.held == 1)
+        gate.open()
+        await last?.value
+        #expect(try sent(transport).map(\.line) == ["Playing one", "Progress one", "Stopped one"])
+    }
+
+    @Test func aFilmsPauseStillEndsItsReports() async throws {
+        let transport = FakeTransport { _ in (204, Data()) }
+        let clock = ManualClock()
+        let reporter = reporter(transport, now: { clock.date })
+        reporter.begin(session: "one", decision: file, engine: .mpv, streams: [], position: 0, playing: true)
+        await reporter.announce()
+        reporter.state = { Self.state(playing: false) }
+        await reporter.progress(regular: true)
+        clock.advance(.seconds(180))
+        await reporter.progress(regular: true)
+        let sent = try sent(transport)
+        #expect(sent.map(\.line) == ["Playing one", "Progress one"])
+        #expect(sent.allSatisfy { $0.body["CanSeek"] as? Bool == true && $0.body["LiveStreamId"] == nil })
     }
 
     /// The server took nothing since the pause: what waits for it carries the time of the pause, so the queue's own check

@@ -272,11 +272,21 @@ struct PhonePlaybackInfo: View {
             Section {
                 LabeledContent("Player", value: PlayerInfoWords.engine(display.engineKind))
                 LabeledContent("Playback", value: DiagnosticsReport.method(display.method))
-                LabeledContent("Why", value: PlayerInfoWords.why(method: display.method, reasons: model.reasons, idiom: model.deviceIdiom))
-                LabeledContent("Copy", value: "\(model.copy.touchQuality), \(model.copy.serverName)")
+                // Without a reason the words are about a file, which a channel doesn't have.
+                if !model.isLive || !PlaybackDecision.reasonText(model.reasons).isEmpty {
+                    LabeledContent(
+                        "Why",
+                        value: PlayerInfoWords.why(
+                            method: display.method, reasons: model.reasons, idiom: model.deviceIdiom))
+                }
+                let kind = model.isLive ? "" : model.copy.touchQuality + ", "
+                LabeledContent("Copy", value: kind + model.copy.serverName)
                 LabeledContent("Quality", value: quality)
-                LabeledContent("Audio", value: track(.audio, index: display.audioIndex) ?? "—")
-                LabeledContent("Subtitles", value: track(.subtitle, index: display.subtitleIndex) ?? "Off")
+                // A channel's are only in its stream, and nobody here knows them.
+                if !model.isLive {
+                    LabeledContent("Audio", value: track(.audio, index: display.audioIndex) ?? "—")
+                    LabeledContent("Subtitles", value: track(.subtitle, index: display.subtitleIndex) ?? "Off")
+                }
             } footer: {
                 // Under Why "The quality limit", "Using the playback quality limit." said it twice.
                 if let reason = display.engineReason, reason != TouchPlayerModel.limited || model.reasons.isEmpty { Text(reason) }

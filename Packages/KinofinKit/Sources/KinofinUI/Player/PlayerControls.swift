@@ -50,7 +50,11 @@ struct PlayerControls: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Spacer(minLength: 0)
                 VStack(spacing: 0) {
-                    PlayingTimeline(model: model, shown: shown, step: Double(seekStep))
+                    if let live = model.live {
+                        LiveTimeline(model: model, live: live)
+                    } else {
+                        PlayingTimeline(model: model, shown: shown, step: Double(seekStep))
+                    }
                     // The symbols sit in 36 pt circles that only show under the pointer: pulled out 8 pt, the first
                     // and last symbols start and end where the timeline does.
                     buttons.frame(height: Self.buttonHeight).padding(.top, Self.buttonSpacing).padding(.horizontal, -8)
@@ -73,8 +77,17 @@ struct PlayerControls: View {
             Button(action: close) { Image(systemName: "chevron.left") }
                 .buttonStyle(GlassCapsuleStyle(circle: true))
                 .help("Back")
-                .accessibilityLabel(model.item.map { "Back to \(Self.heading($0).title)" } ?? "Back")
-            if let item = model.item {
+                .accessibilityLabel(
+                    model.item.flatMap { model.isLive ? nil : "Back to \(Self.heading($0).title)" } ?? "Back")
+            if let live = model.live {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(live.title).font(.system(size: 15, weight: .semibold))
+                    if let channel = live.line { Text(channel).font(.system(size: 12)) }
+                }
+                .lineLimit(1)
+                // A guide's names are long.
+                .padding(.trailing, Self.margin)
+            } else if let item = model.item {
                 let heading = Self.heading(item)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(heading.title).font(.system(size: 15, weight: .semibold))
@@ -126,21 +139,29 @@ struct PlayerControls: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 20) {
-                Button { model.seek(by: -Double(seekStep)) } label: {
-                    Image(systemName: Self.symbol("gobackward", seekStep)).font(.system(size: 21))
+                if !model.isLive {
+                    Button {
+                        model.seek(by: -Double(seekStep))
+                    } label: {
+                        Image(systemName: Self.symbol("gobackward", seekStep)).font(.system(size: 21))
+                    }
+                    .buttonStyle(PlayerIconStyle())
+                    .named("Back \(seekStep) Seconds")
                 }
-                .buttonStyle(PlayerIconStyle())
-                .named("Back \(seekStep) Seconds")
                 Button { model.togglePlayback() } label: {
                     PlayPauseIcon(playing: model.showsPlaying)
                 }
                 .buttonStyle(PlayerIconStyle(size: 44))
                 .named(model.showsPlaying ? "Pause" : "Play")
-                Button { model.seek(by: Double(seekStep)) } label: {
-                    Image(systemName: Self.symbol("goforward", seekStep)).font(.system(size: 21))
+                if !model.isLive {
+                    Button {
+                        model.seek(by: Double(seekStep))
+                    } label: {
+                        Image(systemName: Self.symbol("goforward", seekStep)).font(.system(size: 21))
+                    }
+                    .buttonStyle(PlayerIconStyle())
+                    .named("Forward \(seekStep) Seconds")
                 }
-                .buttonStyle(PlayerIconStyle())
-                .named("Forward \(seekStep) Seconds")
             }
 
             HStack(spacing: 6) {
@@ -154,18 +175,26 @@ struct PlayerControls: View {
                     .buttonStyle(PlayerIconStyle())
                     .named(SkipLabels.next(next))
                 }
-                panelButton(.tracks, symbol: "captions.bubble", name: "Subtitles and Audio")
-                Button { host.togglePictureInPicture() } label: {
-                    Image(systemName: host.inPictureInPicture ? "pip.exit" : "pip.enter").font(.system(size: 17))
+                if !model.isLive { panelButton(.tracks, symbol: "captions.bubble", name: "Subtitles and Audio") }
+                // A film can be switched to the player that has it, a channel can't.
+                if !model.isLive || model.engineKind != .mpv {
+                    Button {
+                        host.togglePictureInPicture()
+                    } label: {
+                        Image(systemName: host.inPictureInPicture ? "pip.exit" : "pip.enter").font(.system(size: 17))
+                    }
+                    .buttonStyle(PlayerIconStyle())
+                    .disabled(model.engineKind == .mpv)
+                    .accessibilityLabel(host.inPictureInPicture ? "Exit Picture in Picture" : "Picture in Picture")
+                    .help(
+                        model.engineKind == .mpv
+                            ? PlayerModel.mpvLimits
+                            : host.inPictureInPicture ? "Exit Picture in Picture" : "Picture in Picture")
                 }
-                .buttonStyle(PlayerIconStyle())
-                .disabled(model.engineKind == .mpv)
-                .accessibilityLabel(host.inPictureInPicture ? "Exit Picture in Picture" : "Picture in Picture")
-                .help(model.engineKind == .mpv ? PlayerModel.mpvLimits : host.inPictureInPicture ? "Exit Picture in Picture" : "Picture in Picture")
                 // mpv's audio follows the system's output, so there is nothing here to route. Nor is there where the
                 // picture can't go: Playback Info says so.
                 if model.engineKind != .mpv, model.airPlaysVideo {
-                    AirPlayButton(player: model.player)
+                    AirPlayButton(player: model.player) { model.airPlayOpens() }
                         .frame(width: 36, height: 36)
                         .help("AirPlay")
                         .accessibilityLabel("AirPlay")
@@ -242,12 +271,13 @@ struct Timeline: View {
     /// Where the pointer rests over the bar, as a fraction.
     @State var hover: Double?
 
-    private static let trackHeight: CGFloat = 17
+    fileprivate static let trackHeight: CGFloat = 17
     private static let thumbSize: CGFloat = 13
-    private static let timeSpacing: CGFloat = 6
-    private static let timeFontSize: CGFloat = 12
-    private static let timeHeight = ceil(NSLayoutManager().defaultLineHeight(
-        for: .monospacedDigitSystemFont(ofSize: timeFontSize, weight: .regular)))
+    fileprivate static let timeSpacing: CGFloat = 6
+    fileprivate static let timeFontSize: CGFloat = 12
+    fileprivate static let timeHeight = ceil(
+        NSLayoutManager().defaultLineHeight(
+            for: .monospacedDigitSystemFont(ofSize: timeFontSize, weight: .regular)))
     static let thumbTop = timeHeight + timeSpacing + (trackHeight + thumbSize) / 2
 
     var body: some View {
@@ -338,6 +368,81 @@ struct Timeline: View {
     static func spoken(_ time: Double, of duration: Double) -> String {
         let style = Duration.UnitsFormatStyle(allowedUnits: [.hours, .minutes, .seconds], width: .wide)
         return "\(Duration.seconds(Int(time)).formatted(style)) of \(Duration.seconds(Int(duration)).formatted(style))"
+    }
+}
+
+/// A TV channel's program in the timeline's place, on its lines and in its type: how far the broadcast has got, when the
+/// program started and ends, and LIVE. Behind the broadcast that is the button back to it. Nothing here seeks.
+private struct LiveTimeline: View {
+    let model: PlayerModel
+    let live: LivePlayback
+
+    var body: some View {
+        TimelineView(.everyMinute) { _ in
+            let now = Date.now
+            HStack(alignment: .top, spacing: 12) {
+                VStack(spacing: 0) {
+                    GeometryReader { g in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(.white.opacity(0.2))
+                            Capsule().fill(.white)
+                                .frame(width: g.size.width * (live.program?.fraction(at: now) ?? 0))
+                        }
+                    }
+                    .frame(height: 3)
+                    .frame(height: Timeline.trackHeight)
+                    HStack {
+                        Text(live.program.map { LiveWords.time($0.start) } ?? "")
+                        Spacer()
+                        Text(live.program.map { LiveWords.time($0.end) } ?? "")
+                    }
+                    .font(.system(size: Timeline.timeFontSize))
+                    .monospacedDigit()
+                    .foregroundStyle(Palette.onMediaSecondary)
+                    .frame(height: Timeline.timeHeight)
+                    .padding(.top, Timeline.timeSpacing)
+                }
+                // Without a guide it keeps its place, so nothing moves when a program comes.
+                .opacity(live.program == nil ? 0 : 1)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(live.spoken(at: now))
+                // Both are always here: as wide as the button, LIVE makes way for it without moving the line.
+                ZStack(alignment: .trailing) {
+                    Text(String(localized: "LIVE"))
+                        .font(.system(size: Timeline.timeFontSize, weight: .semibold))
+                        .opacity(live.isShown && !live.isBehind ? 1 : 0)
+                        .accessibilityHidden(true)
+                    Button(String(localized: "Go to Live")) { model.goLive() }
+                        .buttonStyle(GoToLiveStyle())
+                        // Space is the player's, also with a button focused (`PlayerView.spacePlays`).
+                        .onKeyPress(.return) {
+                            model.goLive()
+                            return .handled
+                        }
+                        .opacity(live.isBehind ? 1 : 0)
+                        .disabled(!live.isBehind)
+                        .accessibilityHidden(!live.isBehind)
+                }
+                .fixedSize()
+                .frame(height: Timeline.trackHeight)
+                .animation(Motion.easeOut(Motion.fade), value: live.isBehind)
+                .animation(Motion.easeOut(Motion.fade), value: live.isShown)
+            }
+        }
+    }
+}
+
+/// Go to Live: a small capsule, firmer under the pointer, as the symbols below it are.
+private struct GoToLiveStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Hover { hovering in
+            configuration.label
+                .font(.system(size: 12, weight: .semibold))
+                .padding(.horizontal, 10)
+                .frame(height: 24)
+                .background(.white.opacity(configuration.isPressed ? 0.36 : hovering ? 0.28 : 0.2), in: .capsule)
+                .contentShape(.capsule)
+        }
     }
 }
 

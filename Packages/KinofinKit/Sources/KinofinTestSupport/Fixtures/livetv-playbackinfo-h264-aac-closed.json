@@ -1,0 +1,71 @@
+{
+  "MediaSources": [
+    {
+      "Protocol": "Http",
+      "Id": "00954dc80c776cafd70e8404b961d3fb",
+      "Path": "http://127.0.0.1:58830/ch/news.ts",
+      "Type": "Default",
+      "IsRemote": false,
+      "ReadAtNativeFramerate": false,
+      "IgnoreDts": true,
+      "IgnoreIndex": false,
+      "GenPtsInput": false,
+      "SupportsTranscoding": true,
+      "SupportsDirectStream": false,
+      "SupportsDirectPlay": false,
+      "IsInfiniteStream": true,
+      "UseMostCompatibleTranscodingProfile": true,
+      "RequiresOpening": true,
+      "OpenToken": "e2329f4997b378e64ccf8fa396deb76e_LiveTvChannel_0016a5e7c2562f3ff79e8f70af5e3914_00954dc80c776cafd70e8404b961d3fb",
+      "RequiresClosing": true,
+      "BufferMs": 1500,
+      "RequiresLooping": false,
+      "SupportsProbing": true,
+      "MediaStreams": [
+        {
+          "VideoRange": "SDR",
+          "VideoRangeType": "SDR",
+          "AudioSpatialFormat": "None",
+          "DisplayTitle": "SDR",
+          "IsInterlaced": true,
+          "IsDefault": false,
+          "IsForced": false,
+          "IsHearingImpaired": false,
+          "IsOriginal": false,
+          "Type": "Video",
+          "Index": -1,
+          "IsExternal": false,
+          "IsTextSubtitleStream": false,
+          "SupportsExternalStream": false
+        },
+        {
+          "VideoRange": "Unknown",
+          "VideoRangeType": "Unknown",
+          "AudioSpatialFormat": "None",
+          "DisplayTitle": "",
+          "IsInterlaced": false,
+          "IsDefault": false,
+          "IsForced": false,
+          "IsHearingImpaired": false,
+          "IsOriginal": false,
+          "Type": "Audio",
+          "Index": -1,
+          "IsExternal": false,
+          "IsTextSubtitleStream": false,
+          "SupportsExternalStream": false
+        }
+      ],
+      "MediaAttachments": [],
+      "Formats": [],
+      "FallbackMaxStreamingBitrate": 30000000,
+      "RequiredHttpHeaders": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+      },
+      "TranscodingUrl": "/videos/0016a5e7-c256-2f3f-f79e-8f70af5e3914/stream?DeviceId=kinofin-iphone&MediaSourceId=00954dc80c776cafd70e8404b961d3fb&AudioStreamIndex=-1&PlaySessionId=936bc50ba14f41f588b81382dd6497b5&ApiKey=token&RequireAvc=false&EnableAudioVbrEncoding=false&TranscodeReasons=ContainerNotSupported,VideoCodecNotSupported",
+      "TranscodingSubProtocol": "http",
+      "DefaultAudioStreamIndex": -1,
+      "HasSegments": false
+    }
+  ],
+  "PlaySessionId": "936bc50ba14f41f588b81382dd6497b5"
+}

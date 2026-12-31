@@ -119,7 +119,10 @@ public enum GridBuilder {
         }
     }
 
-    @MainActor public static func pages(sources found: [GridSource], base: ItemQuery,
+    /// `allOrNothing`: a server that fails to give one of its pages isn't asked for the rest, for a caller that keeps its
+    /// old titles then.
+    @MainActor public static func pages(
+        sources found: [GridSource], base: ItemQuery, allOrNothing: Bool = false,
         isCurrent: @MainActor () -> Bool = { true }, receive: @MainActor (GridPageBatch) -> Void = { _ in }
     ) async -> GridPageBatch {
         let clients = Dictionary(found.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
@@ -134,6 +137,7 @@ public enum GridBuilder {
         await withTaskGroup(of: (Page, Result<ItemPage, any Error>).self) { group in
             func ask(_ page: Page) {
                 guard let source = clients[page.key] else { return }
+                if allOrNothing, failed.contains(where: { clients[$0]?.server == source.server }) { return }
                 var q = source.query
                 (q.startIndex, q.limit) = (page.titles.lowerBound, page.titles.count)
                 // The first page says how many there are to ask for.

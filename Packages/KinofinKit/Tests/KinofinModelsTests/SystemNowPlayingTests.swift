@@ -32,3 +32,39 @@ import Testing
     movie.imageTags = ["Primary": "poster"]
     #expect(SystemNowPlaying.artworkReference(for: movie)?.tag == "poster")
 }
+
+@Test func aChannelIsLive() {
+    let channel = BaseItem(id: "c1", name: "Harbour News", serverID: "s1", type: .channel)
+    func info(_ title: String, _ line: String?, playing: Bool = true) -> [String: Any] {
+        SystemNowPlaying.info(
+            item: channel, title: "", duration: 0, time: 12, playing: playing, speed: 1, live: (title, line))
+    }
+    let news = info("News at Eight", "Harbour News")
+    #expect(news[MPMediaItemPropertyTitle] as? String == "News at Eight")
+    #expect(news[MPMediaItemPropertyArtist] as? String == "Harbour News")
+    #expect(news[MPNowPlayingInfoPropertyIsLiveStream] as? Bool == true)
+    #expect(news[MPNowPlayingInfoPropertyPlaybackRate] as? Double == 1)
+    #expect(news[MPMediaItemPropertyPlaybackDuration] == nil)
+    #expect(news[MPNowPlayingInfoPropertyElapsedPlaybackTime] == nil)
+    let bare = info("Harbour News", nil, playing: false)
+    #expect(bare[MPMediaItemPropertyTitle] as? String == "Harbour News" && bare[MPMediaItemPropertyArtist] == nil)
+    #expect(bare[MPNowPlayingInfoPropertyPlaybackRate] as? Double == 0)
+}
+
+@MainActor @Test func aFilmsCardIsAsItWas() {
+    let center = MPRemoteCommandCenter.shared()
+    let film = BaseItem(id: "m1", name: "The Long Voyage", serverID: "s1", type: .movie)
+    func offered(live: Bool, queued: Bool = false) -> [Bool] {
+        SystemNowPlaying.offer(for: film, queued: queued, next: queued ? film : nil, live: live)
+        return [
+            center.skipBackwardCommand, center.skipForwardCommand, center.previousTrackCommand, center.nextTrackCommand,
+            center.changePlaybackPositionCommand,
+        ].map(\.isEnabled)
+    }
+    #expect(offered(live: true, queued: true) == [false, false, false, false, false])
+    #expect(offered(live: true) == [false, false, false, false, false])
+    #expect(offered(live: false) == [true, true, false, false, true], "after a channel too")
+    let info = SystemNowPlaying.info(item: film, title: "", duration: 6000, time: 3, playing: true, speed: 1)
+    #expect(info[MPNowPlayingInfoPropertyIsLiveStream] == nil)
+    #expect(info[MPMediaItemPropertyPlaybackDuration] as? Double == 6000)
+}

@@ -572,9 +572,11 @@ private func download(_ item: String, total: Int64, bytes: Int64, state: Downloa
         seen.userData = UserData(played: true, lastPlayedDate: .now)
         try downloaded(library, seen)
         for n in 7...8 {
-            var e = episode("h4e\(n)", show: "Harbour Lights", season: 4, number: n, minutes: 50, watched: n == 7 ? 20 : 0)
+            let watched: Int64 = n == 7 ? 20 : 5
+            var e = episode(
+                "h4e\(n)", show: "Harbour Lights", season: 4, number: n, minutes: 50, watched: watched)
             e.seriesID = "t1"
-            if n == 7 { e.userData?.lastPlayedDate = .now.addingTimeInterval(-600) }
+            e.userData?.lastPlayedDate = .now.addingTimeInterval(n == 7 ? -600 : -1200)
             try downloaded(library, e, series: fullItem("t1"))
         }
     }
@@ -589,6 +591,11 @@ private func download(_ item: String, total: Int64, bytes: Int64, state: Downloa
     _ = try await renderWindow(
         RootView(app: app).frame(width: 1440, height: 900), size: CGSize(width: 1440, height: 900), name: "home-no-network",
         appearance: .darkAqua)
+    // Deleted in the Finder: the show goes on with the other one started.
+    let gone = try #require(library.downloads.downloads.first { $0.manifest.itemID == "h4e7" })
+    let file = try SavedFile(store: library.downloadStore, manifest: gone.manifest).url
+    try FileManager.default.removeItem(at: file)
+    #expect(library.savedUnderWay.map(\.representative.id) == ["m1", "h4e8"])
 }
 
 /// Continue Watching on offline Home is the only place a film's wide picture is drawn: it is saved with the download.

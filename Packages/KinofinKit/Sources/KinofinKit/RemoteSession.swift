@@ -27,6 +27,10 @@ public final class URLSessionSocket: WebSocket {
             : URLSession(configuration: Self.session.configuration, delegate: NoRedirects(), delegateQueue: nil)
         task = session.webSocketTask(with: ServerAccess.prepared(request))
         task.delegate = trust
+        // URLSession ends a socket at a message over 1 MB. With each list of sessions Jellyfin 10.11 sends all that a web
+        // player has queued, whole, 15 KB a title: past some seventy of them every list ended the socket, the next one's
+        // first too, so the app connected again without end and lost most of what was pressed.
+        task.maximumMessageSize = 16 << 20
         task.resume()
         if trust != nil { session.finishTasksAndInvalidate() }
     }
@@ -241,7 +245,13 @@ extension JellyfinClient {
 public actor RemoteSession {
     public enum Connection: Equatable, Sendable {
         case connected, disconnected
+        /// It stands, but brings no more lists: one was over `longestList`. Whoever wants the next one asks for it.
+        case crowded
     }
+
+    /// A longer list is mostly other people's. An administrator is sent everybody's sessions, whole, at each report of
+    /// anybody's: beside thirty who watch, three times a second and 6.5 GB an hour. No interval changes that.
+    public static let longestList = 64 << 10
 
     public enum Role: Sendable {
         case target(@Sendable (RemoteCommand) -> Void)
@@ -255,6 +265,7 @@ public actor RemoteSession {
     private let client: JellyfinClient
     private let open: SocketOpener
     private let sleep: @Sendable (Duration) async throws -> Void
+    private let capabilities: SessionCapabilities
     private let role: Role
     private var socket: (any WebSocket)?
     private var running: Task<Void, Never>?
@@ -262,7 +273,7 @@ public actor RemoteSession {
     private var waiting: Task<Void, any Error>?
     private var missed = 0
     /// The server spoke on this socket, and took the capabilities or subscription.
-    private var spoke = false, announced = false
+    private var spoke = false, announced = false, crowded = false
     private var now = false
     private var stopping = false
     private var pendingStart = false
@@ -275,12 +286,13 @@ public actor RemoteSession {
     public init(
         serverID: String, client: JellyfinClient, open: @escaping SocketOpener,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-        role: Role
+        capabilities: SessionCapabilities = .mac, role: Role
     ) {
         self.serverID = serverID
         self.client = client
         self.open = open
         self.sleep = sleep
+        self.capabilities = capabilities
         self.role = role
     }
 
@@ -320,6 +332,10 @@ public actor RemoteSession {
         stopping = false
         if pendingStart { start() }
     }
+
+    /// The server has spoken here, to the same person as on `old`: it knows this device by this connection too.
+    /// Jellyfin 12 keeps a session for each person on a device.
+    public func replaces(_ old: RemoteSession) -> Bool { spoke && old.client.userID == client.userID }
 
     /// A new socket at once, without the wait: the Mac woke, or the network changed under the old one.
     public func reconnect() {
@@ -363,7 +379,7 @@ public actor RemoteSession {
         let id = UUID()
         connectionID = id
         missed = 0
-        (spoke, announced) = (false, false)
+        (spoke, announced, crowded) = (false, false, false)
         let keepAlive = Task { await keepAlive(socket, id: id) }
         defer {
             keepAlive.cancel()
@@ -385,11 +401,16 @@ public actor RemoteSession {
             switch role {
             case .target(let received):
                 if case .command(let command)? = SocketMessage(text: text) { received(command) }
-            case .controller(let sessions, _, let received):
+            case .controller(let sessions, let connection, let received):
                 if let message = try? JellyfinJSON.decoder.decode(SessionsMessage.self, from: Data(text.utf8)),
                     message.messageType == "Sessions"
                 {
                     sessions(message.data.sessions)
+                    if !crowded, text.utf8.count > Self.longestList {
+                        crowded = true
+                        connection(.crowded)
+                        try? await socket.send(#"{"MessageType":"SessionsStop"}"#)
+                    }
                 } else if case .command(let command)? = SocketMessage(text: text) {
                     // An iPad other devices may control gets their commands here (`RemoteModel.capabilities`).
                     received(command)
@@ -406,7 +427,7 @@ public actor RemoteSession {
         do {
             switch role {
             case .target:
-                try await client.postCapabilities()
+                try await client.postCapabilities(capabilities)
             case .controller:
                 // The least time between two lists for what the server changes by itself: it moves a playing device's
                 // place on every second. A report, a start, a stop or a device that comes or goes brings one at once,

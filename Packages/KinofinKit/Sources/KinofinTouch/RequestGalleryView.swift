@@ -38,7 +38,8 @@ struct RequestGalleryView: View {
         initial.directors = []
         // Seerr's lists name no genres.
         initial.genres = []
-        var shown = name == "request-loading" ? initial : name == "request-downloading" ? RequestSamples.downloading(title) : title
+        let downloads = ["request-downloading", "request-more-menu-plain"].contains(name)
+        var shown = name == "request-loading" ? initial : downloads ? RequestSamples.downloading(title) : title
         if name != "request-loading" {
             shown.ageRating = shown.mediaType == .tv ? "TV-14" : "PG-13"
             shown.studios = ["North Coast Pictures"]
@@ -62,7 +63,7 @@ struct RequestGalleryView: View {
         let selection = RequestMenuSelection(title: shown, options: options, settled: name != "request-loading", lastQuality: quality)
         let kind: RequestStandInMenu.Kind? =
             ["request-quality", "request-menu", "request-menu-profiles", "request-menu-servers", "request-profiles-failed"].contains(name) ? .quality
-            : name == "request-more-menu" ? .moreTrakt : ["request-downloading", "request-more-menu-plain"].contains(name) ? .more : nil
+            : name == "request-more-menu" ? .moreTrakt : name == "request-more-menu-plain" ? .more : nil
         let menu = kind.map { AnyView(RequestStandInMenu(kind: $0, selection: selection, canCancel: canCancel)) }
         return RequestPageView(values: RequestPagePresentation(title: shown, choices: choices, options: options,
                 canRequest: RequestRules.open(shown.status)),
@@ -422,7 +423,8 @@ private struct GalleryRecommendations: View {
     }
 
     static func downloading(_ title: SeerrTitle) -> SeerrTitle {
-        var shown = title.with(status: .downloading, download: downloadingFor(12, 0.72))
+        // The longest time there is to fit.
+        var shown = title.with(status: .downloading, download: downloadingFor(432, 0.3))
         shown.requestIDs = [7]
         shown.openRequests = [SeerrOpenRequest(id: 7, requestedBy: 1)]
         shown.hdStatus = .downloading

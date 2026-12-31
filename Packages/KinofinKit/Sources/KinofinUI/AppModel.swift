@@ -37,7 +37,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     let seerr: SeerrModel
     var identity: ClientIdentity { session.identity }
     /// Other devices' control of this Mac; nil where nothing may open sockets (tests, the synthetic library).
-    private(set) var remote: RemoteControl?
+    var remote: RemoteControl?
     /// nil where nothing may reach iCloud (tests, the synthetic library).
     private var settingsSync: SettingsSync?
     let transport: any HTTPTransport
@@ -175,6 +175,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showFirstRun() {
         library = nil
+        // It would still name the channels held, and keep their sockets.
+        remote?.library = nil
         remote?.sync([])
         firstRun = makeFirstRun(from: .welcome) { [weak self] in self?.enterLibrary() }
         phase = .firstRun
@@ -194,7 +196,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             library?.settingsSync = settingsSync
             library?.remembers = prefs
             remote?.library = library
-            library?.onServersChecked = { [weak self] in self?.syncRemote() }
+            library?.onSocketsChange = { [weak self] in self?.syncRemote() }
             if seerr.hasSeerr == nil { Task { await seerr.client() } }
         }
         if options.runsScrollTest { library?.sidebar = .movies }
@@ -236,10 +238,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         return model
     }
 
-    /// The remote's sockets, one per signed-in server while Settings allows it; none otherwise.
+    /// The remote's sockets, one per signed-in server while Settings allows it. Otherwise only where a TV channel is held:
+    /// without one, a server never learns that this Mac died, and its tuner stays taken until it starts again.
     func syncRemote() {
-        remote?.sync(Preferences.shared.remoteControl ? library?.remoteClients ?? [] : [])
+        // A socket that closes while the device signs out can end Jellyfin itself (`SignedInAccounts.signOut`), and the
+        // one for a channel alone would go as its Close arrives.
+        guard signingOut == 0 else { return }
+        let (clients, held) = (library?.remoteClients ?? [], library?.channelServers ?? [])
+        let isAllowed = prefs.remoteControl
+        remote?.sync(isAllowed ? clients : clients.filter { held.contains($0.serverID) }, takesCommands: isAllowed)
     }
+
+    /// How many Sign Outs are under way.
+    @ObservationIgnored private var signingOut = 0
 
     /// Settings' name for this Mac, now: the servers see it on the next request, the remote's sockets reopen with it.
     func applyDeviceName() {
@@ -329,14 +340,23 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Forgets the account and its token. The last one gone, first run returns and nothing of the library stays.
     func signOut(_ account: Account) async {
+        signingOut += 1
         // The title playing with it closes first, and its server hears where it stopped while the sign-in still works.
+        var plays = false
         if let player = library?.activePlayer, player.copy.serverID == account.serverID,
             player.client.userID == account.userID
         {
+            plays = true
             library?.closePlayer()
-            await library?.finishPlaying()
         }
+        // So does a TV channel closed before, or that something else has taken the place of: refused, its Close leaves the
+        // tuner taken until the server starts again.
+        if plays || library?.channelServers.contains(account.serverID) == true { await library?.lastReports() }
+        // So does the title opened ahead, which can be another server's: a conversion ends with it.
+        _ = await library?.dropAhead(on: account.serverID)?.value(within: .seconds(2))
         await session.signOut([account])
+        signingOut -= 1
+        syncRemote()
         // The grids' saved lists hold that server's titles.
         homeCache.clearLists()
         if session.servers.isEmpty {

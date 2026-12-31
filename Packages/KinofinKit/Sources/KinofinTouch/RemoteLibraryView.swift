@@ -26,6 +26,7 @@ struct RemoteLibraryView: View {
             openRecent: { next = .init(page: .grid(.recentlyAdded)) },
             hasSeerr: seerr.hasSeerr == true, hasTrakt: trakt.signedIn,
             hasLibraries: home.serverLibraries(visibility: preferences.visibility).isOffered,
+            hasLiveTV: !home.liveTVServers.isEmpty,
             order: Binding(get: { preferences.sidebarOrder }, set: preferences.setSidebarOrder),
             hidden: Binding(get: { preferences.hiddenSidebarRows }, set: preferences.setHiddenSidebarRows),
             shelves: hasShelves ? AnyView(RemoteExploreView(part: .shelves, openPage: { explorePage = $0 })) : nil,
@@ -62,6 +63,7 @@ struct LibraryDestinationView: View {
             case .playlist(let item): RemoteLibraryPlaylist(model: library.playlist(item))
             case .title(let item, let from): RemoteTitlePage(item: item, from: from, server: server)
             case .genres: RemoteExploreView(part: .genres)
+            case .liveTV: RemoteLiveTVView()
             case .libraries: RemoteLibrariesView()
             case .downloads: RemoteDownloadsView()
             case .discover: RemoteDiscover()
@@ -173,7 +175,7 @@ private struct RemoteLibraryGrid: View {
             kind: model.kind, choice: model.choice, items: items, servers: library.servers,
             down: home.failingIDs, loaded: model.loaded && !listing, failed: model.failed, partial: model.partial,
             saved: downloads.savedIDs, onlyDownloaded: onlyDownloaded == true,
-            hidden: items.isEmpty && preferences.visibility.hidesAll(model.all))
+            hidden: items.isEmpty && !model.partial && preferences.visibility.hidesAll(model.all))
         let downloadedOnly = home.isOffline && !model.isBare
             ? Binding(get: { onlyDownloaded == true }, set: { (held, showsAll) = ($0, !$0) }) : nil
         return LibraryGridScreen(values: values, targets: remote.devices.map(\.target),

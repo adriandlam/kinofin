@@ -1,20 +1,28 @@
 #if os(iOS)
 import SwiftUI
 
-/// How much lower a page's title block sits on a phone: a share of the page's height, so a taller phone gives the
-/// artwork more room and a small one keeps the first heading above the tab bar (about 100 pt on an iPhone 17 Pro).
+/// How much lower a page's title block sits on a phone: a share of the screen's height, so a taller phone gives the
+/// artwork more room and a small one keeps the first heading above the tab bar (90 pt on an iPhone 17 Pro). Not of what
+/// the bars at the foot leave: the page moved by 6 pt as the one for another device came or went.
 enum PhoneHero {
     /// An iPhone 17 Pro's height: the first frame's guess, before the page has measured itself.
     static let assumedHeight: CGFloat = 874
-    /// Less in the iPad's smallest windows, where Play lay under the tab bar: it ends about 400 pt under the lift, and the
-    /// bar takes the last 90.
-    static func lift(_ pageHeight: CGFloat) -> CGFloat { min(pageHeight * 0.114, pageHeight - 490).rounded() }
+    /// Less in the iPad's smallest windows, where Play lay under the tab bar: it ends about 410 pt under the lift, and
+    /// the bar takes the last 90.
+    static func lift(_ screenHeight: CGFloat) -> CGFloat {
+        min(screenHeight * 0.114 - 10, screenHeight - 500).rounded()
+    }
+}
+
+extension GeometryProxy {
+    /// For `PhoneHero.lift`, on a page that ignores the safe area at its top.
+    var screenHeight: CGFloat { size.height + safeAreaInsets.bottom }
 }
 
 extension View {
-    /// The page's full height, top edge included, for `PhoneHero.lift`.
+    /// The screen's height, for `PhoneHero.lift`.
     func measuresPageHeight(_ height: Binding<CGFloat>) -> some View {
-        onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if $0 > 0 { height.wrappedValue = $0 } }
+        onGeometryChange(for: CGFloat.self, of: \.screenHeight) { if $0 > 0 { height.wrappedValue = $0 } }
     }
 
     /// On the content of a page whose artwork runs under the bar: its refresh spinner turns below the bar and over the

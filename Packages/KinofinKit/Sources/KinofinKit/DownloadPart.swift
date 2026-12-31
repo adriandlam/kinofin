@@ -15,6 +15,9 @@ package enum DownloadPart {
 
     package static func isReadable(_ part: Data) -> Bool { read(part) != nil }
 
+    /// How much of the file is here with it.
+    package static func bytes(_ part: Data?) -> Int64 { part.flatMap(read)?.bytes ?? 0 }
+
     /// The app's own transfer writes on into the file its part names. After a crash the file is longer than the part
     /// says, and URLSession would append to its end and call the whole a success (measured): what is too much is cut
     /// off. False when nothing can go on from it.
@@ -36,6 +39,15 @@ package enum DownloadPart {
         // Not FileManager's copy: where that can't clone, it copies all of the film.
         guard clonefile(file, clone, 0) == 0 else { return }
         if rename(clone, file) != 0 { unlink(clone) }
+    }
+
+    /// Cancels a transfer and hands over its part, the file held by then: the main actor can come to it seconds late,
+    /// and all that had arrived could be cleared meanwhile.
+    package static func cut(_ transfer: URLSessionDownloadTask, then: @escaping @Sendable (Data?) -> Void) {
+        transfer.cancel { part in
+            if let part { hold(part) }
+            then(part)
+        }
     }
 
     /// Whether cancelling a transfer leaves a part, by what Apple asks for: its server sends pieces of a file, and says

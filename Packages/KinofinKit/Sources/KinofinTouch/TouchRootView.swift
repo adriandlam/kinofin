@@ -50,6 +50,7 @@ public struct TouchRootView: View {
             searchText: Bindable(search.search).text,
             hasSeerr: seerr.hasSeerr == true, hasTrakt: trakt.signedIn,
             hasLibraries: home.serverLibraries(visibility: browse.visibility).isOffered,
+            hasLiveTV: !home.liveTVServers.isEmpty,
             libraryOrder: browse.sidebarOrder, hiddenLibraryRows: browse.hiddenSidebarRows,
             deviceButton: AnyView(HomeDeviceButton())
         ) {
@@ -245,6 +246,7 @@ struct TouchShell<Accessory: View>: View {
     var hasSeerr = true
     var hasTrakt = false
     var hasLibraries = false
+    var hasLiveTV = false
     var libraryOrder: [String] = []
     var hiddenLibraryRows: Set<String> = []
     var deviceButton: AnyView? = nil
@@ -273,8 +275,9 @@ struct TouchShell<Accessory: View>: View {
     private var wide: Bool { PadLayout.wide(width) }
     private var libraryRows: [LibraryLink.Kind] {
         LibraryLink.Group.allCases.flatMap {
-            $0.rows(hasSeerr: hasSeerr, hasTrakt: hasTrakt, hasLibraries: hasLibraries, order: libraryOrder,
-                hidden: hiddenLibraryRows)
+            $0.rows(
+                hasSeerr: hasSeerr, hasTrakt: hasTrakt, hasLibraries: hasLibraries, hasLiveTV: hasLiveTV,
+                order: libraryOrder, hidden: hiddenLibraryRows)
         }
     }
 

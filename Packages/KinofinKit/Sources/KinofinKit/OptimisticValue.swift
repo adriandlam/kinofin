@@ -20,10 +20,16 @@ public struct OptimisticValue<Value: Equatable & Sendable>: Equatable, Sendable 
     public var isPending: Bool { pending != nil }
     public static var contradictionDelay: TimeInterval { 1 }
 
-    public init(_ value: Value) { confirmed = value }
+    /// How long the device has to answer.
+    private let patience: TimeInterval
+
+    public init(_ value: Value, patience: TimeInterval = 3) {
+        confirmed = value
+        self.patience = patience
+    }
 
     public mutating func set(_ value: Value, now: Date) {
-        pending = Pending(value: value, requestedAt: now, expiresAt: now.addingTimeInterval(3))
+        pending = Pending(value: value, requestedAt: now, expiresAt: now.addingTimeInterval(patience))
         unconfirmed = pending
     }
 

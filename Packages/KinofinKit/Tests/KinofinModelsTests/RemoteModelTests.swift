@@ -60,7 +60,8 @@ private func stamp(_ date: Date) -> String {
 
 private func session(
     _ device: String = "mac", server: String = "s1", playing: Bool = true, item: String = "movie", paused: Bool = false,
-    position: Int64 = 10 * tick, reportedAt: Date = epoch, volume: Int = 40, plays: [String] = ["Video"],
+    position: Int64 = 10 * tick, length: Int64 = 1000 * tick, reportedAt: Date = epoch, volume: Int = 40,
+    plays: [String] = ["Video"],
     commands: [String] = SessionCapabilities.mac.supportedCommands
 ) -> [String: Any] {
     var session: [String: Any] = [
@@ -72,7 +73,7 @@ private func session(
                       "CanSeek": true, "AudioStreamIndex": 1, "SubtitleStreamIndex": -1, "MediaSourceId": "source"],
     ]
     if playing {
-        session["NowPlayingItem"] = ["Id": "\(server)-\(item)", "Name": "Movie", "RunTimeTicks": 1000 * tick]
+        session["NowPlayingItem"] = ["Id": "\(server)-\(item)", "Name": "Movie", "RunTimeTicks": length]
     }
     return session
 }
@@ -199,6 +200,38 @@ private final class CountingDefaults: TestDefaults {
     }
 
     var commands: [URLRequest] { transport.requests.filter { $0.httpMethod == "POST" } }
+    var volumes: [String] {
+        commands.compactMap { $0.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] }
+            .filter { $0["Name"] as? String == "SetVolume" }
+            .compactMap { ($0["Arguments"] as? [String: String])?["Volume"] }
+    }
+
+    /// A list so long that its server is asked from here on.
+    func crowd(_ server: String, _ sessions: [[String: Any]]) async throws {
+        let others = String(repeating: "x", count: RemoteSession.longestList)
+        let data = try JSONSerialization.data(
+            withJSONObject: ["MessageType": "Sessions", "Data": sessions, "Others": others])
+        try socket(server).push(String(decoding: data, as: UTF8.self))
+        await waitUntil { sleeps.waits.contains(.milliseconds(500)) }
+        try #require(sleeps.waits.contains(.milliseconds(500)))
+        uncrowded = questions
+    }
+
+    /// How often a crowded server was asked for its list.
+    var asked: Int { questions - uncrowded }
+    private var questions: Int { transport.requests.count { $0.url?.path == "/Sessions" } }
+    private var uncrowded = 0
+
+    /// Half a second at a time, for the one who asks.
+    func pass(_ seconds: Double) async {
+        for _ in 0..<Int(seconds * 2) {
+            clock.advance(0.5)
+            sleeps.release(.milliseconds(500))
+            await waitUntil { sleeps.waits.contains(.milliseconds(500)) }
+            // Nobody asks any more: one wait of twenty seconds says so, sixty would hold up every other run.
+            guard sleeps.waits.contains(.milliseconds(500)) else { return }
+        }
+    }
 
     func finish() async {
         await model.setActive(false)
@@ -229,6 +262,15 @@ private func movie(_ id: String = "movie", name: String = "Movie") -> MergedItem
         await h.finish()
     }
 
+    /// A server that gives a title's length as 0 doesn't know it: every jump went to the start.
+    @Test func aJumpGoesWhereItIsMeantToWithoutALength() async throws {
+        let h = try Harness(first: [session(length: 0)])
+        await h.activate()
+        h.model.command(.seek(ticks: 100 * tick))
+        #expect(h.model.position(at: epoch) == 100 * tick)
+        await h.finish()
+    }
+
     @Test func whatIsWatchedElsewhereIsPassedOnWhileTheAppIsOpen() async throws {
         let h = try Harness()
         var heard: [String] = []
@@ -243,6 +285,295 @@ private func movie(_ id: String = "movie", name: String = "Movie") -> MergedItem
         socket.push(message)
         await h.finish()
         #expect(heard == ["s2"])
+    }
+
+    /// Jellyfin's web client says what it can do and then opens its connection, which no list tells of.
+    @Test func aPlayerThatConnectsAfterTheLastListComesIntoPlayOn() async throws {
+        var connecting = session("tv", playing: false)
+        connecting["SupportsRemoteControl"] = false
+        let h = try Harness(first: [connecting])
+        await h.activate()
+        #expect(h.model.devices.isEmpty)
+        let sheet = Task { await h.model.followDevices() }
+        await waitUntil { h.sleeps.waits.count { $0 == .seconds(5) } == 2 }
+        try h.backend.set("s1", sessions: [session("tv", playing: false)])
+        h.sleeps.release(.seconds(5))
+        await waitUntil { h.model.devices.map(\.id) == ["tv"] }
+        sheet.cancel()
+        await sheet.value
+        await h.finish()
+    }
+
+    /// Play On closes as a device is chosen, which calls its questions off. They came back as from servers out of reach,
+    /// and the TV just chosen could play nothing.
+    @Test func choosingADeviceLosesNoServer() async throws {
+        let h = try Harness(first: [session(playing: false)])
+        await h.activate()
+        try h.connect()
+        await waitUntil { h.model.disconnectedServerIDs.isEmpty }
+        h.gate.hold { $0.url?.path == "/Sessions" }
+        let sheet = Task { await h.model.followDevices() }
+        await h.gate.untilHeld(2)
+        sheet.cancel()
+        for server in ["s1", "s2"] { h.backend.fail(server) }
+        h.gate.open()
+        await sheet.value
+        #expect(h.model.disconnectedServerIDs.isEmpty)
+        await h.finish()
+    }
+
+    /// Asked as Kinofin was opened and answered late, without the TV that Play On had found since.
+    @Test func aLateAnswerTakesNoDeviceAway() async throws {
+        let h = try Harness(first: [session("tv", playing: false)])
+        let asked = Locked(0)
+        h.gate.hold { request in
+            guard request.url?.path == "/Sessions", request.url?.host() == "s1.example.com" else { return false }
+            asked.value += 1
+            return asked.value == 1
+        }
+        let opening = Task { await h.model.setActive(true) }
+        await h.gate.untilHeld()
+        let sheet = Task { await h.model.followDevices() }
+        await waitUntil { h.model.targets.map(\.isOpen) == [true] }
+        try h.backend.set("s1", sessions: [])
+        h.gate.open()
+        await opening.value
+        #expect(h.model.targets.map(\.isOpen) == [true])
+        sheet.cancel()
+        await sheet.value
+        await h.finish()
+    }
+
+    /// The later question failed meanwhile, which takes nothing from an answer.
+    @Test func aLateAnswerCountsAfterAFailure() async throws {
+        let h = try Harness(first: [session("tv", playing: false)])
+        let asked = Locked(0)
+        h.gate.hold { request in
+            guard request.url?.path == "/Sessions", request.url?.host() == "s1.example.com" else { return false }
+            asked.value += 1
+            return asked.value == 1
+        }
+        let opening = Task { await h.model.setActive(true) }
+        await h.gate.untilHeld()
+        h.backend.fail("s1")
+        let sheet = Task { await h.model.followDevices() }
+        await waitUntil { h.sleeps.waits.count { $0 == .seconds(5) } == 2 }
+        h.backend.recover("s1")
+        h.gate.open()
+        await opening.value
+        #expect(h.model.targets.map(\.isOpen) == [true])
+        sheet.cancel()
+        await sheet.value
+        await h.finish()
+    }
+
+    @Test func aSilentServerDoesntHoldUpTheOthersDevices() async throws {
+        let h = try Harness(first: [])
+        await h.activate()
+        h.gate.hold { $0.url?.host() == "s2.example.com" }
+        let sheet = Task { await h.model.followDevices() }
+        await h.gate.untilHeld()
+        await waitUntil { h.sleeps.waits.contains(.seconds(5)) }
+        try h.backend.set("s1", sessions: [session("tv", playing: false)])
+        h.sleeps.release(.seconds(5))
+        await waitUntil { h.model.devices.map(\.id) == ["tv"] }
+        sheet.cancel()
+        h.gate.open()
+        await sheet.value
+        await h.finish()
+    }
+
+    /// Picture in Picture keeps Kinofin running behind another app, with Play On still open.
+    @Test func behindAnotherAppPlayOnAsksNothing() async throws {
+        let h = try Harness()
+        let sheet = Task { await h.model.followDevices() }
+        await waitUntil { h.sleeps.waits.count == 2 }
+        #expect(h.transport.requests.isEmpty)
+        sheet.cancel()
+        await sheet.value
+    }
+
+    /// The chosen Mac plays, and the bar offers to play that here. It doesn't name the TV that another title is sent to,
+    /// so "Playing on" has to.
+    @Test func theBarGoesOnNamingTheChosenDevice() async throws {
+        let h = try Harness(first: [session(), session("tv", playing: false)])
+        await h.activate()
+        try h.connect()
+        await waitUntil { h.model.handoff?.device.id == "mac" }
+        let tv = try #require(h.model.targets.first { $0.id == "tv" }?.target)
+        #expect(h.model.play(movie("ferry", name: "Night Ferry"), on: tv) == .sent)
+        #expect(h.model.miniPlayerDeviceID == "tv" && h.model.barDeviceID == "mac")
+        await h.finish()
+    }
+
+    /// The first says all there is, and then nothing comes any more: beside many who watch, each of their reports brought
+    /// everybody's sessions.
+    @Test func aCrowdedServerIsAskedTwiceAMinuteAndAsATitleStarts() async throws {
+        let h = try Harness(first: [session(playing: false)])
+        await h.activate()
+        try h.connect()
+        try await h.crowd("s1", [session(playing: false)])
+        await h.pass(29.5)
+        #expect(h.asked == 0 && !h.model.hasMiniPlayer)
+        await h.pass(0.5)
+        #expect(h.asked == 1)
+        var heard = 0
+        h.model.command = { _, _ in heard += 1 }
+        try h.backend.set("s1", sessions: [session()])
+        try h.socket("s1").push(#"{"MessageType":"UserDataChanged","Data":{"UserId":"u1","UserDataList":[]}}"#)
+        await waitUntil { heard == 1 }
+        await h.pass(0.5)
+        #expect(h.asked == 2 && h.model.miniPlayerDeviceID == "mac")
+        await h.finish()
+    }
+
+    @Test func aCrowdedServerIsAskedEveryThreeSecondsForWhatIsOnScreenAndAtOnceAfterAPress() async throws {
+        let h = try Harness()
+        await h.activate()
+        try h.connect()
+        await waitUntil { h.model.offsets["s1"] == 0 }
+        try await h.crowd("s1", [session()])
+        await h.pass(2.5)
+        #expect(h.asked == 0)
+        await h.pass(3.5)
+        #expect(h.asked == 2)
+        h.model.command(.playPause)
+        try h.backend.set("s1", sessions: [session(paused: true, reportedAt: h.clock.now())])
+        await h.pass(0.5)
+        #expect(h.asked == 3 && h.model.state?.paused.isPending == false && h.model.state?.paused.value == true)
+        // At each step until a press counts as lost, then as before.
+        await h.pass(2)
+        #expect(h.asked == 7)
+        await h.pass(3)
+        #expect(h.asked == 8)
+        h.model.command(.setVolume(60))
+        await h.pass(3.5)
+        #expect(h.asked == 15)
+        await h.finish()
+    }
+
+    /// Its server moves a place on by a second at a time, and says when it was reported.
+    @Test func onACrowdedServerThePlaceIsTheTrueOne() async throws {
+        let h = try Harness(offset: 30)
+        await h.activate()
+        try h.connect()
+        await waitUntil { h.model.offsets["s1"] == 30 }
+        try await h.crowd("s1", [session(reportedAt: epoch.addingTimeInterval(30))])
+        try h.backend.set("s1", sessions: [session(position: 101 * tick, reportedAt: epoch.addingTimeInterval(31.25))])
+        await h.pass(3)
+        #expect(h.asked == 1 && h.model.position(at: epoch.addingTimeInterval(4.25)) == 103 * tick)
+        await h.finish()
+    }
+
+    @Test func aCrowdedServersNewConnectionBringsListsAgain() async throws {
+        let h = try Harness()
+        await h.activate()
+        try h.connect()
+        try await h.crowd("s1", [session()])
+        try h.socket("s1").drop()
+        await waitUntil { h.model.disconnectedServerIDs == ["s1"] && h.sleeps.waits.contains(.seconds(2)) }
+        h.sleeps.release(.seconds(2))
+        await waitUntil { h.sockets.opened.count == 3 }
+        try h.socket("s1").push(#"{"MessageType":"ForceKeepAlive","Data":60}"#)
+        await waitUntil { (try? h.socket("s1").sent) == [#"{"MessageType":"SessionsStart","Data":"0,15000"}"#] }
+        try h.push("s1", [session(volume: 70)])
+        await waitUntil { h.model.state?.volume.value == 70 }
+        #expect(h.asked == 0 && !h.sleeps.waits.contains(.milliseconds(500)))
+        await h.finish()
+    }
+
+    /// From this iPhone's player to a device: the move waits ten seconds for its report.
+    @Test func aCrowdedServerIsAskedWhetherAMovedTitlePlays() async throws {
+        let h = try Harness(first: [session(playing: false)])
+        await h.activate()
+        try h.connect()
+        await waitUntil { h.model.offsets["s1"] == 0 }
+        try await h.crowd("s1", [session(playing: false)])
+        try h.backend.set("s1", sessions: [session(reportedAt: epoch.addingTimeInterval(1))])
+        let playing = await h.model.waitForConfirmedPlayback(
+            deviceID: "mac", server: "s1", item: movie(), since: epoch, paused: false,
+            until: .now.addingTimeInterval(5))
+        #expect(playing?.deviceID == "mac")
+        await h.finish()
+    }
+
+    /// Its list grew too long only while the move waited: from then on no list says that the title plays.
+    @Test func aServerThatGetsCrowdedDuringAMoveIsAsked() async throws {
+        let h = try Harness(first: [session(playing: false)])
+        await h.activate()
+        try h.connect()
+        await waitUntil { h.model.offsets["s1"] == 0 }
+        let looked = Locked(0)
+        let waiting = Task {
+            await h.model.waitForConfirmedPlayback(
+                deviceID: "mac", server: "s1", item: movie(), since: epoch, paused: false,
+                until: .now.addingTimeInterval(10),
+                while: {
+                    looked.value += 1
+                    return true
+                })
+        }
+        // Once by the loop, once by the wait for a list.
+        await waitUntil { looked.value >= 2 }
+        try await h.crowd("s1", [session(playing: false)])
+        try h.backend.set("s1", sessions: [session(reportedAt: epoch.addingTimeInterval(1))])
+        #expect(await waiting.value?.deviceID == "mac")
+        await h.finish()
+    }
+
+    /// The app's own look and Play On's, asked after it. `late`: the older answer comes last.
+    @Test(arguments: [true, false]) func aCrowdedServersNewestAnswerStands(late: Bool) async throws {
+        let open = [session("tv", playing: false)]
+        let h = try Harness(first: open)
+        await h.activate()
+        try h.connect()
+        try await h.crowd("s1", open)
+        h.gate.hold { $0.url?.path == "/Sessions" }
+        h.clock.advance(30)
+        h.sleeps.release(.milliseconds(500))
+        await h.gate.untilHeld()
+        try h.backend.set("s1", sessions: [])
+        if late {
+            h.gate.hold { _ in false }
+            await h.model.refreshSessions(of: "s1")
+            #expect(h.model.targets.map(\.isOpen) == [false])
+            try h.backend.set("s1", sessions: open)
+            h.gate.open()
+            await waitUntil { h.sleeps.waits.contains(.milliseconds(500)) }
+        } else {
+            h.gate.open()
+            h.gate.hold { $0.url?.path == "/Sessions" }
+            // Asked before the older answer can be read.
+            let sheet = Task.immediate { await h.model.refreshSessions(of: "s1") }
+            await waitUntil { h.model.targets.map(\.isOpen) == [false] }
+            await h.gate.untilHeld()
+            try h.backend.set("s1", sessions: open)
+            h.gate.open()
+            await sheet.value
+        }
+        #expect(h.model.targets.map(\.isOpen) == [!late])
+        await h.finish()
+    }
+
+    /// What is controlled on one server is no reason to ask another. A device that is on none may come back on any.
+    @Test func aCrowdedServerIsAskedOftenOnlyForItsOwnDevices() async throws {
+        let h = try Harness()
+        await h.activate()
+        try h.connect()
+        try await h.crowd("s2", [session("tv", server: "s2", playing: false)])
+        h.model.onScreen = "mac"
+        await h.pass(4)
+        #expect(h.asked == 0)
+        h.model.command(.setVolume(50))
+        await h.pass(2)
+        #expect(h.asked == 0)
+        h.model.onScreen = "tv"
+        await h.pass(0.5)
+        #expect(h.asked == 1)
+        await waitUntil { h.model.targets.first { $0.id == "tv" }?.isOpen == false }
+        await h.pass(3)
+        #expect(h.asked == 2)
+        await h.finish()
     }
 
     @Test func nextAndPreviousDoNotGuessAnOptimisticPosition() async throws {
@@ -280,9 +611,9 @@ private func movie(_ id: String = "movie", name: String = "Movie") -> MergedItem
         let h = try Harness()
         await h.activate()
         h.model.command(.setVolume(60))
-        await waitUntil { h.sleeps.waits.contains(.seconds(3)) }
-        h.clock.advance(3)
-        h.sleeps.release(.seconds(3))
+        await waitUntil { h.sleeps.waits.contains(.seconds(4)) }
+        h.clock.advance(4)
+        h.sleeps.release(.seconds(4))
         await waitUntil { h.model.issues.contains(.targetDidNotRespond(deviceID: "mac", name: "Den")) }
         h.clock.advance(1)
         try h.push("s1", [session(reportedAt: h.clock.now(), volume: 60)])
@@ -361,9 +692,9 @@ private func movie(_ id: String = "movie", name: String = "Movie") -> MergedItem
         await h.activate()
         h.backend.respond("s2", status: 404)
         h.model.command(.setVolume(60))
-        await waitUntil { h.commands.count == 1 && h.sleeps.waits.contains(.seconds(3)) }
-        h.clock.advance(3)
-        h.sleeps.release(.seconds(3))
+        await waitUntil { h.commands.count == 1 && h.sleeps.waits.contains(.seconds(4)) }
+        h.clock.advance(4)
+        h.sleeps.release(.seconds(4))
         await waitUntil { h.model.state?.volume.isPending == false }
         #expect(h.commands.count == 1)
         #expect(h.model.issues == [.targetDidNotRespond(deviceID: "mac", name: "Den")])
@@ -415,6 +746,7 @@ private func movie(_ id: String = "movie", name: String = "Movie") -> MergedItem
         let starting = try #require(h.model.miniPlayerPresentation(at: h.clock.now()))
         #expect(starting.title == "Movie" && starting.deviceID == "mac" && !starting.waiting)
         #expect(starting.starting && !starting.controls.contains(.playPause), "nothing to pause yet")
+        #expect(h.model.miniPlayerDeviceID == "mac", "“Playing on Den” would only repeat it")
         let den = try #require(h.model.targets.first?.target)
         #expect(h.model.presentation(for: den, at: h.clock.now()).title == "Movie", "the sheet it opens")
         await waitUntil { h.sleeps.waits.contains(.seconds(RemoteModel.startingWait)) }
@@ -427,6 +759,37 @@ private func movie(_ id: String = "movie", name: String = "Movie") -> MergedItem
         h.clock.advance(5)
         try h.push("s1", [session(reportedAt: h.clock.now())])
         await waitUntil { h.model.playIssue == nil }
+        await h.finish()
+    }
+
+    /// It goes on reporting the title it had on until the new one begins. With nothing said of that, the tap seemed
+    /// lost, and a TV that never started it was never named.
+    @Test(arguments: [.movie, .channel] as [ItemKind], [true, false])
+    func whatAPlayingDeviceIsSentShowsAtOnce(kind: ItemKind, starts: Bool) async throws {
+        let h = try Harness(first: [session(item: "another")])
+        await h.activate()
+        try h.connect()
+        func bar() -> NowPlayingPresentation? { h.model.miniPlayerPresentation(at: h.clock.now()) }
+        let item = BaseItem(id: "s1-movie", name: "Night Ferry", serverID: "s1", type: kind)
+        #expect(h.model.play(MergedItem(id: "m", copies: [ItemCopy(serverID: "s1", item: item)])) == .sent)
+        #expect(bar()?.title == "Night Ferry" && bar()?.starting == true && h.model.handoff == nil)
+        h.clock.advance(1)
+        try h.push("s1", [session(item: "another", position: 11 * tick, reportedAt: h.clock.now())])
+        await waitUntil { h.model.targets.first?.target.playState?.positionTicks == 11 * tick }
+        #expect(bar()?.starting == true, "that is the title it had on")
+        if starts {
+            h.clock.advance(1)
+            try h.push("s1", [session(reportedAt: h.clock.now())])
+            await waitUntil { bar()?.starting == false }
+            #expect(bar()?.itemID == "s1-movie" && h.model.playIssue == nil)
+        } else {
+            await waitUntil { h.sleeps.waits.contains(.seconds(RemoteModel.startingWait)) }
+            h.clock.advance(RemoteModel.startingWait)
+            h.sleeps.release(.seconds(RemoteModel.startingWait))
+            await waitUntil { h.model.playIssue != nil }
+            #expect(h.model.playIssue?.message == "Den didn’t respond." && h.model.queuedPlayRetry != nil)
+            #expect(bar()?.starting == false && bar()?.itemID == "s1-another", "it plays on")
+        }
         await h.finish()
     }
 
@@ -450,13 +813,14 @@ private func movie(_ id: String = "movie", name: String = "Movie") -> MergedItem
         await h.finish()
     }
 
-    /// The wrong movie tapped, then the right one, before the TV had started either.
+    /// The wrong movie tapped, another wrong one, then the right one, before the TV had started any.
     @Test func theMovieSentBeforeIsNotTakenForTheOneAwaited() async throws {
         let h = try Harness(first: [session(playing: false)])
         await h.activate()
         try h.connect()
         #expect(h.model.play(movie()) == .sent)
-        await waitUntil { h.commands.count == 1 }
+        #expect(h.model.play(movie("lamp", name: "The Lamp Room")) == .sent)
+        await waitUntil { h.commands.count == 2 }
         h.gate.hold { $0.httpMethod == "POST" }
         #expect(h.model.play(movie("ferry", name: "Night Ferry")) == .sent)
         await h.gate.untilHeld()
@@ -465,6 +829,9 @@ private func movie(_ id: String = "movie", name: String = "Movie") -> MergedItem
         await waitUntil { h.model.playingItems["mac"] != nil }
         let bar = try #require(h.model.miniPlayerPresentation(at: h.clock.now()))
         #expect(bar.title == "Night Ferry" && bar.starting && h.model.handoff == nil)
+        // The wrong one, which plays for a moment, isn't fetched to another device either.
+        let den = try #require(h.model.targets.first?.target)
+        #expect(h.model.deviceRows(source: den, idiom: .phone) == h.model.deviceRows(source: nil, idiom: .phone))
         h.backend.fail("s1")
         h.gate.open()
         await waitUntil { h.model.playIssue != nil }
@@ -663,7 +1030,7 @@ private func movie(_ id: String = "movie", name: String = "Movie") -> MergedItem
         await h.finish()
     }
 
-    @Test func aStalePushKeepsTheTapAndTheDeadlineRevertsAtThreeSeconds() async throws {
+    @Test func aStalePushKeepsTheVolumeAndTheDeadlineRevertsAtFourSeconds() async throws {
         let h = try Harness()
         await h.activate()
         try h.connect()
@@ -671,16 +1038,16 @@ private func movie(_ id: String = "movie", name: String = "Movie") -> MergedItem
         h.clock.advance(1)
         h.model.command(.setVolume(60))
         #expect(h.model.state?.volume.value == 60)
-        await waitUntil { h.sleeps.waits.contains(.seconds(3)) }
+        await waitUntil { h.sleeps.waits.contains(.seconds(4)) }
         try h.push("s1", [session(volume: 30)])
         await waitUntil { h.model.state?.volume.confirmed == 30 }
         #expect(h.model.state?.volume.value == 60 && h.model.state?.volume.isPending == true)
-        h.clock.advance(3)
-        h.sleeps.release(.seconds(3))
+        h.clock.advance(4)
+        h.sleeps.release(.seconds(4))
         await waitUntil { h.model.state?.volume.isPending == false }
         #expect(h.model.state?.volume.value == 30)
         #expect(h.model.issues.contains(.targetDidNotRespond(deviceID: "mac", name: "Den")))
-        #expect(h.sleeps.requests.filter { $0 == .seconds(3) }.count == 1)
+        #expect(h.sleeps.requests.filter { $0 == .seconds(4) }.count == 1)
         await h.finish()
     }
 
@@ -802,6 +1169,8 @@ private func movie(_ id: String = "movie", name: String = "Movie") -> MergedItem
         h.model.playEpisode(item, on: tv, fromStart: true)
         await waitUntil { h.commands.count == 1 }
         #expect(h.commands.first?.url?.query()?.contains("startPositionTicks=0") == true)
+        // No report could tell that it began.
+        #expect(h.model.startingPresentation(on: tv, at: h.clock.now()) == nil)
         await h.finish()
     }
 
@@ -942,11 +1311,11 @@ private func movie(_ id: String = "movie", name: String = "Movie") -> MergedItem
         await h.model.setActive(true)
         h.model.select(.target(deviceID: "web"))
         h.model.command(.setVolume(60))
-        await waitUntil { h.sleeps.waits.contains(.seconds(3)) }
+        await waitUntil { h.sleeps.waits.contains(.seconds(4)) }
         try h.push("s1", [])
         await waitUntil { h.model.targets.isEmpty }
-        h.clock.advance(3)
-        h.sleeps.release(.seconds(3))
+        h.clock.advance(4)
+        h.sleeps.release(.seconds(4))
         await waitUntil { h.model.issues.contains(.targetDidNotRespond(deviceID: "web", name: "Browser")) }
         await h.finish()
     }
@@ -979,6 +1348,142 @@ private func movie(_ id: String = "movie", name: String = "Movie") -> MergedItem
         h.model.command(.playPause)
         await waitUntil { h.commands.count == 2 }
         #expect(h.commands.last?.url?.path == "/Sessions/s1-mac/Playing/PlayPause")
+        await h.finish()
+    }
+
+    /// The slider sets its value sixty times a second. `left`: the app is put away while the last one waits.
+    @Test(arguments: [false, true])
+    func aFingerOnTheVolumeSendsOneStepAtATimeAndThenTheNewest(left: Bool) async throws {
+        let h = try Harness()
+        await h.activate()
+        h.gate.hold { $0.url?.path.hasSuffix("/Command") == true }
+        for volume in 41...100 { h.model.command(.setVolume(volume)) }
+        await h.gate.untilHeld()
+        h.model.command(.playPause)
+        await waitUntil { h.commands.map(\.url?.path) == ["/Sessions/s1-mac/Playing/PlayPause"] }
+        #expect(h.gate.held == 1 && h.model.state?.volume.value == 100)
+        if left { await h.model.setActive(false) }
+        h.gate.open()
+        await waitUntil { h.volumes.contains("100") }
+        #expect(h.volumes == ["41", "100"])
+        await h.finish()
+    }
+
+    /// Until it goes out, the device can only report the one before it.
+    @Test func aVolumeThatWaitsIsNotContradictedBeforeItIsSent() async throws {
+        let h = try Harness()
+        await h.activate()
+        try h.connect()
+        await waitUntil { h.model.offsets["s1"] == 0 }
+        h.gate.hold { $0.url?.path.hasSuffix("/Command") == true }
+        for volume in [50, 80] { h.model.command(.setVolume(volume)) }
+        await h.gate.untilHeld()
+        func report(_ volume: Int, after seconds: Double) async throws {
+            h.clock.advance(seconds)
+            try h.push("s1", [session(reportedAt: h.clock.now(), volume: volume)])
+            await waitUntil { h.model.state?.volume.confirmed == volume }
+        }
+        try await report(50, after: 2)
+        #expect(h.model.state?.volume.value == 80 && h.model.issues.isEmpty)
+        h.gate.open()
+        await waitUntil { h.volumes == ["50", "80"] }
+        try await report(51, after: 0.5)
+        #expect(h.model.state?.volume.value == 80 && h.model.issues.isEmpty)
+        try await report(52, after: 0.5)
+        #expect(h.model.state?.volume.value == 52)
+        #expect(h.model.issues == [.targetDidNotRespond(deviceID: "mac", name: "Den")])
+        await h.finish()
+    }
+
+    /// Turned up and back down at once: the level the device still has is no answer to the one that waits.
+    @Test func aVolumeThatWaitsIsNotConfirmedByTheLevelFromBefore() async throws {
+        let h = try Harness()
+        await h.activate()
+        try h.connect()
+        await waitUntil { h.model.offsets["s1"] == 0 }
+        h.gate.hold { $0.url?.path.hasSuffix("/Command") == true }
+        for volume in [70, 40] { h.model.command(.setVolume(volume)) }
+        await h.gate.untilHeld()
+        try h.push("s1", [session(paused: true, reportedAt: h.clock.now(), volume: 40)])
+        await waitUntil { h.model.state?.paused.value == true }
+        h.gate.open()
+        await waitUntil { h.volumes == ["70", "40"] }
+        h.clock.advance(0.5)
+        try h.push("s1", [session(paused: true, reportedAt: h.clock.now(), volume: 70)])
+        await waitUntil { h.model.state?.volume.confirmed == 70 }
+        #expect(h.model.state?.volume.value == 40 && h.model.issues.isEmpty)
+        await h.finish()
+    }
+
+    /// The slider says where it stands with every touch, and again as the finger leaves.
+    @Test func aLevelTheDeviceHasIsSentOnlyToEndItsMute() async throws {
+        let h = try Harness()
+        await h.activate()
+        try h.connect()
+        await waitUntil { h.model.offsets["s1"] == 0 }
+        for _ in 1...2 { h.model.command(.setVolume(60)) }
+        await waitUntil { h.volumes == ["60"] }
+        h.clock.advance(0.1)
+        try h.push("s1", [session(reportedAt: h.clock.now(), volume: 60)])
+        await waitUntil { h.model.state?.volume.isPending == false }
+        for volume in [60, 50] { h.model.command(.setVolume(volume)) }
+        await waitUntil { h.volumes.last == "50" }
+        #expect(h.volumes == ["60", "50"])
+        h.model.command(.toggleMute)
+        h.model.command(.setVolume(50))
+        await waitUntil { h.volumes.count == 3 }
+        #expect(h.volumes == ["60", "50", "50"])
+        await h.finish()
+    }
+
+    @Test func aVolumeThatWaitedGoesToTheSessionTheDeviceHasByThen() async throws {
+        let h = try Harness()
+        await h.activate()
+        h.gate.hold { $0.url?.path.hasSuffix("/Command") == true }
+        for volume in [50, 80] { h.model.command(.setVolume(volume)) }
+        await h.gate.untilHeld()
+        var again = session()
+        again["Id"] = "opened-again"
+        try h.push("s1", [again])
+        await waitUntil { h.model.destinationTarget?.sessions.first?.session.id == "opened-again" }
+        h.gate.open()
+        await waitUntil { h.volumes == ["50", "80"] }
+        #expect(h.commands.last?.url?.path == "/Sessions/opened-again/Command")
+        await h.finish()
+    }
+
+    @Test func aVolumeThatHangsHoldsUpTheNextNoLongerThanAPressWaits() async throws {
+        let h = try Harness()
+        await h.activate()
+        h.gate.hold { $0.url?.path.hasSuffix("/Command") == true }
+        h.model.command(.setVolume(50))
+        await h.gate.untilHeld()
+        h.clock.advance(4)
+        h.model.command(.setVolume(60))
+        await h.gate.untilHeld(2)
+        h.gate.open()
+        await waitUntil { h.volumes.count == 2 }
+        #expect(Set(h.volumes) == ["50", "60"])
+        await h.finish()
+    }
+
+    /// Nor does one go out that waited for longer than a press does, or with the sign-in of the next person.
+    @Test(arguments: [false, true])
+    func aVolumeThatWaitedIsDroppedWithItsPersonAndAfterFourSeconds(late: Bool) async throws {
+        let h = try Harness()
+        await h.activate()
+        h.gate.hold { $0.url?.path.hasSuffix("/Command") == true }
+        for volume in [50, 60] { h.model.command(.setVolume(volume)) }
+        await h.gate.untilHeld()
+        if late { h.clock.advance(4) } else { await h.model.replaceServers(h.model.servers) }
+        h.gate.open()
+        await waitUntil { h.volumes == ["50"] }
+        // One whole round, in which a forgotten one would go out.
+        h.model.command(.playPause)
+        await waitUntil { h.commands.count == 2 }
+        h.model.command(.setVolume(70))
+        await waitUntil { h.volumes.contains("70") }
+        #expect(h.volumes == ["50", "70"])
         await h.finish()
     }
 
@@ -1156,9 +1661,9 @@ private func movie(_ id: String = "movie", name: String = "Movie") -> MergedItem
         let mac = try #require(h.model.destinationTarget)
         let tv = try #require(h.model.targets.first { $0.id == "tv" }?.target)
         h.model.command(.setVolume(60), for: tv)
-        await waitUntil { h.sleeps.waits.contains(.seconds(3)) }
-        h.clock.advance(3)
-        h.sleeps.release(.seconds(3))
+        await waitUntil { h.sleeps.waits.contains(.seconds(4)) }
+        h.clock.advance(4)
+        h.sleeps.release(.seconds(4))
         let failure = RemoteModel.Issue.targetDidNotRespond(deviceID: "tv", name: "tv")
         await waitUntil { h.model.issues.contains(failure) }
         #expect(h.model.presentation(for: tv, at: h.clock.now()).issue == failure)
@@ -1419,6 +1924,27 @@ private func movie(_ id: String = "movie", name: String = "Movie") -> MergedItem
         await h.finish()
     }
 
+    /// It brings no report of either device by itself.
+    @Test func aMoveOnACrowdedServerAsksForBothDevicesAtEachStep() async throws {
+        let first = [session(position: 90 * tick), session("tv", playing: false)]
+        let h = try Harness(first: first)
+        await h.activate()
+        try h.connect()
+        await waitUntil { h.model.offsets["s1"] == 0 }
+        try await h.crowd("s1", first)
+        _ = try await start(h)
+        let paused = session(paused: true, position: 100 * tick, reportedAt: h.clock.now().addingTimeInterval(0.5))
+        try h.backend.set("s1", sessions: [paused, session("tv", playing: false)])
+        await h.pass(0.5)
+        await waitUntil { h.commands.count == 2 }
+        let playing = session("tv", position: 98 * tick, reportedAt: h.clock.now().addingTimeInterval(0.5))
+        try h.backend.set("s1", sessions: [playing, paused])
+        await h.pass(0.5)
+        await waitUntil { h.model.move == nil && h.commands.count == 4 }
+        #expect(h.asked == 2 && h.model.miniPlayerTarget?.id == "tv" && h.model.issues.isEmpty)
+        await h.finish()
+    }
+
     @Test func noPauseConfirmationUsesTheExtrapolatedPositionAfterOneAndAHalfSeconds() async throws {
         let h = try Harness(first: [session(position: 90 * tick), session("tv", playing: false)])
         await h.activate()
@@ -1465,6 +1991,158 @@ private func movie(_ id: String = "movie", name: String = "Movie") -> MergedItem
         await waitUntil { h.model.move == nil && h.commands.count == 3 }
         #expect(h.commands.last?.url?.path == "/Sessions/s1-mac/Playing/PlayPause")
         #expect(h.model.destination == .target(deviceID: "mac"))
+        await h.finish()
+    }
+
+    /// Somebody at the source starts another title while the device still opens the one moved there. That one plays on,
+    /// whether the device answers or not: it was paused, or stopped, and a film that had arrived "didn't respond".
+    @Test(arguments: [true, false]) func aTitleStartedOnTheSourceMeanwhilePlaysOn(answers: Bool) async throws {
+        let h = try Harness(
+            first: [session(), session("tv", playing: false)], resolveTitle: { movie(String($1.dropFirst(3))) })
+        _ = try await start(h)
+        try await pause(h)
+        h.clock.advance(0.1)
+        let other = session(item: "other", reportedAt: h.clock.now())
+        try h.push("s1", [other, session("tv", playing: false)])
+        await waitUntil { h.model.playingItems["mac"]?.id == "other" }
+        if answers {
+            try h.push("s1", [other, session("tv", position: 98 * tick, reportedAt: h.clock.now())])
+        } else {
+            h.clock.advance(10)
+            h.sleeps.release(.seconds(10))
+        }
+        await waitUntil { h.model.move == nil }
+        #expect(h.model.destination == .target(deviceID: answers ? "tv" : "mac") && h.model.issues.isEmpty == answers)
+        try await expectNothingMore(on: h, after: ["/Sessions/s1-mac/Playing/Pause", "/Sessions/s1-tv/Playing"])
+    }
+
+    /// An episode ran into the next just before the move paused it. That one plays on, as the move fails.
+    @Test func theEpisodeThatTheMovePausedInsteadPlaysOn() async throws {
+        let h = try Harness(first: [session(), session("tv", playing: false)])
+        _ = try await start(h)
+        h.clock.advance(0.5)
+        let next = session(item: "next", paused: true, reportedAt: h.clock.now())
+        try h.push("s1", [next, session("tv", playing: false)])
+        await waitUntil { h.commands.count == 2 }
+        #expect(h.commands.last?.url?.path == "/Sessions/s1-mac/Playing/PlayPause" && h.model.move == nil)
+        await h.finish()
+    }
+
+    /// Somebody at the source presses Play again before the device has failed: another Play/Pause would stop it.
+    /// `late`: it says that it paused only once the Play is out.
+    @Test(arguments: [false, true]) func aFilmStartedAgainOnTheSourcePlaysOn(late: Bool) async throws {
+        let h = try Harness(first: [session(), session("tv", playing: false)])
+        _ = try await start(h)
+        if late {
+            h.clock.advance(1.5)
+            h.sleeps.release(.seconds(1.5))
+            await waitUntil { h.commands.count == 2 && h.sleeps.waits.contains(.seconds(10)) }
+            h.clock.advance(0.1)
+            try h.push("s1", [session(paused: true, reportedAt: h.clock.now()), session("tv", playing: false)])
+            await waitUntil { h.model.targets.first { $0.id == "mac" }?.target.playState?.isPaused == true }
+        } else {
+            try await pause(h)
+        }
+        h.clock.advance(0.1)
+        try h.push("s1", [session(reportedAt: h.clock.now()), session("tv", playing: false)])
+        await waitUntil { h.model.targets.first { $0.id == "mac" }?.target.playState?.isPaused == false }
+        h.clock.advance(10)
+        h.sleeps.release(.seconds(10))
+        await waitUntil { h.model.move == nil }
+        try await expectNothingMore(on: h, after: ["/Sessions/s1-mac/Playing/Pause", "/Sessions/s1-tv/Playing"])
+    }
+
+    /// The source's connection was renewed meanwhile, and its new session shows no title until its next report.
+    @Test func aSourceThatIsBackWithoutATitlePlaysOn() async throws {
+        let h = try Harness(first: [session(), session("tv", playing: false)])
+        _ = try await start(h)
+        try await pause(h)
+        try h.push("s1", [session(playing: false), session("tv", playing: false)])
+        await waitUntil { h.model.targets.first { $0.id == "mac" }?.target.nowPlayingItem == nil }
+        h.clock.advance(10)
+        h.sleeps.release(.seconds(10))
+        await waitUntil { h.commands.count == 3 }
+        #expect(h.commands.last?.url?.path == "/Sessions/s1-mac/Playing/PlayPause" && h.model.move == nil)
+        await h.finish()
+    }
+
+    /// A device on two servers plays the copy that suits it best, which can be the other server's. It "didn't respond"
+    /// then, and the film played on both devices. `pushed`: its server says so by itself, or is asked, as Play On asks.
+    @Test(arguments: [true, false]) func aDeviceThatPlaysItsOtherServersCopyHasTheFilm(pushed: Bool) async throws {
+        let there = session("tv", server: "s2", playing: false)
+        let h = try Harness(first: [session(), session("tv", playing: false)], second: [there])
+        _ = try await start(h)
+        try await pause(h)
+        h.clock.advance(0.1)
+        var playing = session("tv", server: "s2", item: "other", position: 98 * tick, reportedAt: h.clock.now())
+        playing["NowPlayingItem"] = ["Id": "s2-other", "Name": "Other"]
+        try h.push("s2", [playing])
+        await waitUntil { h.model.targets.first { $0.id == "tv" }?.target.nowPlayingItem?.name == "Other" }
+        #expect(h.model.move != nil && h.commands.count == 2)
+        playing["NowPlayingItem"] = ["Id": "s2-movie", "Name": "Movie"]
+        if pushed {
+            try h.push("s2", [playing])
+        } else {
+            try h.backend.set("s2", sessions: [playing])
+            await h.model.refreshSessions()
+        }
+        await waitUntil { h.model.move == nil && h.commands.count == 4 }
+        #expect(h.commands.last?.url?.path == "/Sessions/s1-mac/Playing/Stop")
+        #expect(h.model.destination == .target(deviceID: "tv") && h.model.issues.isEmpty)
+        await h.finish()
+    }
+
+    /// A server that holds a show twice lets a device play the better file.
+    @Test func anEpisodeIsKnownByItsNumbers() {
+        func item(_ id: String, _ name: String, _ show: String?, _ number: Int?) -> RemoteNowPlayingItem {
+            RemoteNowPlayingItem(id: id, name: name, seriesName: show, parentIndexNumber: 1, indexNumber: number)
+        }
+        func title(_ name: String, _ show: String?, _ number: Int?) -> MergedItem {
+            var item = BaseItem(id: "hd", name: name, serverID: "s1", type: show == nil ? .movie : .episode)
+            (item.seriesName, item.parentIndexNumber, item.indexNumber) = (show, 1, number)
+            return MergedItem(id: name, copies: [ItemCopy(serverID: "s1", item: item)])
+        }
+        let show = "Harbour Stories"
+        let second = title("Low Tide", show, 2)
+        for server in ["s1", "s2"] {
+            #expect(RemoteModel.reports(item("4k", "Ebbe", show, 2), on: server, second))
+            #expect(!RemoteModel.reports(item("3", "Low Tide", show, 3), on: server, second))
+            #expect(!RemoteModel.reports(item("intro", "Low Tide", nil, 2), on: server, second))
+        }
+        // Without a number only the ID counts, or the name where no copy is known. So it is with a film.
+        for show in [show, nil] {
+            let title = title("Special", show, nil)
+            #expect(RemoteModel.reports(item("hd", "Special", show, nil), on: "s1", title))
+            #expect(!RemoteModel.reports(item("other", "Special", show, nil), on: "s1", title))
+            #expect(RemoteModel.reports(item("other", "Special", show, nil), on: "s2", title))
+            #expect(!RemoteModel.reports(item("other", "Another", show, nil), on: "s2", title))
+        }
+    }
+
+    /// The same as the source is being told where its title went.
+    @Test func aTitleStartedAsTheMoveEndsIsNotStopped() async throws {
+        let h = try Harness(
+            first: [session(), session("tv", playing: false)], resolveTitle: { movie(String($1.dropFirst(3))) })
+        _ = try await start(h)
+        try await pause(h)
+        h.gate.hold { $0.url?.path.hasSuffix("/Message") == true }
+        try confirm(h)
+        await h.gate.untilHeld()
+        let playing = session("tv", position: 98 * tick, reportedAt: h.clock.now())
+        try h.push("s1", [session(item: "other", reportedAt: h.clock.now()), playing])
+        await waitUntil { h.model.playingItems["mac"]?.id == "other" }
+        h.gate.open()
+        await waitUntil { h.model.move == nil }
+        #expect(h.model.destination == .target(deviceID: "tv") && h.model.issues.isEmpty)
+        try await expectNothingMore(
+            on: h, after: ["/Sessions/s1-mac/Playing/Pause", "/Sessions/s1-tv/Playing", "/Sessions/s1-mac/Message"])
+    }
+
+    /// What the move sends by itself has left before a volume set now.
+    private func expectNothingMore(on h: Harness, after paths: [String]) async throws {
+        h.model.command(.setVolume(50), for: try #require(h.model.targets.first { $0.id == "mac" }?.target))
+        await waitUntil { h.volumes == ["50"] }
+        #expect(h.commands.dropLast().map { $0.url!.path } == paths)
         await h.finish()
     }
 
@@ -1522,6 +2200,116 @@ private func movie(_ id: String = "movie", name: String = "Movie") -> MergedItem
         await waitUntil { h.model.move == nil && h.commands.count == 4 }
         #expect(h.model.destination == .target(deviceID: "tv") && h.model.issues.isEmpty)
         await h.finish()
+    }
+
+    /// The server closes a channel when this device's last connection ends. The other server has none open.
+    @Test func aNewNetworkDoesntCloseTheChannel() async throws {
+        let h = try Harness()
+        h.model.channelServers = { ["s1"] }
+        await h.activate()
+        try h.connect()
+        await waitUntil { h.transport.requests.filter { $0.url?.path == "/GetUtcTime" }.count == 2 }
+        let (held, other) = (try h.socket("s1"), try h.socket("s2"))
+        h.model.reconnect()
+        await waitUntil { h.sockets.opened.count == 3 }
+        #expect(!held.isClosed && other.isClosed)
+        #expect(try h.socket("s1") === held && h.socket("s2") !== other)
+        // Closed meanwhile, its server's connection is as any other.
+        h.model.channelServers = { [] }
+        h.model.reconnect()
+        await waitUntil { h.sockets.opened.count == 5 }
+        #expect(held.isClosed)
+        await h.finish()
+    }
+
+    @Test func aNewAddressOpensBeforeItCloses() async throws {
+        let h = try Harness()
+        var channels: Set = ["s1", "s2"]
+        h.model.channelServers = { channels }
+        /// A second passes, for each old one that still waits.
+        func pass(_ waiting: Int) async {
+            await waitUntil { h.sleeps.waits.count { $0 == .seconds(1) } == waiting }
+            h.sleeps.release(.seconds(1))
+        }
+        /// However often that is until it closes.
+        func closes(_ socket: FakeSocket) async {
+            await waitUntil {
+                h.sleeps.release(.seconds(1))
+                return socket.isClosed
+            }
+        }
+        func clocks() -> Int { h.transport.requests.count { $0.url?.path == "/GetUtcTime" } }
+        await h.activate()
+        await waitUntil { h.sockets.opened.count == 2 }
+        try h.connect()
+        await waitUntil { clocks() == 2 }
+        let (held, other) = (try h.socket("s1"), try h.socket("s2"))
+        // Another person, who isn't on the second server.
+        await h.model.replaceServers(Array(h.model.servers.prefix(1)))
+        await waitUntil { h.sockets.opened.count == 3 }
+        for _ in 1...8 { await pass(2) }
+        #expect(!held.isClosed, "its server knows this device by nothing else yet")
+        try h.socket("s1").push(#"{"MessageType":"ForceKeepAlive","Data":60}"#)
+        await waitUntil { clocks() == 3 }
+        await closes(held)
+        await pass(1)
+        #expect(try !h.socket("s1").isClosed && !other.isClosed, "the last person's channel isn't given back yet")
+        // Somebody signs out, which waits for the Close: the connection that this frees doesn't end beside that.
+        h.model.signingOut = 1
+        channels = []
+        for _ in 1...3 { await pass(1) }
+        #expect(!other.isClosed)
+        h.model.signingOut = 0
+        await closes(other)
+
+        // With no channel held it is as it was: the old one first.
+        let last = try h.socket("s1")
+        await h.model.replaceServers(h.model.servers)
+        #expect(last.isClosed && !h.sleeps.waits.contains(.seconds(1)))
+        await h.finish()
+    }
+
+    /// The iPad's "Allow Other Devices to Control Kinofin", switched while a channel plays: its server went on with the
+    /// old answer, as that connection stays.
+    @Test func whatOthersMayDoIsSaidBesideAChannelToo() async throws {
+        let h = try Harness()
+        var allowed = true
+        h.model.channelServers = { ["s1"] }
+        h.model.capabilities = { allowed ? .mac : .controller }
+        func said() -> [String] {
+            h.commands.filter { $0.url?.host() == "s1.example.com" && $0.url?.path == "/Sessions/Capabilities/Full" }
+                .map { String(decoding: $0.httpBody ?? Data(), as: UTF8.self) }
+        }
+        await h.activate()
+        try h.connect()
+        await waitUntil { said().count == 1 }
+        let held = try h.socket("s1")
+        allowed = false
+        h.model.reconnect()
+        await waitUntil { said().count == 2 }
+        #expect(said().last?.contains(#""SupportsMediaControl":false"#) == true)
+        #expect(try !held.isClosed && h.socket("s1") === held)
+        await h.finish()
+    }
+
+    /// Only what it is was asked for, once: no copies elsewhere, and no file of its own named with it.
+    @Test func aSentChannelPlays() async throws {
+        let server = FakeTransport { _ in (200, Fixture.data("livetv-channel-item.json")) }
+        let client = JellyfinClient(
+            baseURL: URL(string: "https://s1.example.com")!, identity: ClientIdentity(deviceID: "p", deviceName: "Pad"),
+            token: "t", userID: "u1", transport: server)
+        let servers = [SignedInServer(id: "s1", name: "Bristol", client: client)]
+        let sent = RemotePlay(
+            itemIDs: ["c1"], startIndex: 0, mediaSourceID: "0016a5e7c2562f3ff79e8f70af5e3914", audioStreamIndex: 1)
+        let resolved = try #require(try await TargetPlayback.resolve(sent, from: "s1", servers: servers))
+        #expect(resolved.item.representative.type == .channel && resolved.explicit == nil && resolved.picks == nil)
+        let playback = TouchPlayback()
+        await playback.receive(
+            sent, from: "s1", servers: servers, display: DisplayCapabilities(supportsHDR: false, maxHeight: 1080))
+        let player = try #require(playback.player)
+        #expect(player.isLive && player.copy.serverID == "s1" && playback.problem == nil)
+        #expect(server.requests.map(\.url?.path) == ["/Items/c1", "/Items/c1"])
+        await playback.close()
     }
 
     @Test func choosingWithNothingPlayingOrChoosingThePhoneOnlySelects() async throws {
@@ -1704,10 +2492,12 @@ private func movie(_ id: String = "movie", name: String = "Movie") -> MergedItem
         let playback = TouchPlayback(); playback.show(model)
         return (playback, model)
     }
-    @Test func aPhoneMoveClosesOnlyAfterTheDestinationPushAndSendsNoSourceOrTracks() async throws {
+    /// `server`: the one whose copy the device plays, also one that the phone doesn't know the film from.
+    @Test(arguments: ["s1", "s2"])
+    func aPhoneMoveClosesOnlyAfterTheDestinationPushAndSendsNoSourceOrTracks(server: String) async throws {
         let h = try Harness(first: [session(), session("tv", playing: false)])
         await h.activate(); try h.connect()
-        await waitUntil { h.model.targets.count == 2 }
+        await waitUntil { h.model.targets.count == 2 && h.model.offsets[server] != nil }
         let target = try #require(h.model.targets.first { $0.id == "tv" }?.target)
         let (playback, player) = local(h)
         let moving = Task { await playback.move(to: target, remote: h.model) }
@@ -1716,7 +2506,8 @@ private func movie(_ id: String = "movie", name: String = "Movie") -> MergedItem
         let query = try #require(URLComponents(url: h.commands[0].url!, resolvingAgainstBaseURL: false)?.queryItems)
         #expect(query.first { $0.name == "startPositionTicks" }?.value == String(598 * tick))
         #expect(!query.contains { ["mediaSourceId", "audioStreamIndex", "subtitleStreamIndex"].contains($0.name) })
-        try h.push("s1", [session(), session("tv", paused: false, position: 598 * tick, reportedAt: Date().addingTimeInterval(60))])
+        let playing = session("tv", server: server, position: 598 * tick, reportedAt: Date().addingTimeInterval(60))
+        try h.push(server, server == "s1" ? [session(), playing] : [playing])
         await moving.value
         #expect(playback.player == nil && playback.moveIssue == nil && h.model.destination == .target(deviceID: "tv"))
         await h.finish()

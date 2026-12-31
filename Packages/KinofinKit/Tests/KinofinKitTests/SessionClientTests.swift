@@ -152,6 +152,28 @@ private func title() -> MergedItem {
         #expect(SessionClient.playRoute(to: target, item: item, unreachable: [])?.destination.serverID == "bristol")
     }
 
+    @Test func aChannelGoesByItsID() throws {
+        let copies = title().copies.map { copy in
+            var item = BaseItem(id: copy.item.id, name: "Harbour News", serverID: copy.serverID, type: .channel)
+            item.userData = copy.item.userData
+            return ItemCopy(serverID: copy.serverID, item: item)
+        }
+        let channel = MergedItem(id: "channel", copies: copies)
+        var target = try mac()
+        for kind in [RemoteTarget.Kind.mac, .other] {
+            target.kind = kind
+            let route = SessionClient.playRoute(to: target, item: channel, unreachable: [], startPositionTicks: 600)
+            #expect(route?.destination.serverID == "bristol")
+            #expect(route?.play == RemotePlay(itemIDs: ["bristol-item"], startPositionTicks: 0))
+            let other = SessionClient.playRoute(to: target, item: channel, unreachable: ["bristol"])
+            #expect(other?.destination.serverID == "edinburgh" && other?.play.itemIDs == ["edinburgh-item"])
+            #expect(SessionClient.playRoute(to: target, item: channel, unreachable: ["bristol", "edinburgh"]) == nil)
+        }
+        let onlyEdinburgh = MergedItem(id: "channel", copies: [copies[1]])
+        let route = SessionClient.playRoute(to: target, item: onlyEdinburgh, unreachable: [])
+        #expect(route?.play.itemIDs == ["edinburgh-item"] && route?.destination.serverID == "edinburgh")
+    }
+
     @Test func aStartPositionOverridesResumeForAutomaticAndExplicitPlay() throws {
         let target = try mac()
         let source = MediaSource(id: "source", container: "mkv")

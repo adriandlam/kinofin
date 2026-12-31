@@ -1,4 +1,8 @@
 import Foundation
+// Not all of it: Network has a WebSocket of its own.
+import class Network.NWListener
+import class Network.NWParameters
+import class Network.NWProtocolWebSocket
 @testable import KinofinKit
 import KinofinTestSupport
 import Testing
@@ -235,6 +239,53 @@ private func eventually(_ condition: () -> Bool, sourceLocation: SourceLocation 
         #expect(inbox.sessions[1] == expected && expected.map(\.deviceID) == ["web-1", "second-device"])
         #expect(inbox.sessions[2].isEmpty)
         #expect(server.requests.count == 1 && server.requests[0].httpMethod == "GET")
+        await session.stop()
+    }
+
+    /// Jellyfin 10.11 sends all that a web player has queued, whole, with each list: 15 KB a title.
+    @Test func aListOfFourMegabytesComesInAndTheSocketStaysOpen() async throws {
+        let parameters = NWParameters.tcp
+        parameters.defaultProtocolStack.applicationProtocols = [NWProtocolWebSocket.Options()]
+        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        let listener = try NWListener(using: parameters)
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: .global())
+            for length in [4 << 20, 1] {
+                connection.send(
+                    content: Data(repeating: 0x20, count: length),
+                    contentContext: .init(identifier: "list", metadata: [NWProtocolWebSocket.Metadata(opcode: .text)]),
+                    completion: .idempotent)
+            }
+        }
+        listener.start(queue: .global())
+        defer { listener.cancel() }
+        await eventually { listener.state == .ready }
+        let port = try #require(listener.port)
+        let socket = URLSessionSocket.open(URLRequest(url: try #require(URL(string: "ws://127.0.0.1:\(port)/socket"))))
+        #expect(try await socket.receive().utf8.count == 4 << 20)
+        #expect(try await socket.receive().utf8.count == 1)
+        socket.cancel()
+    }
+
+    /// An administrator is sent everybody's sessions, whole, at each report of anybody's.
+    @Test func aLongListEndsTheSubscriptionUntilTheNextConnection() async throws {
+        let list = fixture("socket-sessions.json").trimmingCharacters(in: .whitespacesAndNewlines)
+        func long(_ bytes: Int) -> String { list + String(repeating: " ", count: bytes - list.utf8.count) }
+        let sockets = FakeSockets { socket, _ in socket.push(fixture("socket-forcekeepalive.json")) }
+        let inbox = Inbox()
+        let session = controller(sockets, inbox: inbox)
+        await session.start()
+        await eventually { sockets.opened.first?.sent == [sessionsStart] }
+        let socket = try #require(sockets.opened.first)
+        socket.push(long(RemoteSession.longestList))
+        await eventually { inbox.sessions.count == 1 }
+        #expect(socket.sent == [sessionsStart] && inbox.connections == [.connected])
+        for _ in 0..<2 { socket.push(long(RemoteSession.longestList + 1)) }
+        await eventually { inbox.sessions.count == 3 }
+        #expect(socket.sent == [sessionsStart, sessionsStop] && inbox.connections == [.connected, .crowded])
+        await session.reconnect()
+        await eventually { sockets.opened.count == 2 && sockets.opened[1].sent == [sessionsStart] }
+        #expect(inbox.connections == [.connected, .crowded, .disconnected, .connected])
         await session.stop()
     }
 

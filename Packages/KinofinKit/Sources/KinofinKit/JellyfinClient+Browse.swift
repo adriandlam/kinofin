@@ -360,14 +360,7 @@ extension JellyfinClient {
     /// of what is still to be seen: its beginning and the part last watched may be in the server's memory, and the disk
     /// would sleep on.
     package func wakeDisk(of copy: PlayableCopy, watched ticks: Int64?) async {
-        guard let size = copy.source.size, size > 0,
-            var request = try? request(
-                "GET", "/Videos/\(segment(copy.itemID))/stream",
-                query: [
-                    URLQueryItem(name: "static", value: "true"),
-                    URLQueryItem(name: "mediaSourceId", value: copy.source.id),
-                ]),
-            await isThere()
+        guard let size = copy.source.size, size > 0, var request = fileRequest(for: copy), await isThere()
         else { return }
         let seen = copy.source.runTimeTicks.map { $0 > 0 ? min(Double(ticks ?? 0) / Double($0), 1) : 0 } ?? 0
         let place = min(Int64(Double(size) * (1 + seen) / 2), size - 1)
@@ -376,6 +369,31 @@ extension JellyfinClient {
         request.timeoutInterval = 60
         // A proxy that knows no ranges would send the whole film.
         _ = try? await transport.send(request) { head, _ in head }
+    }
+
+    /// The film as the file it is.
+    private func fileRequest(for copy: PlayableCopy) -> URLRequest? {
+        try? request(
+            "GET", "/Videos/\(segment(copy.itemID))/stream",
+            query: [
+                URLQueryItem(name: "static", value: "true"), URLQueryItem(name: "mediaSourceId", value: copy.source.id),
+            ])
+    }
+
+    /// 8 KB of the film from `place` on, which come in one round trip, and how large all of it is. nil from a server that
+    /// gives anything but that part of it, or sends the question on.
+    package func part(of copy: PlayableCopy, from place: Int64) async -> (data: Data, size: Int64)? {
+        guard var request = fileRequest(for: copy), await isThere() else { return nil }
+        request.setValue("bytes=\(place)-\(place + 8191)", forHTTPHeaderField: "Range")
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        // One that knows no ranges would send the whole film, and may not say how long it is. An answer of the length
+        // asked for ends by itself, and leaves the connection for the next part.
+        guard let (data, answer) = try? await transport.send(request, whole: { $1 == 8192 ? nil : $0 }),
+            answer.statusCode == 206, answer.url == request.url,
+            let said = answer.value(forHTTPHeaderField: "Content-Range")?.wholeMatch(of: /bytes (\d+)-\d+\/(\d+)/),
+            Int64(said.1) == place, let size = Int64(said.2)
+        else { return nil }
+        return (data, size)
     }
 
     func pictureData(_ ref: ImageRef) async throws -> Data {

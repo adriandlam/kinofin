@@ -54,7 +54,8 @@ extension RemoteModel {
         var copy = explicit ?? picks.flatMap { theirs.isEmpty || theirs.contains($0.copy.serverID) ? $0.copy : nil }
         // A show's episode has just been asked for.
         let isOld = mayBeOld && item.id == given
-        if target.kind == .other || picks != nil || isOld, copy == nil {
+        // A channel goes by its ID: there are no files to choose from, and its details are the list's.
+        if target.kind == .other || picks != nil || isOld, copy == nil, item.representative.type != .channel {
             let found = await PageBuilder.details(item, servers: servers, skipping: disconnectedServerIDs,
                 until: { (theirs.isEmpty || theirs.contains($0.serverID)) && PageBuilder.plays($0) })
             item = PageRules.answered(item, found: found)

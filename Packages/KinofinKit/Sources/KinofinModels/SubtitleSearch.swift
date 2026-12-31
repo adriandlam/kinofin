@@ -75,10 +75,11 @@ import Observation
     struct NotAddedYet: Error {}
 
     /// The server answers before the file is in its library, and the same way when its subtitle provider failed: the
-    /// title is read again, about once a second for 20 seconds, until this source has one more outside subtitle.
+    /// title is read again, about once a second for 20 seconds, until this source has one more outside subtitle. `wanted`
+    /// turns false when nobody is there to see it: the player was closed.
     public static func addedTrack(
         _ subtitle: RemoteSubtitle, client: JellyfinClient, copy: PlayableCopy, streams: [MediaStream],
-        sleep: @Sendable (Duration) async throws -> Void
+        sleep: @Sendable (Duration) async throws -> Void, while wanted: () -> Bool
     ) async throws -> (streams: [MediaStream], index: Int) {
         func listed() async -> [MediaStream]? {
             try? await client.item(id: copy.itemID).mediaSources?.first { $0.id == copy.source.id }?.mediaStreams
@@ -101,6 +102,7 @@ import Observation
                 return (now, track.index)
             }
             try await sleep(.seconds(1))
+            guard wanted() else { throw CancellationError() }
         }
         throw NotAddedYet()
     }

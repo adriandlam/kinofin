@@ -10,6 +10,8 @@ public enum TargetPlayback {
         guard let id = request.itemID, let server = servers.first(where: { $0.id == serverID }) else { return nil }
         let item = try await server.client.item(id: id)
         let sent = MergedItem(serverID: serverID, item: item)
+        // A TV channel has one copy, no tracks to name before it opens, and no other server's to look for.
+        if item.type == .channel { return (sent, nil, nil) }
         let named = request.mediaSourceID.flatMap { wanted in item.mediaSources?.first { $0.id == wanted } }
             .map { PlayableCopy(serverID: serverID, serverName: server.name, itemID: id, source: $0) }
         let picks = request.isPicked

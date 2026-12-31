@@ -38,6 +38,25 @@ extension Fixture {
         FakeTransport { request in isPlaybackInfo(request) ? answer.response(to: request) : (204, Data()) }
     }
 
+    /// `server`, with a converter that can't begin while `breaks`: its graphics driver doesn't work, or it has no
+    /// folder to write to. It says how a title will play as if it could. Each stream has a play session, and so an
+    /// address, of its own, as from a real one.
+    public static func brokenConverter(
+        of server: FakeTransport, while breaks: @escaping @Sendable () -> Bool = { true }
+    ) -> FakeTransport {
+        let streams = Mutex(0)
+        return FakeTransport { request in
+            if request.url?.pathExtension == "m3u8", breaks() { return (500, Data()) }
+            let (status, answer) = try server.handle(request)
+            guard isPlaybackInfo(request) else { return (status, answer) }
+            let number = streams.withLock { count in
+                count += 1
+                return count
+            }
+            return (status, Data(String(decoding: answer, as: UTF8.self).replacing("ps1", with: "ps\(number)").utf8))
+        }
+    }
+
     /// A film with a French subtitle file beside it and two English soundtracks, whose server is asked for an English
     /// one. As Jellyfin does, it answers at once, lists the file in its library only a few reads later, and numbers
     /// outside files before the film's own tracks: every other number moves.
@@ -135,5 +154,13 @@ extension Fixture {
     public static func reports(_ requests: [URLRequest]) -> [String] {
         requests.compactMap { $0.url?.path }.filter { $0.hasPrefix("/Sessions/Playing") }
             .map { String($0.dropFirst("/Sessions/Playing".count).drop { $0 == "/" }) }
+    }
+
+    /// The play sessions whose conversion the server was told to end.
+    public static func ended(_ requests: [URLRequest]) -> [String] {
+        requests.filter { $0.url?.path == "/Videos/ActiveEncodings" }.compactMap {
+            URLComponents(url: $0.url!, resolvingAgainstBaseURL: false)?.queryItems?
+                .first { $0.name == "playSessionId" }?.value
+        }
     }
 }

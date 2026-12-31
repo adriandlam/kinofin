@@ -257,12 +257,19 @@ public struct MediaSource: Codable, Hashable, Sendable {
     public var path: String?
     public var bitrate: Int?
     public var runTimeTicks: Int64?
+    /// A channel's opening on the server, which holds a tuner until it is closed.
+    public var liveStreamID: String?
+    /// The server keeps a copy of the channel while somebody watches, and every stream of it is read from there. Of any
+    /// other (with sharing off in the tuner's settings, and all that come as HLS) each reads from the provider itself.
+    package var isShared: Bool { path?.contains("/LiveTv/LiveStreamFiles/") == true }
 
     public init(
         id: String?, container: String?, supportsDirectPlay: Bool = false, supportsDirectStream: Bool = false,
         supportsTranscoding: Bool = true, transcodingURL: String? = nil, mediaStreams: [MediaStream] = [],
-        size: Int64? = nil, path: String? = nil, bitrate: Int? = nil, runTimeTicks: Int64? = nil
+        size: Int64? = nil, path: String? = nil, bitrate: Int? = nil, runTimeTicks: Int64? = nil,
+        liveStreamID: String? = nil
     ) {
+        self.liveStreamID = liveStreamID
         self.path = path
         self.bitrate = bitrate
         self.runTimeTicks = runTimeTicks
@@ -281,6 +288,7 @@ public struct MediaSource: Codable, Hashable, Sendable {
         case supportsDirectStream = "SupportsDirectStream", supportsTranscoding = "SupportsTranscoding"
         case transcodingURL = "TranscodingUrl", mediaStreams = "MediaStreams", size = "Size"
         case path = "Path", bitrate = "Bitrate", runTimeTicks = "RunTimeTicks"
+        case liveStreamID = "LiveStreamId"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -297,6 +305,7 @@ public struct MediaSource: Codable, Hashable, Sendable {
         path = try c.decodeIfPresent(String.self, forKey: .path)
         bitrate = try c.decodeIfPresent(Int.self, forKey: .bitrate)
         runTimeTicks = try c.decodeIfPresent(Int64.self, forKey: .runTimeTicks)
+        liveStreamID = try c.decodeIfPresent(String.self, forKey: .liveStreamID)
     }
 
     /// Jellyfin names an MP4's container as the demuxer does: "mov,mp4,m4a,3gp,3g2,mj2".

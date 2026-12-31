@@ -21,7 +21,7 @@ What comes after 0.1.0, in rough order, and what Kinofin will not do. Vote and r
    iPhone and iPad have position.
 8. **A layout for iPhone Duo, and a Continue Watching widget.**
 9. **Other languages.** The app is in English only for now.
-10. **Live TV.** Watching first. Recording isn't decided.
+10. **Live TV.** Watching is there, with what is on now and next. Recording isn't decided.
 11. **A TV app** for Android TV, Fire TV and Apple TV. The Android one is started, in `android/`.
 
 ## Later

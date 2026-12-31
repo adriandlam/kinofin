@@ -273,6 +273,17 @@ private let forever: @Sendable (Duration) async throws -> Void = { _ in try awai
     await library.homeModel.settled()
     #expect(asked() == before + 8)
 
+    // Kept for a channel after Switch User, a connection is the last person's: their remotes have no say here.
+    let last = JellyfinClient(
+        baseURL: URL(string: "https://a.example.com")!, identity: ClientIdentity(deviceID: "D1", deviceName: "Den"),
+        token: "T", userID: "another", transport: transport)
+    remote.sync([("s1", last)])
+    await waitUntil { sockets.opened.count == 3 }
+    let cards = library.cards.cards.map(\.id)
+    sockets.opened.last?.push(String(decoding: Fixture.data("socket-general-message.json"), as: UTF8.self))
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(library.cards.cards.map(\.id) == cards)
+
     remote.sync([])
     await waitUntil { sockets.opened.allSatisfy(\.isClosed) }
     #expect(!remote.isRunning)

@@ -110,14 +110,19 @@ import Observation
 
     public func cancelSignOut() { pendingSignOut = nil }
 
+    /// A TV channel's Close comes after its last report, and one that is refused keeps the tuner taken.
+    private var patience: Duration { remote.channelServers().isEmpty ? .seconds(2) : .seconds(10) }
+
     /// `closing`: a title the server plays, closing with it. Its last report needs the sign-in, and is waited for as
     /// long as on the Mac.
     @discardableResult public func confirmSignOut(after closing: Task<Void, Never>? = nil) -> Task<Void, Never>? {
         guard let id = pendingSignOut else { return nil }
         pendingSignOut = nil
         if Set(accounts.allAccounts.map(\.serverID)).count == 1 { lastSignOuts += 1 }
-        return Task {
-            _ = await closing?.value(within: .seconds(2))
+        remote.signingOut += 1
+        return Task { [patience] in
+            defer { remote.signingOut -= 1 }
+            _ = await closing?.value(within: patience)
             await accounts.signOut(accountID: id)
         }
     }
@@ -125,7 +130,9 @@ import Observation
     /// Switch User's Sign Out: one person, on every server they are on, and what they downloaded, which can't play
     /// without them. `closing`: as above.
     public func signOut(_ person: SwitchUserPerson, downloads: TouchDownloads?, after closing: Task<Void, Never>? = nil) async {
-        _ = await closing?.value(within: .seconds(2))
+        remote.signingOut += 1
+        defer { remote.signingOut -= 1 }
+        _ = await closing?.value(within: patience)
         let theirs = accounts.allAccounts.filter { $0.belongs(to: person.name) }
         for account in theirs { downloads?.signedOut(serverID: account.serverID, userID: account.userID) }
         if theirs.count == accounts.allAccounts.count { lastSignOuts += 1 }

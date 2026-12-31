@@ -14,10 +14,13 @@ public struct QueuedPlay: Equatable, Sendable {
         /// this title starts at the first it has.
         public let queue: [MergedItem]
 
-        /// Whether a title a device reports is one of those sent. A show sent as itself reports an episode, which isn't.
+        /// Whether a title a device reports is one of those sent, or an episode of a show sent as itself.
         public func holds(_ playing: RemoteNowPlayingItem, on serverID: String) -> Bool {
             ([item] + queue).contains { title in
-                title.copies.contains { $0.serverID == serverID && $0.item.id == playing.id }
+                title.copies.contains { copy in
+                    let isItsEpisode = copy.item.type == .series && copy.item.name == playing.seriesName
+                    return copy.serverID == serverID && (copy.item.id == playing.id || isItsEpisode)
+                }
             }
         }
 

@@ -407,6 +407,32 @@ private let changeSubtitles = CommandBarModel.trackLists(subtitles: subtitles, a
     #expect(original.title == "Quality" && original.detail == "Original")
 }
 
+/// A channel has no length and no end: nothing that moves in it, no speed, and a timer in minutes alone.
+@MainActor @Test func aChannelsCommands() async throws {
+    let folder = try scratchFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let channel = BaseItem(id: "c1", name: "Harbour News", serverID: "s1", type: .channel)
+    let (library, model) = playing(channel, folder: folder)
+    library.activePlayer = model
+    model.focus = {
+        PlayerFocus(
+            playing: true, step: 5, bigStep: 20, hasSubtitles: false, hasOtherAudio: false, quality: .original,
+            qualityRows: [QualityRow(quality: .original, title: "Original")], engine: .mpv, mpvAvailable: true,
+            live: true, perform: { _ in })
+    }
+    let shown = CommandBarModel(library: library).here.shown.map(\.title)
+    #expect(shown == ["Pause", "Change Quality", "Sleep Timer", "Full Screen"])
+    let titles = everyRow(library).map(\.title)
+    for title in ["15 Minutes", "Mute", "Playback Info", "Float on Top", "Close Player"] {
+        #expect(titles.contains(title), "\(title)")
+    }
+    let gone = [
+        "Speed", "Slower", "Faster", "1.5×", "End of", "Back", "Forward", "Chapter", "Subtitle", "Audio Track",
+        "Play with", "Episode", "Play From",
+    ]
+    for title in titles { #expect(!gone.contains { title.contains($0) }, "\(title)") }
+}
+
 /// Close Player closes, whatever is open: Esc's key, but not Esc, which would put a panel away first.
 @MainActor @Test func closePlayerFromTheBarCloses() async throws {
     let folder = try scratchFolder()
@@ -866,6 +892,25 @@ private func seerrTitle(_ id: Int, _ name: String, _ status: SeerrStatus, type: 
     CommandBarModel.seerrRow(seerrTitle(812, "Low Tide", .downloading), library: library).run()
     guard case .request(let low)? = library.path.last else { Issue.record("no request page"); return }
     #expect(low.tmdbID == 812)
+}
+
+/// None of the bar's rows is a person, and every pause in the typing asked each server for some all the same. Show All Results
+/// has them, from the toolbar's own search.
+@MainActor @Test func theBarAsksForNoPeople() async throws {
+    let folder = try scratchFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let server = FakeTransport { try homeServer.handle($0) }
+    let (app, library) = try await signedIn(folder, server: server)
+    func people() -> Int { server.requests.count { $0.url?.path.hasSuffix("/Persons") == true } }
+    let bar = CommandBarModel(library: library, app: app)
+    for typed in ["h", "ha", "har"] {
+        bar.query = typed
+        await bar.search.settled()
+    }
+    #expect(bar.search.results?.answered == true && bar.search.results?.complete == true && people() == 0)
+    bar.run(.showAll("har"), play: false) {}
+    await library.search.settled()
+    #expect(people() == 1)
 }
 
 /// A request page's own from ⌘K: Request with its quality, the trailer, Seerr's page, and Cancel Request, which asks

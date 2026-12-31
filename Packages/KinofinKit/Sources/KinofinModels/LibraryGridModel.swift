@@ -237,8 +237,12 @@ import Observation
         // One that has just said nothing keeps its titles, as one that is away does: asked for its whole list as well, it
         // held up the others' news for ten seconds more.
         let unknown = sources.filter { renewed[$0.key] == nil && !silent.contains($0.key) }
-        var batch = await GridBuilder.pages(sources: unknown, base: base, isCurrent: { self.generation == ticket }) {
-            update in
+        // With titles on screen, a server that leaves out a page keeps those (`short`, below): 20,000 of them were asked for in
+        // 99 small pages more while it was failing, for nothing.
+        func isCurrent() -> Bool { generation == ticket }
+        var batch = await GridBuilder.pages(
+            sources: unknown, base: base, allOrNothing: !wasEmpty, isCurrent: isCurrent
+        ) { update in
             // Nothing on screen: each page as it lands, a server's first as soon as it has anything. A list on
             // screen (another sort's, sorted here at once; one cut from lists already held) stays until the
             // servers' is whole: its first pages alone shrank the grid, and a server with nothing of the kind
@@ -313,6 +317,8 @@ import Observation
     public var playlists: [ItemCopy] { lists.all }
     public var playlistsLoaded: Bool { lists.loaded }
     public var playlistsFailed: Bool { lists.failed }
+    /// The channels and what is on them, made anew with the playlists.
+    public private(set) var liveTV: LiveTVModel
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private var favoriteGrids: [FavoriteFilter: LibraryGridModel] = [:]
     @ObservationIgnored private var grids: [GridKind: LibraryGridModel] = [:]
@@ -356,6 +362,7 @@ import Observation
     public init(defaults: UserDefaults = .standard, cache: HomeCache = HomeCache(), now: @escaping @Sendable () -> Date = { Date() }) {
         self.defaults = defaults; self.cache = cache; self.now = now
         lists = LibraryPlaylists(now: now)
+        liveTV = LiveTVModel(now: now)
     }
     public func replaceServers(_ servers: [SignedInServer]) {
         let changed = GridRules.accountIDs(self.servers) != GridRules.accountIDs(servers)
@@ -366,6 +373,7 @@ import Observation
         if changed {
             traktHeld = nil
             lists = LibraryPlaylists(now: now)
+            liveTV = LiveTVModel(now: now)
             explore.forget()
             (spotlightDisk, read) = ([:], [:]); savedListsRead = false
             renewed = []

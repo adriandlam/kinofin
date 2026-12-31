@@ -232,6 +232,28 @@ import Testing
         #expect(try Data(contentsOf: folder.appending(path: name)) == Data("film".utf8))
     }
 
+    /// With little room left the system clears the file of a transfer that was cut. It was held only once the main
+    /// actor came to it: seconds in a busy app, in which all that had arrived could go.
+    @Test func aCutTransfersFileIsHeldBeforeAnybodyHearsOfIt() async throws {
+        let film = StubServer.file(
+            Data(count: 1_000_000), lastModified: "Wed, 02 Dec 2026 10:00:00 GMT", chunk: 16 * 1024,
+            hold: Locked(true))
+        let session = URLSession(configuration: StubServer.configuration)
+        defer { session.invalidateAndCancel() }
+        let transfer = session.downloadTask(with: StubServer(handler: film).baseURL.appending(path: "film.mp4"))
+        transfer.resume()
+        await waitUntil { transfer.countOfBytesReceived > 0 }
+        let mayBeCleared: Bool? = await withCheckedContinuation { said in
+            DownloadPart.cut(transfer) { part in
+                let name = String(decoding: part ?? Data(), as: UTF8.self)
+                    .firstMatch(of: /CFNetworkDownload_\w+\.tmp/)?.output
+                let file = FileManager.default.temporaryDirectory.appending(path: String(name ?? "none"))
+                said.resume(returning: try? file.resourceValues(forKeys: [.isPurgeableKey]).isPurgeable)
+            }
+        }
+        #expect(mayBeCleared == false)
+    }
+
     /// Only partial files, only from before the launch, and none that a part names. One that can't be read could name
     /// any of them. A smaller copy has none, also paused half done.
     @Test func whatAKilledAppLeftGoes() throws {

@@ -12,8 +12,9 @@ import UIKit
 @MainActor @Observable public final class TouchPlayback {
     public private(set) var player: TouchPlayerModel?
     /// The title a Play is still finding a copy of. The player opens on it at once, loading, rather than after the
-    /// fetch; nil again once the player has its model or nothing could be played.
-    public private(set) var preparing: String?
+    /// fetch; nil again once the player has its model or nothing could be played. With it the last `problem` is over: a
+    /// title sent to this iPad waited behind that one's alert until somebody closed it.
+    public private(set) var preparing: String? { didSet { if preparing != nil, problem != nil { problem = nil } } }
     public enum Phase: Equatable {
         case idle, preparing(String), playing(UUID)
     }
@@ -49,6 +50,15 @@ import UIKit
     )
     /// The title on the card, open already and out of sight (`openAhead`). It goes as the card does.
     @ObservationIgnored private var ready: TouchPlayerModel?
+    /// The channels not given back yet. Each is somebody's tuner, and outlives its player by its Close.
+    private var held: [LivePlayback] = []
+    /// The servers a TV channel is held on, also while it closes: this device's socket there has to outlive that, or the
+    /// server closes the channel a second time, for somebody else who watches it.
+    public var channelServers: Set<String> { Set(held.map(\.serverID)) }
+    /// The servers as they are now, for a channel still held (`LivePlayback.follow`).
+    public func follow(_ servers: [SignedInServer]) { for live in held { live.follow(servers) } }
+    /// By server, the channel whose Stopped is on its way: nobody waited for it, and the next title's start goes after it.
+    @ObservationIgnored private var leaving: [String: PlaybackReporter] = [:]
     /// Makes a title's player; a test gives it a player of its own.
     @ObservationIgnored var makeModel:
         @MainActor (PlayableCopy, BaseItem, JellyfinClient, PlaybackStart, Preferences) -> TouchPlayerModel = {
@@ -112,6 +122,17 @@ import UIKit
         let last = ready == nil ? nil : player?.reporter
         await close(invalidate: false, handsOver: ready != nil)
         guard ticket == self.ticket else { return }
+        if merged.representative.type == .channel {
+            guard let copy = merged.copies.first, let server = servers.first(where: { $0.id == copy.serverID }),
+                server.client.token != nil
+            else { return await cannotPlay(merged, prefs: prefs, again: again) }
+            let model = channel(merged, copy, on: server, named: servers.names[server.id] ?? "", prefs: prefs)
+            if let last = last ?? leaving[server.id] { model.reporter.follow(last) }
+            replay = { _ in again }
+            player = model
+            preparing = nil
+            return
+        }
         let asked = merged.id
         var merged = merged
         var queue = queue
@@ -214,7 +235,7 @@ import UIKit
         let model = (taken ? ready : nil) ?? makeModel(file?.asSaved(copy) ?? copy, item, client, position, prefs)
         // The one before is still telling its server where it stopped (`close`). Sooner than that, this one's start was ended
         // with it.
-        if let last { model.reporter.follow(last) }
+        if let last = last ?? leaving[copy.serverID] { model.reporter.follow(last) }
         model.localManifest = file?.manifest
         if let picks {
             model.requestedTracks = picks.on(model.copy)
@@ -394,6 +415,27 @@ import UIKit
         }
         player = model
         preparing = nil
+    }
+
+    /// A TV channel's player. A channel has one copy, no place to go on from and nothing after it, and neither Trakt nor
+    /// Continue Watching hears of it.
+    private func channel(
+        _ title: MergedItem, _ copy: ItemCopy, on server: SignedInServer, named name: String, prefs: Preferences
+    ) -> TouchPlayerModel {
+        let model = makeModel(.channel(copy, serverName: name), copy.item, server.client, .exact(0), prefs)
+        model.moveItem = title
+        model.session.currentClient = { [weak self] finding in
+            await self?.currentServers?(finding ? server.id : nil).first { $0.id == server.id }?.client
+        }
+        model.session.onPlayed = { [weak self] in self?.failures.worked() }
+        if let live = model.live {
+            live.staysAwake = staysAwake
+            live.onHolds = { [weak self, unowned live] in
+                self?.held.removeAll { $0 === live }
+                if live.holds { self?.held.append(live) }
+            }
+        }
+        return model
     }
 
     /// What Play on an open title page would start (`copy(for:)`), opened out of sight, silent and paused, for that Play to
@@ -612,6 +654,27 @@ import UIKit
         // Whoever closed it by hand is shown where things stand next, which the server knows once it has the report. For
         // the title that follows a download it isn't waited for: that server may be out of reach.
         await player.stop(waits: invalidate || player.localManifest == nil)
+        // A channel's isn't waited for at all.
+        if player.isLive, let stopped = player.reporter.boundary {
+            let (server, reporter) = (player.copy.serverID, player.reporter)
+            leaving[server] = reporter
+            Task {
+                await stopped.value
+                if leaving[server] === reporter { leaving[server] = nil }
+            }
+        }
+    }
+
+    /// Before a sign-out: closes what plays from `server` (nil: from any), and ends once every channel there is given
+    /// back. Signed out sooner, its Close would be refused, and the tuner stay taken until the server starts again. nil
+    /// when nothing needs the sign-in. `plays`: false for somebody other than the person here, whose title plays on.
+    public func closing(on server: String? = nil, plays: Bool = true) -> Task<Void, Never>? {
+        let plays = plays && player.map { server == nil || $0.copy.serverID == server } == true
+        guard plays || held.contains(where: { server == nil || $0.serverID == server }) else { return nil }
+        return Task {
+            if plays { await close() }
+            for live in held where server == nil || live.serverID == server { await live.closing?.value }
+        }
     }
 
     #if DEBUG

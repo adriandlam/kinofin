@@ -125,7 +125,7 @@ struct CommandSection: Identifiable {
     init(library: LibraryModel, app: AppModel? = nil) {
         self.library = library
         self.app = app
-        finder = library.makeSearch()
+        finder = library.makeSearch(people: false)
     }
 
     var sections: [CommandSection] {
@@ -299,7 +299,7 @@ struct CommandSection: Identifiable {
                         Task { await library.deletePlaylist(playlist) }
                     }, question: DestructiveWords.deletePlaylist(playlist.item.name).title),
             ]
-        case .home, .genres, .libraries, .watchlist, .playlists: return nil
+        case .home, .liveTV, .genres, .libraries, .watchlist, .playlists: return nil
         }
         return rows.isEmpty ? nil : (title, rows)
     }
@@ -491,7 +491,9 @@ struct CommandSection: Identifiable {
     /// Sleep Timer and Full Screen. Typed, the rest of the Playback menu, View's zoom, and each other copy.
     private func playerActions(_ player: PlayerModel) -> (shown: [CommandAction], typed: [CommandAction]) {
         var shown = Self.moments(offer: player.session.offer, upNext: player.session.upNext, skipped: player.session.skipped, player: player)
-        let tracks = Self.trackLists(subtitles: subtitleActions(player), audio: audioActions(player))
+        // A channel's are only in its stream: its one row was subtitles' Off.
+        let tracks =
+            player.isLive ? [] : Self.trackLists(subtitles: subtitleActions(player), audio: audioActions(player))
         var typed: [CommandAction] = []
         if let request = library.playing, !player.alternatives.isEmpty {
             let library = library
@@ -528,7 +530,7 @@ struct CommandSection: Identifiable {
             }
         }
         let sleep = [CommandAction(id: "off", title: "Off", symbol: "", checked: focus.sleep == nil) { focus.perform(.sleep(nil)) }]
-            + SleepTimer.choices.map { choice in
+            + SleepTimer.choices(live: player.isLive).map { choice in
                 let title = choice.title(movie: focus.movie)
                 return CommandAction(id: title, title: title, symbol: "", checked: focus.sleep == choice) { focus.perform(.sleep(choice)) }
             }
@@ -540,7 +542,12 @@ struct CommandSection: Identifiable {
                     keywords: ["bitrate", "resolution", "mbps", "hd", "4k", "sdr", "stream"], quality))
         }
         shown += entry(.pictureInPicture)
-        shown.append(Self.choosing("speed", "Change Speed", list: "Speed", symbol: "gauge.with.needle", keywords: ["rate", "faster", "slower"], speeds))
+        if !player.isLive {
+            shown.append(
+                Self.choosing(
+                    "speed", "Change Speed", list: "Speed", symbol: "gauge.with.needle",
+                    keywords: ["rate", "faster", "slower"], speeds))
+        }
         shown.append(
             Self.choosing("sleep", "Sleep Timer", list: "Sleep Timer", symbol: "moon.zzz", keywords: ["bedtime"], detail: focus.sleepLabel ?? "Off", sleep))
         shown += entry(.fullScreen)

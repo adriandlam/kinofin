@@ -128,7 +128,8 @@ struct PlayerView: View {
             if let notice = model.notice {
                 NoticePill(text: notice)
                     .onChange(of: notice, initial: true) { AccessibilityNotification.Announcement($1).post() }
-                    .padding(.top, PlayerControls.top)
+                    // Under a channel's heading (36 pt), 12 pt between: a program's name reaches the middle.
+                    .padding(.top, PlayerControls.top + (model.isLive ? 48 : 0))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .allowsHitTesting(false)
                     .transition(.opacity)
@@ -201,14 +202,7 @@ struct PlayerView: View {
                 await library.session.servers(finding: finding ? id : nil).first { $0.id == id }?.client
             }
             model.session.onPlayed = { [library] in library.failures.worked() }
-            // The next episode's copies, fetched while its card counts down, and an MP4's index: it then opens with nothing
-            // to ask.
-            model.onUpNext = { next in
-                let copy = ItemCopy(serverID: model.copy.serverID, item: next)
-                let queued = library.queue?.first { $0.copies.contains { $0.item.id == next.id } }
-                let title = queued ?? MergedItem(id: next.id, copies: [copy])
-                Task { await library.readAhead(title) }
-            }
+            model.onUpNext = { next in Task { await library.openAhead(next, beside: model) } }
             controls.onInput = { model.session.noteInput() }
             model.focus = { focus }
             library.activePlayer = model
@@ -299,7 +293,7 @@ struct PlayerView: View {
                 $0.serverID == download.manifest.serverID && $0.itemID == download.manifest.itemID
             }
         }
-        guard !downloaded else { return nil }
+        guard !downloaded, !model.isLive else { return nil }
         return { showSubtitleSearch = true }
     }
 
@@ -324,7 +318,7 @@ struct PlayerView: View {
             pictureInPicture: host.inPictureInPicture, floatOnTop: floatOnTop, engine: model.engineKind, mpvAvailable: model.mpvAvailable,
             reduceLoudSounds: model.reduceLoudSounds || nightAudio, dolbyAudio: model.dolbyAudio, nightAudio: nightAudio,
             nextTitle: next.map(SkipLabels.next) ?? "Next Episode", playNextEpisode: playNext, playPreviousEpisode: playPrevious,
-            perform: perform)
+            live: model.isLive, perform: perform)
     }
 
     /// What the system's Now Playing clock runs from, and whether it has a Next: told again when any of it changes. One
@@ -333,6 +327,8 @@ struct PlayerView: View {
         [
             model.showsPlaying ? 1 : 0, model.session.played ? 1 : 0, Double(model.jumps), model.duration,
             Double(model.speed), model.pictureRuns ? 1 : 0, model.next == nil ? 0 : 1,
+            // A channel's title is its program's.
+            model.live?.program?.start.timeIntervalSinceReferenceDate ?? 0,
         ]
     }
 

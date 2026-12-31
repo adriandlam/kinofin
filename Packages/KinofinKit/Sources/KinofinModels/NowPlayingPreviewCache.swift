@@ -80,9 +80,10 @@ public struct NowPlayingPreviewSource: Sendable {
         let generation = generation
         let request = UUID()
         requested = request
-        // Opening starts the info request; an early drag joins that same request.
+        // Opening starts the info request; an early drag joins that same request. Only where the finger is once that has
+        // come: it passed eight sheets of a film meanwhile, and all eight were loaded, also when it had let go.
         if !loaded.contains(source.key) { await prepare(source) }
-        guard self.generation == generation, active == source.key, let info = infos[source.key],
+        guard self.generation == generation, self.dragID == dragID, requested == request, let info = infos[source.key],
             let frame = info.frame(at: Double(max(0, ticks)) / 10_000_000)
         else { return }
         nearest = frame.sheet

@@ -11,6 +11,7 @@ extension JellyfinClient {
 /// given either, and FFmpeg takes its headers along to whatever host a redirect names. It listens on this device only,
 /// for as long as the film, and passes each GET on with what the server needs. An answer goes on as it came, but for its
 /// cookies: Jellyfin's playlists name their parts by relative address, so those come through here too.
+/// The way to any server, too, for a film Apple's player takes only under another name (`RenamedFilm`).
 package actor ServerRelay {
     package nonisolated let base: URL
     /// In every address, and new for every film: no other app or web page can use the relay without it.
@@ -26,7 +27,10 @@ package actor ServerRelay {
     private var passages: [ObjectIdentifier: Passage] = [:]
     private var ended = false
 
-    package init(to base: URL) { self.base = base }
+    /// Where in the one film that comes through its picture is called "hev1", for it to go on as "hvc1".
+    private let tag: Int64?
+
+    package init(to base: URL, renaming tag: Int64? = nil) { (self.base, self.tag) = (base, tag) }
 
     /// What stands in for the server's own address, or nil when nothing could listen. Asked for again before a paused
     /// title plays on: iOS takes a suspended app's listening socket away and may not say so (TN2277).
@@ -120,7 +124,7 @@ package actor ServerRelay {
 
     private func accept(_ player: NWConnection) {
         knocked?.yield(true)
-        let passage = Passage(from: player, to: base, key: key, on: queue)
+        let passage = Passage(from: player, to: base, key: key, renaming: tag, on: queue)
         let id = ObjectIdentifier(passage)
         passages[id] = passage
         passage.start { [weak self] in self?.assumeIsolated { $0.passages[id] = nil } }
@@ -150,6 +154,9 @@ package actor ServerRelay {
         /// The head so far; nil in a body, which goes on as it is.
         private var head: Data?
 
+        /// What comes next is an answer's head.
+        var waits: Bool { head != nil }
+
         /// A request has gone out, and no player asks for the next thing before it has all of the last: what comes now is
         /// an answer's head.
         mutating func begin() { head = head ?? Data() }
@@ -172,6 +179,47 @@ package actor ServerRelay {
         }
     }
 
+    /// Changes the name of a film's picture as it comes by: "hev1", at `tag`, to "hvc1".
+    struct Renaming {
+        let tag: Int64
+        /// Where in the film the next byte lies; nil in an answer that isn't the film.
+        private var place: Int64?
+
+        init(tag: Int64) { self.tag = tag }
+
+        /// `begins`: the piece has an answer's head in front. False where the answer isn't what the film's index promised:
+        /// passed on under its own name, the film would play its sound over a black picture. The player hears of a
+        /// connection that ends instead.
+        mutating func pass(_ piece: inout Data, begins: Bool) -> Bool {
+            var body = piece.startIndex
+            if begins {
+                guard let end = piece.range(of: Data("\r\n\r\n".utf8)) else { return false }
+                body = end.upperBound
+                let head = String(decoding: piece[..<end.lowerBound], as: UTF8.self).lowercased()
+                let status = head.split(separator: " ").dropFirst().first ?? ""
+                place = nil
+                if status.hasPrefix("206") {
+                    guard let from = head.firstMatch(of: /\r\ncontent-range: *bytes (\d{1,15})-/) else { return false }
+                    place = Int64(from.1)
+                } else if status.hasPrefix("2") {
+                    place = 0
+                } else if status.hasPrefix("3"), !status.hasPrefix("304") {
+                    // Sent on, the player would ask there itself from now on. "Not modified" is no such answer: a small
+                    // film it has kept, as it came from here.
+                    return false
+                }
+            }
+            guard let from = place else { return true }
+            let count = Int64(piece.endIndex - body)
+            place = from + count
+            for (at, (old, new)) in zip(tag..., zip("hev1".utf8, "hvc1".utf8)) where from..<from + count ~= at {
+                guard piece[body + Int(at - from)] == old else { return false }
+                piece[body + Int(at - from)] = new
+            }
+            return true
+        }
+    }
+
     /// One connection from a player and the one to the server it is passed on to. Everything runs on the relay's queue.
     private final class Passage: @unchecked Sendable {
         private let player: NWConnection
@@ -183,8 +231,11 @@ package actor ServerRelay {
         private var cookies = CookieFilter()
         private var closed: () -> Void = {}
 
-        init(from player: NWConnection, to base: URL, key: String, on queue: DispatchQueue) {
+        private var renaming: Renaming?
+
+        init(from player: NWConnection, to base: URL, key: String, renaming tag: Int64?, on queue: DispatchQueue) {
             (self.player, self.base, self.key, self.queue) = (player, base, key, queue)
+            renaming = tag.map { Renaming(tag: $0) }
             let host = base.host() ?? ""
             let tcp = NWProtocolTCP.Options()
             (tcp.noDelay, tcp.connectionTimeout) = (true, 10)
@@ -199,10 +250,10 @@ package actor ServerRelay {
                         done(ServerCertificate(trust)?.fingerprint == trusted || SecTrustEvaluateWithError(trust, nil))
                     }, queue)
             }
-            // Only https servers need a relay (`ServerAccess`).
+            let isSecure = base.scheme?.lowercased() == "https"
             server = NWConnection(
-                host: .init(host), port: .init(integerLiteral: UInt16(base.port ?? 443)),
-                using: NWParameters(tls: tls, tcp: tcp))
+                host: .init(host), port: .init(integerLiteral: UInt16(base.port ?? (isSecure ? 443 : 80))),
+                using: NWParameters(tls: isSecure ? tls : nil, tcp: tcp))
         }
 
         func start(closed: @escaping () -> Void) {
@@ -260,7 +311,9 @@ package actor ServerRelay {
             server.receive(minimumIncompleteLength: 1, maximumLength: 1 << 18) { [self] data, _, done, error in
                 guard let data, !data.isEmpty else { return close() }
                 let isOver = done || error != nil
-                guard let piece = cookies.pass(data) else { return isOver ? close() : answer() }
+                let begins = cookies.waits
+                guard var piece = cookies.pass(data) else { return isOver ? close() : answer() }
+                guard renaming?.pass(&piece, begins: begins) != false else { return close() }
                 player.send(
                     content: piece,
                     completion: .contentProcessed { [self] failed in

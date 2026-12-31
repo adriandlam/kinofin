@@ -7,13 +7,13 @@ const link = "text-white transition-opacity duration-150 hover:opacity-70";
 const questions: [string, React.ReactNode][] = [
   // Checked against Swiftfin 1.7.2 and Infuse 8.5.13 on 21 December 2026. Both change often: look again before relying on it.
   ["How is it different from Swiftfin or Infuse?", <>
-    <p>Swiftfin is free too, and comes from the Jellyfin project. It has live TV but no downloads yet, and shows one server at a time.</p>
+    <p>Swiftfin is free too, and comes from the Jellyfin project. It has no downloads yet, and shows one server at a time.</p>
     <p>Infuse also plays from Plex, Emby and network drives. It charges for Dolby Vision, AirPlay and lossless sound.</p>
     <p>Kinofin is free and shows all your servers as one library. Unlike them, it’s only in English and has no Apple TV app or lossless sound in HDR films.</p>
   </>],
   ["Which formats does it play?", <p>HEVC, H.264, AV1 and VP9, with HDR10, HLG and Dolby Vision in HEVC. Dolby Vision profile 7, from 4K Blu-ray copies, plays as HDR10. TrueHD, DTS and FLAC sound. For now it’s converted to Dolby Digital Plus 5.1 in HDR films, and usually on a Mac. ASS, SRT and PGS subtitles. For now styled ones turn plain in HDR films.</p>],
   ["Is there an Apple TV app?", <p>No. Kinofin is for iPhone, iPad and Mac, and you can AirPlay from them to a TV, though your server may convert the film for that.</p>],
-  ["What doesn’t it do?", <p>No live TV, music, audiobooks, SyncPlay or Chromecast, and no Plex or Emby. For now it’s in English only and dark only. The <Link href={`${GITHUB}/blob/main/docs/roadmap.md`} className={link}>roadmap</Link> has what’s planned.</p>],
+  ["What doesn’t it do?", <p>It doesn’t record live TV. No music, audiobooks, SyncPlay or Chromecast, and no Plex or Emby. For now it’s in English only and dark only. The <Link href={`${GITHUB}/blob/main/docs/roadmap.md`} className={link}>roadmap</Link> has what’s planned.</p>],
 ];
 
 /** Native disclosure: they open and close apart from each other, and all of it is there without scripts. */

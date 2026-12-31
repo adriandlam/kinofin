@@ -197,6 +197,22 @@ class RulesTest {
             stream(MediaSource("s", transcodingUrl = url + "AudioCodecNotSupported"), "i", "http://h", "t", original = false)?.url)
     }
 
+    @Test fun aSoundThisTVCantPlayIsNamed() {
+        fun sound(index: Int, codec: String, channels: Int = 6, language: String? = "eng", title: String? = null) =
+            MediaStream(index, "Audio", codec, language, title, channels = channels)
+        fun named(vararg sounds: MediaStream, default: Int? = 1) =
+            soundToName(MediaSource("s", mediaStreams = listOf(MediaStream(0, "Video", "hevc")) + sounds, defaultAudioStreamIndex = default), listOf("aac", "ac3"))
+        assertNull("the one picked plays", named(sound(1, "ac3"), sound(2, "aac", 8)))
+        assertNull(named())
+        val disc = sound(1, "truehd", 8)
+        assertEquals("the disc's other one", 2, named(disc, sound(2, "ac3"), sound(3, "aac", 2)))
+        assertEquals("without a default mark the first is played", 1, named(disc, default = null))
+        assertEquals("none as good: the server converts the one picked", 1,
+            named(disc, sound(2, "ac3", 2), sound(3, "ac3", language = "fra"), sound(4, "ac3", title = "Director’s Commentary")))
+        for (unknown in listOf(null, "und")) assertEquals("two that don’t say their language may be in two", 1,
+            named(sound(1, "truehd", 8, unknown), sound(2, "ac3", language = unknown)))
+    }
+
     @Test fun aNewPictureIsToldFromANewSound() {
         fun converts(why: String, more: String = "") = MediaSource("s", transcodingUrl = "/videos/i/master.m3u8?a=b&TranscodeReasons=$why$more").convertsVideo()
         assertTrue(converts("VideoCodecNotSupported") && converts("AudioCodecNotSupported,VideoBitDepthNotSupported"))

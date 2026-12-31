@@ -1,10 +1,13 @@
 #if os(iOS)
+import KinofinModels
 import SwiftUI
 import UIKit
 
-/// The phone reserves three circles' worth of space beside Play or Request.
+/// The phone reserves three circles' worth of space beside Play or Request (`ActionRow`).
 struct TitleActionRow<Primary: View, Circles: View>: View {
     var adaptsLastSecondary = false
+    /// Its words may shrink, as a status's do: a little of that comes before a second row.
+    var primaryShrinks = false
     /// Opened from the spotlight: Play grows from that one's width, the circles riding on its edge.
     var playWidths: PlayWidths? = nil
     @State private var grown = false
@@ -21,7 +24,7 @@ struct TitleActionRow<Primary: View, Circles: View>: View {
         // the middle of Download Seasons… did nothing (iOS 27.2, 26 December 2026). It looks the same without.
         ActionLayout(
             naturalWidth: PadLayout.wide(width), adaptsLastSecondary: adaptsLastSecondary,
-            startWidth: playWidths?.spotlight ?? 0, growth: open ? 1 : 0
+            primaryShrinks: primaryShrinks, startWidth: playWidths?.spotlight ?? 0, growth: open ? 1 : 0
         ) {
             primary().onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { playWidths?.page = $0 }
             circles()
@@ -56,6 +59,7 @@ struct PlayButton: View {
 private struct ActionLayout: Layout {
     let naturalWidth: Bool
     let adaptsLastSecondary: Bool
+    let primaryShrinks: Bool
     let startWidth: CGFloat
     /// 0: Play at `startWidth`; 1: the width the row gives it.
     var growth: CGFloat
@@ -74,7 +78,11 @@ private struct ActionLayout: Layout {
         let fixedCircles = circles.dropLast(adaptsLastSecondary ? 1 : 0)
         // As tall as Play. None on a collection's page with nowhere else to play: Play is still the width it has anywhere.
         let circleWidth = fixedCircles.map(\.width).max() ?? primary.height
-        var sideWidth = CGFloat(naturalWidth ? circles.count : 3) * (circleWidth + spacing)
+        let circle = circleWidth + spacing
+        // Down to nine tenths of their size for the words themselves.
+        let least = primary.width * (primaryShrinks ? 0.95 : 1)
+        let side = width.flatMap { ActionRow.side(row: $0, primary: least, circle: circle, count: circles.count) }
+        var sideWidth = naturalWidth ? CGFloat(circles.count) * circle : side.map { CGFloat($0) } ?? 3 * circle
         if adaptsLastSecondary, let adaptive = secondaries.last, let trailer = circles.indices.last {
             let otherWidth = fixedCircles.reduce(0) { $0 + $1.width + spacing }
             let available = naturalWidth ? (width.map { $0 - primary.width } ?? (otherWidth + spacing + circles[trailer].width)) : sideWidth
@@ -83,8 +91,10 @@ private struct ActionLayout: Layout {
             circles[trailer] = adaptive.sizeThatFits(.init(width: actionWidth, height: nil))
             if naturalWidth { sideWidth = otherWidth + circles[trailer].width + spacing }
         }
-        let wraps = width.map { $0 < primary.width + sideWidth } ?? false
-        let fullWidth = naturalWidth ? primary.width : max(primary.width, (width ?? primary.width) - (wraps ? 0 : sideWidth))
+        let wraps = width.map { naturalWidth ? $0 < primary.width + sideWidth : side == nil } ?? false
+        // Never wider than the row, whose text then shrinks to it: at the largest text sizes it left the screen.
+        let room = width.map { $0 - (wraps ? 0 : sideWidth) }
+        let fullWidth = naturalWidth ? primary.width : room ?? primary.width
         let mainWidth = startWidth + (fullWidth - startWidth) * growth
         let mainHeight = first.sizeThatFits(.init(width: mainWidth, height: nil)).height
         let circleHeight = circles.map(\.height).max() ?? 0

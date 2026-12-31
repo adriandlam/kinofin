@@ -418,6 +418,86 @@ import Testing
         #expect(store.item(for: manifest)?.userData?.played != true)
         await playback.close()
     }
+    /// Closed away from home, its last report is on its way until the server is given up. Opened again meanwhile, the film
+    /// goes on where it was left; watched to the end, it goes at once with Remove When Watched on.
+    @Test(arguments: [false, true]) func aDownloadKnowsItsPlaceWhileItsServerIsBeingTold(watched: Bool) async throws {
+        let store = store()
+        var manifest = DownloadManifest(itemID: "s4e7", serverID: "s", sourceID: "s4e7", container: "mp4", total: 1)
+        manifest.ownerUserID = "u"
+        try store.create(manifest)
+        try Data([1]).write(to: store.partURL(manifest))
+        try store.finish(manifest)
+        store.saveItem(episode(7), for: manifest)
+        let gate = GatedTransport(FakeTransport { _ in throw JellyfinError.unreachable })
+        let server = SignedInServer(
+            id: "s", name: "Home",
+            client: JellyfinClient(
+                baseURL: URL(string: "https://home.invalid")!,
+                identity: ClientIdentity(deviceID: "d", deviceName: "Phone"), token: "secret", userID: "u",
+                transport: gate))
+        let playback = TouchPlayback()
+        let downloads = model(store: store)
+        downloads.servers = [server]
+        downloads.removeWatched = true
+        playback.downloads = downloads
+        var told = 0
+        playback.reported = { _, _, waiting in if waiting != nil { told += 1 } }
+        let title = try #require(downloads.merged(downloads.downloads[0]))
+        func play(at seconds: Int64?) async throws -> TouchPlayerModel {
+            await playback.play(
+                title, explicit: nil, start: .resume(seconds.map { $0 * PlaybackClock.tick }), servers: [server],
+                down: ["s"], display: .init(supportsHDR: true, maxHeight: 2160), preferDownload: true)
+            return try #require(playback.player)
+        }
+        let player = try await play(at: watched ? 2_700 : 1_200)
+        player.reporter.begin(
+            session: "one", decision: .localFile(try store.fileURL(manifest)), engine: .avPlayer, streams: [],
+            position: 0, playing: true)
+        gate.hold { $0.url?.path.hasSuffix("/Stopped") == true }
+        var isOver = false
+        let closing = Task {
+            await playback.close()
+            isOver = true
+        }
+        await gate.untilHeld()
+        if watched {
+            #expect(downloads.downloads.isEmpty && downloads.removedWatched?.id == "s4e7")
+        } else {
+            #expect(store.item(for: manifest)?.userData?.playbackPositionTicks == 1_195 * PlaybackClock.tick)
+            #expect(try await play(at: nil).time == 1_190)
+        }
+        // What asks the server where things stand still waits for the report.
+        #expect(!isOver && told == 0)
+        gate.open()
+        await closing.value
+        #expect(told == 1)
+        await playback.close()
+    }
+    /// Only a download's place goes ahead of the report. A film from its server has the report first, as before.
+    @Test(arguments: [true, false], [true, false]) func onlyADownloadsPlaceGoesAhead(onDevice: Bool, waits: Bool) async
+    {
+        let item = episode(7)
+        let copy = PlayableCopy(serverID: "s", serverName: "Home", itemID: item.id, source: item.mediaSources![0])
+        let player = TouchPlayerModel(copy: copy, item: item, client: client(), start: .exact(900 * PlaybackClock.tick))
+        if onDevice {
+            player.localManifest = DownloadManifest(
+                itemID: item.id, serverID: "s", sourceID: item.id, container: "mp4", total: 1)
+        }
+        var order: [String] = []
+        player.closed = { ticks, _, _ in order.append("place \(ticks / PlaybackClock.tick)") }
+        player.reporter.reported = { _ in order.append("report") }
+        player.reporter.begin(
+            session: "one", decision: .localFile(URL(filePath: "/film.mp4")), engine: .avPlayer, streams: [],
+            position: 0, playing: true)
+        await player.stop(waits: waits)
+        order.append("over")
+        await player.reporter.boundary?.value
+        #expect(
+            order
+                == (!waits
+                    ? ["place 900", "over", "report"]
+                    : onDevice ? ["place 900", "report", "over"] : ["report", "place 900", "over"]))
+    }
     /// Watched further from another server that has the film, it goes on there too: its own server only knows the older place.
     @Test func aDownloadGoesOnWhereItWasLeftOnAnotherServer() async throws {
         let store = store(); var item = episode(7)
@@ -678,6 +758,9 @@ import Testing
         #expect(restored.transferSession(for: row.id).configuration.allowsCellularAccess)
         #expect(!restored.transferSession(for: "another").configuration.allowsCellularAccess)
         #expect(try Data(contentsOf: resume) == Data("resume".utf8))
+        // iOS closed the app meanwhile: it may still use cellular.
+        let later = TouchDownloads(store: store, defaults: defaults, configuration: .ephemeral)
+        #expect(later.transferSession(for: row.id).configuration.allowsCellularAccess)
     }
 
     @Test func turningWiFiOnlyOverKeepsWhatArrived() throws {
@@ -1103,6 +1186,95 @@ import Testing
         model.remove(model.downloads[1].id)
         #expect(model.downloads.map(\.state) == [.downloading])
         model.remove(model.downloads[0].id)
+    }
+
+    /// The partial file in tmp/ that a part names.
+    private func partialFile(_ part: URL) throws -> URL {
+        let text = String(decoding: try Data(contentsOf: part), as: UTF8.self)
+        let name = try #require(text.firstMatch(of: /CFNetworkDownload_\w+\.tmp/)?.output)
+        let file = FileManager.default.temporaryDirectory.appending(path: String(name))
+        try #require(FileManager.default.fileExists(atPath: file.path))
+        return file
+    }
+    private func isGone(_ file: URL) async { await waitUntil { !FileManager.default.fileExists(atPath: file.path) } }
+
+    /// What Pause was still collecting came to nobody, and as much as a whole film stayed on the disk.
+    @Test func stoppedWhilePauseCollectsItsPartItLeavesNothingBehind() async throws {
+        let server = StubServer(
+            handler: StubServer.file(Self.film, lastModified: Self.modified, chunk: 16 * 1024, hold: Locked(true)))
+        let model = phone(account(server))
+        model.add(items: [episode(7)], serverID: "s", copy: .original)
+        let (id, resume) = try await pausedPart(model)
+        let left = try partialFile(resume)
+        let had = model.downloads[0].bytes
+        model.resume(id)
+        await eventually { model.downloads[0].bytes > had }
+        model.pause(id)
+        model.remove(id)
+        await isGone(left)
+        #expect(model.downloads.isEmpty)
+    }
+
+    enum Ending: CaseIterable { case dropped, full }
+    /// A transfer ends by itself, and `then` runs a moment later, before the main actor has heard of it.
+    /// Returns the file it went on in too.
+    private func ended(
+        _ ending: Ending, then: (TouchDownloads, String) -> Void
+    ) async throws -> (model: TouchDownloads, server: StubServer, file: URL) {
+        let hold = Locked(true)
+        let full = Locked(false)
+        let isAsked = Locked(false)
+        let serve = StubServer.file(Self.film, lastModified: Self.modified, chunk: 16 * 1024, hold: hold)
+        let server = StubServer(handler: serve)
+        // Asked off the main actor, for a transfer that runs, there is room until the test has the main actor.
+        let store = DownloadStore(root: store().root) {
+            guard full.value, !Thread.isMainThread else { return 112_000_000_000 }
+            isAsked.value = true
+            while hold.value { usleep(1_000) }
+            return 0
+        }
+        let model = phone(account(server), store: store, retryAfter: .milliseconds(50))
+        model.add(items: [episode(7)], serverID: "s", copy: .original)
+        let (id, resume) = try await pausedPart(model)
+        let file = try partialFile(resume)
+        let had = model.downloads[0].bytes
+        full.value = ending == .full
+        if ending == .dropped {
+            server.answer { request in
+                var reply = serve(request)
+                (reply.body, reply.error) = (reply.body.prefix(100_000), URLError(.networkConnectionLost))
+                return reply
+            }
+        }
+        model.resume(id)
+        await eventually { ending == .full ? isAsked.value : model.downloads[0].bytes > had }
+        server.answer(serve)
+        hold.value = false
+        usleep(300_000)
+        full.value = false
+        then(model, id)
+        return (model, server, file)
+    }
+
+    /// Nor does one that is deleted as its transfer ends by itself.
+    @Test(arguments: Ending.allCases) func deletedAsItsTransferEndsItLeavesNothingBehind(ending: Ending) async throws {
+        let (model, _, file) = try await ended(ending) { model, id in model.remove(id) }
+        await isGone(file)
+        #expect(model.downloads.isEmpty)
+    }
+
+    /// Paused as the disk filled up, nobody takes the part of the room's cut. It names the same file as the saved one,
+    /// and the next transfer goes on in that: it stays.
+    @Test func aPartTheNextTransferUsesStays() async throws {
+        let (model, server, file) = try await ended(.full) { model, id in model.pause(id) }
+        let id = model.downloads[0].id
+        await withCheckedContinuation { done in model.pause([id]) { done.resume() } }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.downloads[0].state == .paused && FileManager.default.fileExists(atPath: file.path))
+        model.resume(id)
+        await eventually { model.downloads[0].state == .done }
+        #expect(ranges(server) == [false, true, true])
+        #expect(try Data(contentsOf: model.store.fileURL(model.downloads[0].manifest)) == Self.film)
     }
 
     /// Stopped by a disk that filled up while it ran, it looks again by itself.
