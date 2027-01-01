@@ -48,7 +48,10 @@ struct RequestControl<Caption: View>: View {
         if title.mediaType == .tv {
             Button("Request…", systemImage: "plus") { choose(defaultQuality, nil) }
         } else if let direct {
-            Button("Request", systemImage: "plus") { choose(direct, nil) }
+            // Beside one asked for already it says which: 4K after 1080p.
+            Button(RequestRules.open(title.status) ? "Request" : "Request in \(direct.title)", systemImage: "plus") {
+                choose(direct, nil)
+            }
         } else if settled && hasChoices {
             Menu("Request", systemImage: "plus") { contents(choose: choose) }.menuOrder(.fixed)
         }

@@ -138,8 +138,13 @@ private func client(
     #expect(!launch("wifi,router-b").carries(film, from: "home", home))
     speed.start(["home": home])
     #expect(await !speed.rates(for: ["home": home], waitingUntil: .now + .seconds(30)).isEmpty)
+    #expect(!prefs.testedRates.isEmpty && !"\(prefs.testedRates)".contains("example"), "no address is written down")
     speed.forget("home", home)
     #expect(!speed.carries(film, from: "home", home) && speed.rates(for: ["home": home]).isEmpty)
+    // A test under way as the film steps down is called off: it put back what had just been forgotten.
+    speed.start(["home": home])
+    speed.forget("home", home)
+    #expect(!speed.callOff("home", home))
 }
 
 /// Read in a slow minute, the speed stood for ten, and films came lighter over a line that was fast again. What a

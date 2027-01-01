@@ -86,20 +86,23 @@ private func harbourServer(_ played: Locked<Set<Int>>, size: Int64 = 2_000_000_0
 
 // MARK: In the library
 
-@MainActor @Test func changingTheGlobalKeepCountPreservesTheMacsShowOverride() async throws {
+@MainActor @Test func theSettingsCountIsEveryKeptShows() async throws {
     let folder = try scratchFolder()
     defer { try? FileManager.default.removeItem(at: folder) }
     let (_, library) = try await library(folder, harbourServer(Locked([])), removeWatched: false)
     let show = BaseItem(id: "t1", name: "Harbour Lights", serverID: "s1", type: .series)
     let other = BaseItem(id: "other", name: "Field Notes", serverID: "other-server", type: .series)
-    let own = DownloadRule(serverID: "s1", show: show, count: 3)
-    library.rules = [own, DownloadRule(serverID: "other-server", show: other, count: 3)]
-    library.remembers?.keepShowCounts = [own.id: 3]
-
-    await library.setKeepCount(5)
-    #expect(library.rules.map(\.count) == [3, 5])
-    #expect(library.downloadStore.rules().map(\.count) == [3, 5])
+    library.rules = [
+        DownloadRule(serverID: "s1", show: show, count: 10),
+        DownloadRule(serverID: "other-server", show: other, count: 3),
+    ]
+    await library.evaluateRules()
     #expect(library.downloads.downloads.map(\.id) == ["s1/h4e1", "s1/h4e2", "s1/h4e3"])
+
+    library.remembers?.keepDownloads = 5
+    await library.setKeepCount(5)
+    #expect(library.rules.map(\.count) == [5, 5] && library.downloadStore.rules().map(\.count) == [5, 5])
+    #expect(library.downloads.downloads.map(\.id) == ["s1/h4e1", "s1/h4e2", "s1/h4e3", "s1/h4e4", "s1/h4e5"])
 }
 
 /// Keep Next 3 Episodes downloads the three unwatched after the last watched, from the server the rule names, each
@@ -329,22 +332,19 @@ private func harbourServer(_ played: Locked<Set<Int>>, size: Int64 = 2_000_000_0
     #expect(library.downloads.downloads.isEmpty && library.rules.isEmpty && library.downloadStore.rules().isEmpty)
 }
 
-/// The keys a show's choices are kept under in UserDefaults, as the Mac reads and writes them. A count: the server and the
-/// show ("server/show") with no person. DIFFERS from the iPhone, which puts the person first ("user/server/show")
-/// (`keepChoicesAreKeyedByPersonServerAndShow` in KinofinModelsTests/DownloadEngineContractTests.swift). A count the
-/// iPhone's way is not one the Mac reads. An episode taken from the show: as on the iPhone, with the person. rules.json
+/// The key of a kept show's deleted episode in UserDefaults: "user/server/show/episode", as on the iPhone
+/// (`aDeletedEpisodeIsKeyedByPersonServerAndShow` in KinofinModelsTests/DownloadEngineContractTests.swift). rules.json
 /// names the rule's owner on both, and so does each download a rule made; one asked for by hand names nobody here.
-@MainActor @Test func keepChoicesAreKeyedByServerAndShow() async throws {
+@MainActor @Test func aDeletedEpisodeIsKeyedByPersonServerAndShow() async throws {
     let folder = try scratchFolder()
     defer { try? FileManager.default.removeItem(at: folder) }
     let (_, library) = try await library(folder, harbourServer(Locked([1, 2, 3, 4])), removeWatched: false)
     let show = try await harbour(library)
-    library.remembers?.keepShowCounts = ["s1/t1": 2, "u1/s1/t1": 5]
     await library.keepNext(show, serverID: "s1")
-    #expect(library.rules.map(\.count) == [2] && library.downloads.downloads.map(\.id) == ["s1/h4e5", "s1/h4e6"])
+    #expect(library.downloads.downloads.map(\.id) == ["s1/h4e5", "s1/h4e6", "s1/h4e7"])
     #expect(library.downloadStore.rules().map(\.id) == ["s1/t1"])
     #expect(library.downloadStore.rules().map(\.ownerUserID) == ["u1"])
-    #expect(library.downloads.downloads.map(\.manifest.ownerUserID) == ["u1", "u1"])
+    #expect(library.downloads.downloads.map(\.manifest.ownerUserID) == ["u1", "u1", "u1"])
 
     library.removeDownload("s1/h4e5")
     #expect(library.remembers?.declinedKeepEpisodes == ["u1/s1/t1/h4e5"])

@@ -49,6 +49,7 @@ struct KinofinApp: App {
         let browsePreferences = TouchBrowsePreferences(sync: settingsSync)
         _browsePreferences = State(initialValue: browsePreferences)
         let home = HomeModel(health: ServerHealth(accounts: signedIn, defaults: .standard))
+        home.hidden = { browsePreferences.values.hiddenLibraries }
         // Until a title's servers answer, and while they are away: what was saved beside its downloads draws its page, then
         // the page as it was kept, as on the Mac.
         home.titlePages.saved = SavedTitles(store: TouchDownloads.shared.store, downloads: { TouchDownloads.shared.visible },
@@ -226,6 +227,7 @@ struct KinofinApp: App {
             }
             .task(id: [AnyHashable(signedInAccounts.serversRevision), AnyHashable(browsePreferences.values.hiddenLibraries),
                 AnyHashable(home.failingIDs), AnyHashable(home.revision)]) {
+                await home.askForShown()
                 await browsePreferences.loadVisibility(servers: signedInAccounts.servers, skipping: home.failingIDs)
             }
             .environment(search)
@@ -278,8 +280,12 @@ struct KinofinApp: App {
             .onChange(of: browsePreferences.visibility) { _, _ in
                 if signedInAccounts.serversRevision > 0 { updateSpotlight() }
             }
-            .task(id: [AnyHashable(home.spotlightSnapshot?.savedAt), AnyHashable(library.spotlightRevision),
-                AnyHashable(downloads.quiet)]) {
+            // By its titles too: one that arrives while Kinofin is open leaves Home as old as it was.
+            .task(id: [
+                AnyHashable(home.spotlightSnapshot?.savedAt),
+                AnyHashable(home.spotlightSnapshot?.shelves.map { $0.map(\.id) }),
+                AnyHashable(library.spotlightRevision), AnyHashable(downloads.quiet),
+            ]) {
                 guard signedInAccounts.serversRevision > 0 else { return }
                 do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
                 updateSpotlight()

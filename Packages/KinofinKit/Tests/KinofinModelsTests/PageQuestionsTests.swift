@@ -66,6 +66,23 @@ private struct Sleeper: HTTPTransport {
         #expect(heard.requests.map { $0.url!.path }.sorted() == ["/Items", "/Items/s1-episode", "/Items/s1-show", "/Shows/s1-show/Episodes"])
     }
 
+    /// An episode knows its show by name and ID alone. The show's own answer says what to look for on the other
+    /// servers, and was then asked for a second time.
+    @Test(arguments: [true, false]) func aShowOpenedFromAnEpisodeIsAskedForOnce(searchingHeld: Bool) async throws {
+        var episode = Self.item("episode", .episode, on: "s1")
+        (episode.seriesID, episode.seriesName) = ("s1-show", "The Long Voyage")
+        (episode.parentIndexNumber, episode.indexNumber) = (1, 1)
+        let (bristol, asked) = Self.server("s1", [Self.item("show", .series, on: "s1"), episode])
+        let (edinburgh, _) = Self.server("s2", [Self.item("show", .series, on: "s2")])
+        let show = try #require(PageRules.show(from: Self.title(episode)))
+        let page = await PageBuilder.title(
+            show, servers: [bristol, edinburgh], down: [], searchingHeld: searchingHeld)
+        #expect(page?.merged.copies.map(\.item.id) == ["s1-show", "s2-show"] && page?.episodes.count == 1)
+        #expect(
+            asked.requests.map { $0.url!.path }.sorted()
+                == (searchingHeld ? ["/Items"] : []) + ["/Items/s1-show", "/Shows/s1-show/Episodes"])
+    }
+
     /// Bristol and Edinburgh have the same film, and Edinburgh is asleep.
     private static func filmOnTwo() -> (servers: [SignedInServer], sleeper: Sleeper) {
         var mine = item("film", .movie, on: "s1")

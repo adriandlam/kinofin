@@ -102,7 +102,7 @@ struct ExploreScreen: View {
         VStack(alignment: .leading) {
             ShelfHeader(title: shelf.title) { open(shelf) }
             if reached.contains(shelf.id) {
-                ShelfRow {
+                ShelfRow(first: shelf.posters.first?.id) {
                     ForEach(shelf.posters) { poster in posterButton(poster, shelf: shelf) }
                 }
             } else {

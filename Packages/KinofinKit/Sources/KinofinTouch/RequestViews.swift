@@ -366,6 +366,8 @@ struct RequestsScreen: View {
 struct RequestPageView: View {
     let values: RequestPagePresentation
     let defaultQuality: RequestQuality
+    /// On its way to Seerr: the tap took, before the status says so.
+    var requesting = false
     let canCancel: Bool
     let seerrURL: URL?
     let refusal: RequestRefusal?
@@ -394,8 +396,6 @@ struct RequestPageView: View {
     @Environment(\.openURL) private var openURL
     @State var seasonsFor: SeasonsChoice? = nil
     @State private var sent = 0
-    /// A movie's request on its way to Seerr: the tap took, before the status says so.
-    @State private var sending = false
     @State private var cancelQuestion: DestructiveQuestion?
     @State private var cancelled = 0
     @Environment(TraktModel.self) private var trakt: TraktModel?
@@ -514,20 +514,19 @@ struct RequestPageView: View {
         TitleActionRow(adaptsLastSecondary: showsTrailerSlot, primaryShrinks: values.status != nil) {
             ZStack {
                 if let status = values.status {
-                    // A status, not an action: dimmed to the secondary label colour, so it does not read as a second live
-                    // button beside Trailer (the owner's). Set on the label: the button role's own colour overrides
-                    // what `.disabled` would dim. A white of its own: glass dims words in the secondary colour once
-                    // more, to 3.7:1 (iOS 27.2).
-                    Button {
+                    // A tap on it opens what can be done about the request (owner, 2027-01-01).
+                    Menu {
+                        statusEntries
                     } label: {
-                        actionCaption.foregroundStyle(.overArtworkSecondary)
+                        // The other quality, on its way.
+                        actionCaption.waits(requesting, tint: .white)
                     }
-                        .secondaryButton(floating: true)
-                        .allowsHitTesting(false)
-                        .accessibilityLabel(status.headline)
-                        .accessibilityValue(status.detail ?? "")
-                        .accessibilityRemoveTraits(.isButton)
-                        .transition(.opacity)
+                    .allowsHitTesting(!requesting)
+                    .menuIndicator(.hidden)
+                    .secondaryButton(floating: true)
+                    .accessibilityLabel(status.headline)
+                    .accessibilityValue(status.detail ?? "")
+                    .transition(.opacity)
                 } else {
                     requestButton.transition(.opacity)
                 }
@@ -540,6 +539,9 @@ struct RequestPageView: View {
         .animation(reduceMotion ? statusFade : TouchMotion.toggle, value: values.status?.headline)
         .animation(reduceMotion ? nil : TouchMotion.easeOut(0.25), value: showsTrailerSlot)
         .zIndex(requestOverlay != nil || moreOverlay != nil ? 1 : 0)
+        // On the row: the status that asked is gone once the answer is yes.
+        .asksFirst($cancelQuestion)
+        .touchHaptic(.warning, trigger: cancelled)
     }
 
     private var showsTrailerSlot: Bool { values.title.trailerURL != nil }
@@ -567,13 +569,15 @@ struct RequestPageView: View {
     private var requestButton: some View {
         RequestControl(selection: selection, choose: { choose($0, target: $1) }) {
             // The spinner in the caption's place, as while the profiles load: the button keeps its size.
-            actionCaption.opacity(sending ? 0 : 1).overlay { if sending { LoadingIndicator(small: true).tint(.black) } }
+            actionCaption.waits(requesting, tint: .black)
         }
-        .allowsHitTesting(!sending)
+        .allowsHitTesting(!requesting)
         .menuIndicator(.hidden)
         .primaryButton(floating: true)
         .accessibilityLabel(values.accessibilityLabel)
-        .disabled(!values.canRequest || failed)
+        // Not while it is on its way: switched off, it turned to grey glass and its dark ring could hardly be seen
+        // (owner, 2027-01-01).
+        .disabled(failed || !(values.canRequest || requesting))
         .touchOptions(isPresented: Binding(presence: $seasonsFor),
             idealHeight: RequestSeasonsSheet.popoverHeight(seasons: values.title.seasons.count)) {
             if let choice = seasonsFor {
@@ -587,23 +591,16 @@ struct RequestPageView: View {
         }
     }
 
-
-    /// Request is here only once the big button shows a status and another quality is still open (4K after 1080p).
-    /// Trakt's watchlist and rating first, as on a library title's menu (Home's Trakt Watchlist shelf already holds
-    /// titles the library hasn't got); Jellyfin's favorites and playlists only hold library titles, so they aren't offered.
-    private var more: some View {
-        Menu {
-            if values.status != nil && values.canRequest && !failed {
-                Section { selection.item(choose: { choose($0, target: $1) }) }
-            }
+    /// Under how far a download is: another quality while one is open (4K after 1080p), Seerr's page, Cancel Request.
+    @ViewBuilder private var statusEntries: some View {
+        Section {
+            if values.canRequest && !failed { selection.item(choose: { choose($0, target: $1) }) }
+            openInSeerr
+        } header: {
+            if let amount = values.amount { Text(amount) }
+        }
+        if canCancel {
             Section {
-                ForEach(TraktRules.requestEntries(watchlisted: trakt?.onWatchlist(traktTitle)), id: \.self) { traktEntry($0) }
-            }
-            if let url = seerrURL {
-                Button("Open in Seerr", systemImage: "arrow.up.forward.square") { openURL(url) }
-            }
-            if canCancel {
-                Divider()
                 Button("Cancel Request", systemImage: "xmark", role: .destructive) {
                     cancelQuestion = DestructiveQuestion(.cancelRequest(values.title.title), cancelLabel: "Keep Request") {
                         cancelled += 1
@@ -611,6 +608,27 @@ struct RequestPageView: View {
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder private var openInSeerr: some View {
+        if let url = seerrURL {
+            Button("Open in Seerr", systemImage: "arrow.up.forward.square") { openURL(url) }
+        }
+    }
+
+    /// Trakt's watchlist and rating first, as on a library title's menu (Home's Trakt Watchlist shelf already holds
+    /// titles the library hasn't got); Jellyfin's favorites and playlists only hold library titles, so they aren't
+    /// offered.
+    /// What is to do about the request itself is behind its status.
+    private var more: some View {
+        Menu {
+            Section {
+                ForEach(TraktRules.requestEntries(watchlisted: trakt?.onWatchlist(traktTitle)), id: \.self) {
+                    traktEntry($0)
+                }
+            }
+            openInSeerr
         } label: {
             Image(systemName: "ellipsis").frame(width: symbolSize, height: symbolSize)
         }
@@ -621,8 +639,6 @@ struct RequestPageView: View {
             TraktRatingPopover(title: values.title.title, rating: trakt?.rating(traktTitle), rate: rate)
         }
         .traktFailureAlert(traktFailure, trigger: traktFailed)
-        .asksFirst($cancelQuestion)
-        .touchHaptic(.warning, trigger: cancelled)
         .overlay(alignment: .topTrailing) {
             moreOverlay?.fixedSize().alignmentGuide(.top) { $0[.top] - symbolSize - 32 }
         }
@@ -654,13 +670,18 @@ struct RequestPageView: View {
 
     private var actionCaption: some View {
         let status = values.status
-        return HStack(spacing: 6) {
+        // Trailer's gap after the symbol, and Play's (owner, 2027-01-01).
+        return HStack(spacing: 8) {
             if let bar = status?.bar {
-                // As a download to this iPhone has it. A bar under the words hung low in the button.
-                DownloadProgressRing(progress: max(0.04, bar)).frame(width: statusRing, height: statusRing)
+                // As a download to this iPhone has it. A bar under the words hung low in the button. A symbol's size,
+                // and the room a symbol has at its sides: the line alone stood closer to the word.
+                DownloadProgressRing(progress: max(0.04, bar)).padding(1.25)
+                    .frame(width: statusRing * 1.2, height: statusRing)
             } else {
                 Image(systemName: statusSymbol)
                     .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
+                    // VoiceOver took the checkmark to mean that the button is selected.
+                    .accessibilityHidden(true)
             }
             // The second part under the first: beside it, the button had the row to itself and the others went under it
             // (owner, 2026-12-31).
@@ -763,11 +784,7 @@ struct RequestPageView: View {
         if values.title.mediaType == .tv {
             seasonsFor = SeasonsChoice(quality: quality, target: target)
         } else {
-            Task {
-                sending = true
-                if await request(quality, target, nil) { sent += 1 }
-                sending = false
-            }
+            Task { if await request(quality, target, nil) { sent += 1 } }
         }
     }
 

@@ -741,7 +741,7 @@ private func titles(_ rows: [CommandRow]) -> [String] {
     let bar = CommandBarModel(library: library, app: app)
     #expect(bar.sections.first?.title == "Downloads")
     let rows = bar.here.shown
-    #expect(rows.map(\.title) == ["Resume All", "Show in Finder", "Stop Keeping Next 3 Episodes", "Remove All Downloads…"])
+    #expect(rows.map(\.title) == ["Resume All", "Show in Finder", "Stop Keeping Episodes", "Remove All Downloads…"])
     #expect(rows[2].list?.rows().map(\.title) == ["Harbour Lights"])
     #expect(rows[3].list?.isQuestion == true)
 }

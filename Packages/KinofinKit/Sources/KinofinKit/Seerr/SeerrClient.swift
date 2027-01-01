@@ -252,34 +252,39 @@ public struct SeerrClient: Sendable {
     }
 
     public func requestOptions(for account: RequestUser) async throws -> [SeerrMediaType: SeerrRequestOptions] {
-        async let radarr: [RawServer] = get("/service/radarr")
-        async let sonarr: [RawServer] = get("/service/sonarr")
+        async let movies = requestOptions(.movie, from: "radarr", for: account)
+        async let shows = requestOptions(.tv, from: "sonarr", for: account)
+        return try await [.movie: movies, .tv: shows]
+    }
+
+    private func requestOptions(_ type: SeerrMediaType, from kind: String, for account: RequestUser) async throws
+        -> SeerrRequestOptions
+    {
         let permissions = SeerrPermissions(rawValue: account.permissions ?? 0)
-        let servers: [(SeerrMediaType, String, [RawServer])] = [(.movie, "radarr", try await radarr), (.tv, "sonarr", try await sonarr)]
-        var options: [SeerrMediaType: SeerrRequestOptions] = [:]
-        for (type, kind, list) in servers {
-            let allowed = list.filter { $0.is4k ? permissions.mayRequest4K(type) : permissions.mayRequest(type) }
-            let hd = allowed.first { $0.isDefault && !$0.is4k }?.id
-            let uhd = allowed.first { $0.isDefault && $0.is4k }?.id
-            let loaded = await withTaskGroup(of: SeerrQualityServer.self) { group in
-                for raw in allowed where permissions.mayChooseProfile || raw.id == hd || raw.id == uhd {
-                    group.addTask {
-                        struct Details: Decodable { let profiles: [SeerrProfile] }
-                        let details: Details? = try? await get("/service/\(kind)/\(raw.id)")
-                        return SeerrQualityServer(serverID: raw.id, profileID: raw.activeProfileId ?? -1,
-                            profiles: details?.profiles ?? [], name: raw.name, profilesLoaded: details != nil)
-                    }
+        let list: [RawServer] = try await get("/service/\(kind)")
+        let allowed = list.filter { $0.is4k ? permissions.mayRequest4K(type) : permissions.mayRequest(type) }
+        let hd = allowed.first { $0.isDefault && !$0.is4k }?.id
+        let uhd = allowed.first { $0.isDefault && $0.is4k }?.id
+        let loaded = await withTaskGroup(of: SeerrQualityServer.self) { group in
+            for raw in allowed where permissions.mayChooseProfile || raw.id == hd || raw.id == uhd {
+                group.addTask {
+                    struct Details: Decodable { let profiles: [SeerrProfile] }
+                    let details: Details? = try? await get("/service/\(kind)/\(raw.id)")
+                    return SeerrQualityServer(
+                        serverID: raw.id, profileID: raw.activeProfileId ?? -1, profiles: details?.profiles ?? [],
+                        name: raw.name, profilesLoaded: details != nil)
                 }
-                var found: [Int: SeerrQualityServer] = [:]
-                for await server in group { found[server.serverID] = server }
-                return found
             }
-            options[type] = SeerrRequestOptions(hd: hd.flatMap { loaded[$0] }, uhd: uhd.flatMap { loaded[$0] },
-                choosesProfile: permissions.mayChooseProfile,
-                additionalHD: allowed.filter { !$0.is4k && $0.id != hd }.compactMap { loaded[$0.id] },
-                additionalUHD: allowed.filter { $0.is4k && $0.id != uhd }.compactMap { loaded[$0.id] })
-            options[type]?.userID = account.id
+            var found: [Int: SeerrQualityServer] = [:]
+            for await server in group { found[server.serverID] = server }
+            return found
         }
+        var options = SeerrRequestOptions(
+            hd: hd.flatMap { loaded[$0] }, uhd: uhd.flatMap { loaded[$0] },
+            choosesProfile: permissions.mayChooseProfile,
+            additionalHD: allowed.filter { !$0.is4k && $0.id != hd }.compactMap { loaded[$0.id] },
+            additionalUHD: allowed.filter { $0.is4k && $0.id != uhd }.compactMap { loaded[$0.id] })
+        options.userID = account.id
         return options
     }
 
@@ -307,8 +312,7 @@ public struct SeerrClient: Sendable {
             // What `side` leaves out for a title partly in the library: that this request still waits, and what is
             // downloading for it.
             let downloads = (is4k ? media.downloadStatus4k : media.downloadStatus) ?? []
-            let inProgress = downloads.isEmpty ? nil
-                : Self.combinedDownload(downloads.map { ($0.size, $0.sizeLeft, SeerrDates.instant($0.estimatedCompletionTime)) })
+            let inProgress = downloads.isEmpty ? nil : Self.combinedDownload(downloads)
             return SeerrRequestItem(
                 id: raw.id, tmdbID: tmdbID, mediaType: type, is4k: raw.is4k ?? false, status: status, download: download,
                 createdAt: SeerrDates.instant(raw.createdAt), pending: raw.status == 1, inProgress: inProgress)
@@ -362,7 +366,7 @@ public struct SeerrClient: Sendable {
         case 3:
             // A show fetches several episodes at once: the bar and the time are the whole lot's, not the first's.
             if let downloads, !downloads.isEmpty {
-                return (.downloading, combinedDownload(downloads.map { ($0.size, $0.sizeLeft, SeerrDates.instant($0.estimatedCompletionTime)) }))
+                return (.downloading, combinedDownload(downloads))
             }
             if let release, release > now { return (.comingSoon(release), nil) }
             return (.searching, nil)
@@ -374,7 +378,6 @@ public struct SeerrClient: Sendable {
         }
     }
 
-    /// Several downloads as one: the share done of their total size (those whose size is known), the last to finish.
     /// A title page's Studio: a show's networks, as Jellyfin names a show's studio; a movie's production companies.
     /// The other list stands in when the first is missing or empty.
     public static func studios(_ type: SeerrMediaType, companies: [String]?, networks: [String]?) -> [String]? {
@@ -382,11 +385,17 @@ public struct SeerrClient: Sendable {
         return first.flatMap { $0.isEmpty ? nil : $0 } ?? other
     }
 
-    public static func combinedDownload(_ parts: [(size: Double?, left: Double?, finishes: Date?)]) -> SeerrDownload {
-        let sized = parts.compactMap { part in part.size.map { (size: $0, left: part.left ?? $0) } }
+    /// Several downloads as one: the share done of their total size (those whose size is known), the last to finish.
+    static func combinedDownload(_ parts: [RawDownload]) -> SeerrDownload {
+        let sized = parts.compactMap { part in part.size.map { (size: $0, left: part.sizeLeft ?? $0) } }
         let size = sized.map(\.size).reduce(0, +)
         let fraction = size > 0 ? 1 - sized.map(\.left).reduce(0, +) / size : 0
-        return SeerrDownload(finishes: parts.compactMap(\.finishes).max(), fraction: min(max(fraction, 0), 1))
+        // An episode that is here already doesn't make the paused rest a download that runs.
+        let coming = parts.filter { $0.sizeLeft != 0 }
+        let paused = !coming.isEmpty && coming.allSatisfy { $0.status == "paused" }
+        return SeerrDownload(
+            finishes: parts.compactMap { SeerrDates.instant($0.estimatedCompletionTime) }.max(),
+            fraction: min(max(fraction, 0), 1), size: size > 0 ? size : nil, paused: paused ? true : nil)
     }
 
     private func title(_ raw: RawTitle) -> SeerrTitle? {

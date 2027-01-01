@@ -100,11 +100,11 @@
             // A server found is a button itself.
             if step != .chooseServer, let title = FirstRunPresentation.sheetConfirm(step) {
                 ToolbarItem(placement: .confirmationAction) {
-                    if busy(step) {
-                        LoadingIndicator(small: true).accessibilityLabel(values.signingIn ? "Signing In" : "Checking Server")
-                    } else {
-                        // White with a black label, as the other sheets' (`SeasonSelectionSheet`).
-                        Button(title, role: .confirm) { confirm(step) }.tint(.white).foregroundStyle(.black).disabled(!canConfirm(step))
+                    ConfirmButton(
+                        title: title, enabled: canConfirm(step), busy: busy(step),
+                        busyTitle: values.signingIn ? "Signing In" : "Checking Server"
+                    ) {
+                        confirm(step)
                     }
                 }
             }

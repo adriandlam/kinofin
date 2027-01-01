@@ -15,6 +15,7 @@ struct RequestGalleryView: View {
         "discover-language-filter", "discover-service-filter", "discover-filter-loading", "discover-filter-down",
         "discover-watchlist", "discover-watchlist-empty",
         "request-recommendations", "request-recommendations-down", "request-seerr-down",
+        "request-sending", "request-paused",
         "request-seasons-failed"]
     let name: String
 
@@ -38,8 +39,9 @@ struct RequestGalleryView: View {
         initial.directors = []
         // Seerr's lists name no genres.
         initial.genres = []
-        let downloads = ["request-downloading", "request-more-menu-plain"].contains(name)
+        let downloads = ["request-downloading", "request-paused", "request-more-menu-plain"].contains(name)
         var shown = name == "request-loading" ? initial : downloads ? RequestSamples.downloading(title) : title
+        if name == "request-paused" { shown.download?.paused = true }
         if name != "request-loading" {
             shown.ageRating = shown.mediaType == .tv ? "TV-14" : "PG-13"
             shown.studios = ["North Coast Pictures"]
@@ -64,10 +66,10 @@ struct RequestGalleryView: View {
         let kind: RequestStandInMenu.Kind? =
             ["request-quality", "request-menu", "request-menu-profiles", "request-menu-servers", "request-profiles-failed"].contains(name) ? .quality
             : name == "request-more-menu" ? .moreTrakt : name == "request-more-menu-plain" ? .more : nil
-        let menu = kind.map { AnyView(RequestStandInMenu(kind: $0, selection: selection, canCancel: canCancel)) }
+        let menu = kind.map { AnyView(RequestStandInMenu(kind: $0, selection: selection)) }
         return RequestPageView(values: RequestPagePresentation(title: shown, choices: choices, options: options,
                 canRequest: RequestRules.open(shown.status)),
-            defaultQuality: quality, canCancel: canCancel,
+            defaultQuality: quality, requesting: name == "request-sending", canCancel: canCancel,
             seerrURL: URL(string: "https://seerr.example.com/\(shown.mediaType.rawValue)/\(shown.tmdbID)"), refusal: nil,
             dismissRefusal: {}, request: { _, _, _ in true }, cancel: {}, options: options, profilesSettled: name != "request-loading", loaded: name != "request-loading",
             failed: name == "request-seerr-down", initialTitle: initial,
@@ -411,7 +413,7 @@ private struct GalleryRecommendations: View {
     }
 
     private static func downloadingFor(_ minutes: Double, _ fraction: Double) -> SeerrDownload {
-        SeerrDownload(finishes: Date().addingTimeInterval(minutes * 60), fraction: fraction)
+        SeerrDownload(finishes: Date().addingTimeInterval(minutes * 60), fraction: fraction, size: 7_800_000_000)
     }
 
     static var farShore: SeerrTitle { title(601, "Far Shore", year: 2027, released: day(2027, 12, 18)) }
@@ -460,7 +462,6 @@ private struct RequestStandInMenu: View {
 
     let kind: Kind
     let selection: RequestMenuSelection
-    let canCancel: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -499,10 +500,6 @@ private struct RequestStandInMenu: View {
                     Divider().padding(.horizontal, 16)
                 }
                 Label("Open in Seerr", systemImage: "arrow.up.forward.square").padding(16)
-                if canCancel {
-                    Divider().padding(.horizontal, 16)
-                    Label("Cancel Request", systemImage: "xmark").foregroundStyle(.red).padding(16)
-                }
             }
         }
         .labelStyle(StandInLabel())

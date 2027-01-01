@@ -6,7 +6,10 @@ import SwiftUI
 /// synopsis and the actions sit at its bottom left. Up to five, each 8 s, held while the pointer is on it.
 struct HeroView: View {
     let items: [MergedItem]?
-    @State private var page = 0
+    /// The title that shows, and its number. By the number alone another one came to stand under the pointer, with its
+    /// Play, as soon as a film joined before it.
+    @State private var shown: String?
+    @State private var place = 0
     @State private var hovering = false
     @State private var inSight = true
     @State private var dwell = HeroDwell()
@@ -31,7 +34,8 @@ struct HeroView: View {
 
     var body: some View {
         let items = items ?? []
-        let current = items.isEmpty ? nil : items[min(page, items.count - 1)]
+        let page = Self.page(of: shown, at: place, in: items.map(\.id))
+        let current = items.isEmpty ? nil : items[page]
         // Held under the pointer, while a title plays over the window, and while the window isn't the one in use:
         // nothing turns or ticks behind a sheet, Settings or another app, nor scrolled away or under a title's page, where
         // each page it came to was asked for all the same. Nor, as on the iPhone, under Reduce Motion, or for VoiceOver
@@ -78,6 +82,8 @@ struct HeroView: View {
                 go((page + turn + items.count) % items.count, travel: CGFloat(turn))
             }
         }
+        .onChange(of: page, initial: true) { place = page }
+        .onChange(of: current?.id, initial: true) { shown = current?.id }
         .onHover { hovering = $0 }
         .onScrollVisibilityChange(threshold: 0.01) { inSight = $0 }
         // As a tile asks for its page (`FetchedWhenPointedAt`), and for each title turned to under the pointer.
@@ -117,7 +123,13 @@ struct HeroView: View {
 
     private func go(_ index: Int, travel: CGFloat) {
         self.travel = travel
-        page = index
+        // By its name, which a click on the dot of the title that shows lost: the next film to join took its place.
+        (shown, place) = (items?[index].id, index)
+    }
+
+    /// Where the title that shows stands by now. One that has left gives its place to the next.
+    static func page(of shown: String?, at place: Int, in ids: [String]) -> Int {
+        ids.firstIndex { $0 == shown } ?? min(place, max(ids.count - 1, 0))
     }
 
     /// The page a sideways drag turns to: left for the next, right for the one before, round the ends. nil for a

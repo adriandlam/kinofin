@@ -67,8 +67,9 @@ DEVELOPMENT_TEAM = <team ID>
 
 `make build-ios` builds for a device using `DEVELOPMENT_TEAM` in `local.mk`. The bundle IDs in `project.yml` are
 registered to my team, so on another team a device build signs only after you change the app's and the widget's ID
-locally. Don't commit that change. The app's iCloud entitlement also needs a paid developer account. The simulator
-build needs no signing.
+locally. Don't commit that change. The app's iCloud entitlement also needs a paid developer account, and its Declared
+Age Range entitlement may: take out of `project.yml`, locally too, what Xcode refuses. The simulator build needs no
+signing.
 
 ### Trakt
 

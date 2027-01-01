@@ -186,10 +186,11 @@ public enum PageBuilder {
     }
 
     /// `details`, and whether a server was still looking for the title when `enough` called it off. `having`: one that
-    /// plays is in already. `heard`: whether a server known to have it said anything, if only that it failed.
+    /// plays is in already. `isWhole`: its copies are what the servers just sent. `heard`: whether a server known to
+    /// have it said anything, if only that it failed.
     private static func ask(
         _ merged: MergedItem, servers: [SignedInServer], skipping: Set<String>, searchingHeld: Bool,
-        until enough: (@Sendable (ItemCopy) -> Bool)?, having: Bool = false, saved: SavedTitles?
+        until enough: (@Sendable (ItemCopy) -> Bool)?, having: Bool = false, isWhole: Bool = false, saved: SavedTitles?
     ) async -> (found: [(serverID: String, item: BaseItem)], cutShort: Bool, heard: Bool) {
         let down = skipping
         let clients = Dictionary(servers.map { ($0.id, $0.client) }, uniquingKeysWith: { first, _ in first })
@@ -198,7 +199,7 @@ public enum PageBuilder {
         var lookups: [@Sendable () async -> [ItemCopy?]] = []
         for copy in merged.copies {
             guard let client = clients[copy.serverID] else { continue }
-            lookups.append { [await full(copy.item.id, on: copy.serverID, client, saved: saved)] }
+            lookups.append { [isWhole ? copy : await full(copy.item.id, on: copy.serverID, client, saved: saved)] }
         }
         let known = lookups.count
         let title = merged.representative
@@ -289,16 +290,27 @@ public enum PageBuilder {
         // An episode on this device plays without them: they get as long as beside one that has answered. One that was
         // off took its ten seconds here, and three more for the episode.
         let isHere = forPlay && isShow && saved?.holds(merged) == true
+        let holders = servers.filter { server in isHere && shows.contains { $0.serverID == server.id } }
+        async let there = answers(
+            to: holders.map { server in { @Sendable in (try? await server.client.publicInfo()) != nil } },
+            patience: showPatience, having: true)
         var (answered, cutShort, heard) = await ask(
             merged, servers: servers, skipping: down, searchingHeld: searchingHeld, until: enough, having: isHere,
             saved: saved)
+        // One whose disks are asleep says at once who it is, and the rest late: it is there, so it is asked again and
+        // waited for. What is on this device may be watched long since, or a season ahead.
+        if isHere, !heard, await there.contains(where: \.answer) {
+            (answered, cutShort, heard) = await ask(
+                merged, servers: servers, skipping: down, searchingHeld: searchingHeld, until: enough, saved: saved)
+        }
         guard !Task.isCancelled else { return nil }
         // A show opened from an episode knows only its name: once its details say what it is, look on the other servers.
         if isShow, LibraryMerger.key(for: merged.representative) == nil,
             answered.contains(where: { LibraryMerger.key(for: $0.item) != nil }) {
             let fuller = PageRules.merged(merged, found: answered.map { ItemCopy(serverID: $0.serverID, item: $0.item) }, down: down)
             (answered, cutShort, heard) = await ask(
-                fuller, servers: servers, skipping: down, searchingHeld: searchingHeld, until: enough, saved: nil)
+                fuller, servers: servers, skipping: down, searchingHeld: searchingHeld, until: enough, isWhole: true,
+                saved: nil)
         }
         // With no word from any that has the show, nor are their lists waited for; that another doesn't have it says
         // nothing of them. One that answers is, however long its list takes: it may know of a later episode.

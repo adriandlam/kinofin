@@ -15,10 +15,16 @@ public struct SeerrDownload: Codable, Hashable, Sendable {
     public let finishes: Date?
     /// How much is down, 0 to 1.
     public let fraction: Double
+    /// In bytes, where the downloader knows it. Optional, as `paused` is: titles saved before the two still decode.
+    public var size: Double?
+    /// Nothing of it moves: whatever is still to come is paused.
+    public var paused: Bool?
 
-    public init(finishes: Date?, fraction: Double) {
+    public init(finishes: Date?, fraction: Double, size: Double? = nil, paused: Bool? = nil) {
         self.finishes = finishes
         self.fraction = fraction
+        self.size = size
+        self.paused = paused
     }
 }
 
@@ -392,6 +398,8 @@ struct RawDownload: Decodable {
     let estimatedCompletionTime: String?
     let size: Double?
     let sizeLeft: Double?
+    /// Radarr's and Sonarr's own word for it: "downloading", "queued", "paused".
+    var status: String? = nil
 }
 
 struct RawRequestPage: Decodable {

@@ -21,7 +21,8 @@ private struct RemoteRequestPageContent: View {
     var body: some View {
         RequestPageView(values: RequestPagePresentation(title: page.title, choices: page.choices, options: page.options, canRequest: page.canRequest,
                 trakt: trakt?.scores(TraktRules.title(page.title)), mine: trakt?.rating(TraktRules.title(page.title))),
-            defaultQuality: page.defaultQuality, canCancel: page.canCancel, seerrURL: page.seerrURL, refusal: page.refusal,
+            defaultQuality: page.defaultQuality, requesting: page.requesting, canCancel: page.canCancel,
+            seerrURL: page.seerrURL, refusal: page.refusal,
             dismissRefusal: { page.refusal = nil },
             request: { quality, target, seasons in
                 await page.request(quality, to: target, seasons: seasons)

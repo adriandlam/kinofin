@@ -5,7 +5,7 @@ import Testing
 
 private let now = ISO8601DateFormatter().date(from: "2026-12-01T19:00:00Z")!
 
-private func seerr(_ transport: FakeTransport) -> SeerrClient {
+private func seerr(_ transport: any HTTPTransport) -> SeerrClient {
     SeerrClient(baseURL: URL(string: "https://seerr.example.com")!, credential: .apiKey("K"), transport: transport, now: { now })
 }
 
@@ -189,6 +189,18 @@ private func services(permissions: Int, failing: String? = nil) -> FakeTransport
     #expect(transport.requests.allSatisfy { $0.httpMethod == "GET" && $0.url?.host() == "seerr.example.com" })
 }
 
+/// Sonarr's profiles don't wait for Radarr's: one after the other, the menu came a round trip later.
+@Test func bothServicesProfilesAreAskedForTogether() async throws {
+    let gate = GatedTransport(FakeTransport { Fixture.seerrServices($0) ?? (404, Data()) })
+    // "/api/v1/service/radarr/0": two of Radarr's, one of Sonarr's.
+    gate.hold { $0.url?.path.split(separator: "/").count == 5 }
+    let options = Task { try await seerr(gate).requestOptions() }
+    await gate.untilHeld(3)
+    #expect(gate.held == 3)
+    gate.open()
+    #expect(try await options.value.count == 2)
+}
+
 /// 4K only for someone who may request it, and server and profile only for someone who may choose them, by Seerr's
 /// own permission bits (server/lib/permissions.ts).
 @Test func requestOptionsFollowPermissions() async throws {
@@ -279,8 +291,25 @@ private func services(permissions: Int, failing: String? = nil) -> FakeTransport
         """
     let show = try await seerr(FakeTransport { _ in (200, Data(body.utf8)) }).title(.tv, tmdbID: 887)
     #expect(show.status == .downloading)
-    #expect(show.download == SeerrDownload(finishes: Date(timeIntervalSince1970: 2_000), fraction: 0.5))
-    #expect(SeerrClient.combinedDownload([(size: nil, left: nil, finishes: nil)]).fraction == 0)
+    #expect(show.download == SeerrDownload(finishes: Date(timeIntervalSince1970: 2_000), fraction: 0.5, size: 400))
+}
+
+/// Paused once nothing of it moves: what is here already doesn't count as moving, one that runs does.
+@Test func aDownloadIsPausedOnceNothingOfItMoves() async throws {
+    func download(_ parts: String...) async throws -> SeerrDownload? {
+        let list = parts.joined(separator: ",")
+        let body = #"{"id":887,"name":"Harbour Lights","mediaInfo":{"status":3,"downloadStatus":[\#(list)]}}"#
+        return try await seerr(FakeTransport { _ in (200, Data(body.utf8)) }).title(.tv, tmdbID: 887).download
+    }
+    let here = #"{"size":100,"sizeLeft":0,"status":"completed"}"#
+    let waits = #"{"size":300,"sizeLeft":300,"status":"paused"}"#
+    let runs = #"{"size":200,"sizeLeft":100,"status":"downloading"}"#
+    let paused = SeerrDownload(finishes: nil, fraction: 0.25, size: 400, paused: true)
+    #expect(try await download(here, waits) == paused)
+    #expect(try await download(runs, waits)?.paused == nil)
+    #expect(try await download(here)?.paused == nil)
+    // Nothing known of it.
+    #expect(try await download("{}") == SeerrDownload(finishes: nil, fraction: 0))
 }
 
 /// A show's Studio is its network, as on its library page; a movie's its production companies.

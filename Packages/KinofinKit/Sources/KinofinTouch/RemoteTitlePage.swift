@@ -147,7 +147,7 @@ private struct RemoteTitleContent: View {
             download: downloads.downloadOffer(model.merged) == nil ? nil : { size in
                 AnyView(singleDownloadButton(size))
             }, seasonDownloads: model.item.type == .series && !showServers.isEmpty ? seasonDownloads(for: values.season) : nil,
-            keepingEpisodes: showServers.contains { downloads.keepCount(show: $0.item.id, serverID: $0.serverID) > 0 },
+            keepingEpisodes: showServers.contains { downloads.keeps(show: $0.item.id, serverID: $0.serverID) },
             downloaded: values.isShow ? model.holdsAll(model.episodes, in: downloads.savedIDs)
                 : downloads.downloadOffer(model.merged) == .existing(.done),
             downloadLoading: downloadLoading,
@@ -391,8 +391,10 @@ private struct RemoteTitleContent: View {
     }
 
     private var showServers: [ItemCopy] {
-        model.merged.copies.filter { !downloads.forbiddenServers.contains($0.serverID)
-            || downloads.keepCount(show: $0.item.id, serverID: $0.serverID) > 0 }
+        model.merged.copies.filter {
+            !downloads.forbiddenServers.contains($0.serverID)
+                || downloads.keeps(show: $0.item.id, serverID: $0.serverID)
+        }
     }
 
     private func seasonDownloads(for season: Int?) -> TitleSeasonDownloadMenu {
@@ -419,8 +421,7 @@ private struct RemoteTitleContent: View {
         let first = downloadServerID
         return TitleSeasonDownloadMenu(season: season, seasonServers: seasonChoices, keepServers: choices,
             nextCount: DownloadRules.nextCount(downloads.keepCount), keeping: { id in
-                guard let show = showServers.first(where: { $0.serverID == id }) else { return 0 }
-                return downloads.keepCount(show: show.item.id, serverID: id)
+                showServers.first { $0.serverID == id }.map { downloads.keeps(show: $0.item.id, serverID: id) } ?? false
             }, download: { id in
                 if let season { startSeasonDownload(season, serverID: id) }
             }, keep: { id, enabled in

@@ -4,7 +4,7 @@ Kinofin is a native Jellyfin client for iPhone, iPad and Mac. If you run more th
 
 <p align="center">
   <img src="web/assets/shots/home-phone.webp" width="32%" alt="Home on an iPhone: a featured film and Continue Watching">
-  <img src="web/assets/shots/show-phone.webp" width="32%" alt="A show’s downloads on an iPhone, with the next three episodes kept">
+  <img src="web/assets/shots/show-phone.webp" width="32%" alt="A show’s downloads on an iPhone: two episodes saved and one coming in">
   <img src="web/assets/shots/downloads-phone.webp" width="32%" alt="Downloads on an iPhone, with the size of each film">
 </p>
 

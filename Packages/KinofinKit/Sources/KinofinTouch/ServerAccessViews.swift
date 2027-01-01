@@ -101,13 +101,8 @@
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
-                        if saving {
-                            LoadingIndicator(small: true).accessibilityLabel("Saving")
-                        } else {
-                            // White with a black label, as the other sheets' (`SeasonSelectionSheet`).
-                            Button("Save", role: .confirm, action: submit).tint(.white).foregroundStyle(.black)
-                                .disabled(!form.isReady)
-                        }
+                        ConfirmButton(
+                            title: "Save", enabled: form.isReady, busy: saving, busyTitle: "Saving", action: submit)
                     }
                 }
                 .onChange(of: form) { problem = nil }

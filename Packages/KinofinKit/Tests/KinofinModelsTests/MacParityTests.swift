@@ -18,7 +18,7 @@ import Testing
         #expect(!DownloadRules.offersDownloadNow(.done))
     }
 
-    @Test func aShowsOwnKeepCountReplacesItsRuleAndOffTakesItOut() {
+    @Test func aShowHasOneRulePerServerAndOffTakesItOut() {
         let other = DownloadRule(serverID: "bristol", show: BaseItem(id: "other", name: "Field Notes", serverID: "bristol", type: "Series"))
         let three = DownloadRule(serverID: "bristol", show: show, count: 3)
         let five = DownloadRules.keeping([other, three], show: show, serverID: "bristol", count: 5)
@@ -31,11 +31,11 @@ import Testing
         #expect(DownloadRules.keepCounts.map(DownloadRules.keepTitle) == ["Off", "Next 3", "Next 5", "Next 10"])
     }
 
-    @Test func theSettingsCountIsTheDefaultAndAShowsOwnCountStays() {
-        let a = DownloadRule(serverID: "s", show: show, count: 3)
+    @Test func theSettingsCountIsEveryShows() {
+        let a = DownloadRule(serverID: "s", show: show, count: 10)
         let b = DownloadRule(serverID: "s", show: BaseItem(id: "b", name: "B", serverID: "s", type: "Series"), count: 3)
-        let counted = DownloadRules.counts([a, b], shows: [a.id: 10], default: 5)
-        #expect(counted.map(\.count) == [10, 5])
+        #expect(DownloadRules.counts([a, b], setting: 5).map(\.count) == [5, 5])
+        #expect(DownloadRules.counts([a, b], setting: 0).map(\.count) == [0, 0])
     }
 
     @Test func keepMenuAndNewDownloadUseTheSettingsChoices() {
@@ -46,7 +46,7 @@ import Testing
         let count = DownloadRules.nextCount(prefs.keepDownloads)
         #expect(DownloadRules.keepMenuTitle(count) == "Keep Next 10 Episodes")
         let rule = DownloadRule(serverID: "bristol", show: show, count: count)
-        #expect(DownloadRules.counts([rule], shows: [:], default: 0).first?.count == 0)
+        #expect(DownloadRules.counts([rule], setting: 0).first?.count == 0)
         #expect(DownloadRules.keepMenuTitle(DownloadRules.nextCount(0)) == "Keep Next 3 Episodes")
 
         let source = MediaSource(id: "video", container: "mkv", size: 1_900_000_000)
@@ -57,17 +57,23 @@ import Testing
         #expect(smaller.container == "mp4" && smaller.convertedBitrate == DownloadRules.smallerBitrate)
     }
 
-    @Test func aShowsKeepChoiceIsSavedAndOutlivesTheSettingsChange() async {
+    /// Off in Settings lets a kept show rest, and a count there brings it back. Off on its page forgets it.
+    @Test func aKeptShowFollowsTheSetting() async {
         let store = DownloadStore(root: FileManager.default.temporaryDirectory.appending(path: "kinofin-parity-\(UUID())"), freeSpace: { 0 })
         let model = TouchDownloads(store: store, defaults: defaults(), configuration: .ephemeral)
-        #expect(model.keepCount(show: "show", serverID: "bristol") == 0)
-        await model.setKeep(10, show: show, serverID: "bristol")
-        #expect(model.keepCount(show: "show", serverID: "bristol") == 10)
+        func isKept() -> Bool { model.keeps(show: "show", serverID: "bristol") }
+        #expect(!isKept())
+        await model.toggleKeep(true, show: show, serverID: "bristol")
+        #expect(isKept() && store.rules().map(\.count) == [3])
+        model.keepCount = 10
+        #expect(isKept() && store.rules().map(\.count) == [10])
+        model.keepCount = 0
+        #expect(!isKept() && model.keptShows.isEmpty && store.rules().count == 1)
         model.keepCount = 5
-        #expect(model.keepCount(show: "show", serverID: "bristol") == 10)
-        await model.setKeep(0, show: show, serverID: "bristol")
-        #expect(store.rules().isEmpty)
-        await model.setKeep(3, show: show, serverID: "bristol")
+        #expect(isKept() && store.rules().map(\.count) == [5])
+        await model.toggleKeep(false, show: show, serverID: "bristol")
+        #expect(!isKept() && store.rules().isEmpty)
+        await model.toggleKeep(true, show: show, serverID: "bristol")
         model.removeAll()
         #expect(store.rules().isEmpty && model.downloads.isEmpty)
     }

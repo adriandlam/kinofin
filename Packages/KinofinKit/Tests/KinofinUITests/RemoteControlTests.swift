@@ -414,6 +414,45 @@ private func progress(_ transport: FakeTransport) -> [[String: Any]] {
             == nil)
 }
 
+/// A title added to a server comes onto Home by itself, and only its own server is asked. Not behind another app, where
+/// nobody sees it: Home asks as Kinofin comes to the front, however lately it was asked. Nor under a film: it asks as
+/// that goes into Picture in Picture, and then Home is there beside it.
+@MainActor @Test func aTitleAddedHasHomeAskAgain() async throws {
+    let folder = try scratchFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let transport = FakeTransport { request in
+        let isHome = ["/UserItems/Resume", "/Shows/NextUp", "/UserViews"].contains(request.url?.path)
+        return isHome ? (200, json(Page(items: []))) : (404, Data())
+    }
+    let library = await library(transport, folder: folder)
+    let remote = RemoteControl(open: FakeSockets().open, sleep: forever) {}
+    remote.library = library
+    await library.refreshHome()
+    let asked = { transport.requests.filter { $0.url?.path == "/UserItems/Resume" }.count }
+    let before = asked()
+    remote.handle(.libraryChanged, from: "s1")
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(asked() == before)
+    library.health.setForeground(true)
+    for _ in 0..<2 {
+        await library.refreshHome(unlessFresh: true)
+        #expect(asked() == before + 2)
+    }
+    remote.handle(.libraryChanged, from: "s1")
+    await waitUntil { asked() == before + 3 }
+
+    library.playing = LibraryModel.PlayRequest(
+        item: BaseItem(id: "i1", name: "x", serverID: "s1", type: "Movie"), copy: copy, start: .resume(nil))
+    remote.handle(.libraryChanged, from: "s1")
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(asked() == before + 3)
+    library.playerMinimized = true
+    await waitUntil { asked() == before + 5 }
+    await library.homeModel.settled()
+    remote.handle(.libraryChanged, from: "s1")
+    await waitUntil { asked() == before + 6 }
+}
+
 /// The router hands playback commands to the player on screen, from either server; with nothing playing, nothing.
 @MainActor @Test func theRouterDrivesThePlayerOnScreen() async throws {
     let folder = try scratchFolder()

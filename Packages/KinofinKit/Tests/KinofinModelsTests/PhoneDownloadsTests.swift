@@ -95,12 +95,9 @@ import Testing
         let b = BaseItem(id: "b", name: "Harbour Lights", serverID: "two", type: "Series")
         let copies = [ItemCopy(serverID: "one", item: a), ItemCopy(serverID: "two", item: b)]
         await model.toggleKeep(true, show: a, serverID: "one", copies: copies)
-        #expect(model.keepCount(show: a.id, serverID: "one") == 3)
-        await model.setKeep(10, show: a, serverID: "one")
-        #expect(model.keepCount(show: a.id, serverID: "one") == 10)
+        #expect(model.keeps(show: a.id, serverID: "one") && model.keptShows.map(\.count) == [3])
         await model.toggleKeep(true, show: b, serverID: "two", copies: copies)
-        #expect(model.keepCount(show: a.id, serverID: "one") == 0)
-        #expect(model.keepCount(show: b.id, serverID: "two") == 3)
+        #expect(!model.keeps(show: a.id, serverID: "one") && model.keeps(show: b.id, serverID: "two"))
     }
 
     @Test func storageUsesTheSelectedQualityAndOffersSmallerOnlyWhenItWouldFit() {
@@ -1551,9 +1548,18 @@ import Testing
         model.remove("s/s4e2")
         await model.refill()
         #expect(model.downloads.map(\.manifest.itemID) == ["s4e1", "s4e3"])
-        await model.setKeep(0, show: show, serverID: "s")
-        await model.setKeep(3, show: show, serverID: "s")
+        await model.toggleKeep(false, show: show, serverID: "s")
+        await model.toggleKeep(true, show: show, serverID: "s")
         #expect(Set(model.downloads.map(\.manifest.itemID)) == ["s4e1", "s4e2", "s4e3"])
+        // Up to build 38 a show had a count of its own. The one in Settings counts.
+        store.saveRules(
+            store.rules().map { rule in
+                var rule = rule
+                rule.count = 10
+                return rule
+            })
+        await model.refill()
+        #expect(model.downloads.count == 3)
     }
     /// Once a day every download's details are asked for again, one after another: what was watched elsewhere and Keep Next
     /// don't wait for them. A server that is away is asked nothing, and is once it is back.

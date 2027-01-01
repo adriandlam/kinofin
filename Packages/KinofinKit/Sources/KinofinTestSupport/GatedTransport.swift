@@ -44,7 +44,10 @@ public final class GatedTransport: HTTPTransport, @unchecked Sendable {
         if let url = request.url, Self.asksWho(url), lock.withLock({
             waiting.contains { $0.url?.host() == url.host() && !Self.asksWho($0.url) }
         }) {
-            return (Data(), HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            return (
+                try JSONEncoder().encode(PublicSystemInfo(id: "", serverName: "", version: "12")),
+                HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            )
         }
         await withCheckedContinuation { continuation in
             let wait = lock.withLock {

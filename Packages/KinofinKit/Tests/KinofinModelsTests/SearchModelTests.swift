@@ -29,6 +29,20 @@ private final class Count: @unchecked Sendable {
     #expect(model.results == nil)
 }
 
+/// A term that comes whole, tapped in Recent or pasted, is asked for at once.
+@MainActor @Test func aWholeTermIsAskedForAtOnce() async {
+    let count = Count()
+    let model = SearchModel { term in
+        count.add(term)
+        return SearchResults()
+    }
+    defer { model.text = "" }
+    // At this pace the wait for a next keystroke would outlast the test.
+    Waits.$pace.withValue(1000) { model.text = "Ada Moss" }
+    await waitUntil { !count.all.isEmpty }
+    #expect(count.all == ["Ada Moss"])
+}
+
 /// A keystroke's turn only takes the letter: the held titles are matched off the main thread, and the results land
 /// after it. 8,000 titles took 25 ms of the key's turn in a Release build, far more in this Debug one.
 @MainActor @Test func aKeystrokeNeverWaitsOnMatching() async throws {

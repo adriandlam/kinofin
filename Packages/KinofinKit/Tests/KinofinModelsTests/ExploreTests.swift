@@ -207,6 +207,27 @@ private func exploreDefaults() -> UserDefaults {
         #expect(asked() == 2)
     }
 
+    /// A film that has just come to a hidden library, and that one that shows has had for long, stood first in its
+    /// decade, and in a long one it pushed the last that shows out of the row.
+    @Test func aDecadeIsInTheOrderOfTheCopiesThatShow() async throws {
+        let films = (0..<5).map { exploreMovie("m\($0)", 2010, added: 500 - TimeInterval($0) * 100) }
+        let new = exploreMovie("m4", 2010, added: 900, server: "s2")
+        let servers = [
+            try exploreServer("s1", movies: films, genres: [], because: []),
+            try exploreServer("s2", movies: [new], genres: [], because: []),
+        ]
+        let model = ExploreLibraryModel()
+        let movies = LibraryGridModel(kind: .movies, defaults: exploreDefaults(), cache: exploreCache())
+        await model.load(servers: servers, failing: [], movies: movies)
+        func shown(_ visibility: LibraryVisibility) -> [String]? {
+            model.shown(visibility, genres: []).decades.first?.items.map(\.title)
+        }
+        #expect(shown(LibraryVisibility()) == [4, 0, 1, 2, 3].map { "Title m\($0)" })
+        let hidden = LibraryID(server: "s2", item: "s2-movies")
+        let without = LibraryVisibility(hidden: [hidden], members: [hidden: ["m4"]])
+        #expect(shown(without) == (0..<5).map { "Title m\($0)" })
+    }
+
     /// The tiles need only the genres, and waited for the Because rows too. The shelves come together, also on a page that
     /// cuts them itself, for a hidden library: those rows pushed in between shelves already up.
     @Test(.timeLimit(.minutes(1))) func theTilesComeWithTheGenresAndTheShelvesTogether() async throws {

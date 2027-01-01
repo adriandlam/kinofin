@@ -64,8 +64,8 @@ public final class Preferences: @unchecked Sendable {
         case streamRates = "streamRates", traktPluginCheckPrefix = "traktPluginCheck/"
         case watchlistRequestsPrefix = "watchlist-requests."
         case recentSearches = "touchRecentSearches"
-        // Keep rules, and the episodes they skip, belong to downloads.
-        case phoneKeepShows = "phoneKeepShows", phoneKeepDeclined = "phoneKeepDeclined"
+        // The episodes that keep rules skip belong to downloads.
+        case phoneKeepDeclined = "phoneKeepDeclined"
         case watchedElsewhere = "watchedElsewhere"
         // Only the per-person keys are used and reset.
         case sidebarHidden = "sidebarHidden"
@@ -80,7 +80,7 @@ public final class Preferences: @unchecked Sendable {
             switch self {
             case .ownerName, .activeUsers, .currentPerson, .deviceID, .seerrAddress, .seerrID, .rememberedTargets,
                 .lastRemoteDestination, .streamRates, .traktPluginCheckPrefix, .watchlistRequestsPrefix,
-                .recentSearches, .phoneKeepShows, .phoneKeepDeclined, .watchedElsewhere, .sidebarHidden,
+                .recentSearches, .phoneKeepDeclined, .watchedElsewhere, .sidebarHidden,
                 .lastPlayback, .serversLastReached, .askedAgeRange:
                 true
             default:
@@ -160,10 +160,6 @@ public final class Preferences: @unchecked Sendable {
     public var downloadLimit: Int {
         get { int(.downloadLimit, Default.downloadLimit) }
         set { defaults.set(newValue, forKey: Key.downloadLimit.rawValue) }
-    }
-    public var keepShowCounts: [String: Int] {
-        get { defaults.dictionary(forKey: Key.phoneKeepShows.rawValue) as? [String: Int] ?? [:] }
-        set { defaults.set(newValue, forKey: Key.phoneKeepShows.rawValue) }
     }
     public var declinedKeepEpisodes: Set<String> {
         get { Set(defaults.stringArray(forKey: Key.phoneKeepDeclined.rawValue) ?? []) }

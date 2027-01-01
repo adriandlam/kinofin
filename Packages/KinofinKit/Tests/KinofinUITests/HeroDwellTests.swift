@@ -118,6 +118,61 @@ import Testing
     #expect(shown() == second)
 }
 
+/// A film that joins before the title that shows leaves it where it is: by its number alone another one came to stand
+/// under the pointer, with its Play. So does one that leaves, also after a click on the dot of the title that shows,
+/// which forgot its name. The title that shows, once gone, gives its place to the next.
+@MainActor @Test func aFilmThatJoinsLeavesTheHeroStanding() async throws {
+    #expect(HeroView.page(of: "B", at: 1, in: ["new", "A", "B"]) == 2)
+    #expect(HeroView.page(of: "B", at: 1, in: ["A", "C"]) == 1)
+    #expect(HeroView.page(of: "B", at: 1, in: ["A"]) == 0)
+    #expect(HeroView.page(of: nil, at: 0, in: []) == 0)
+
+    let folder = try scratchFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let (_, library) = try await signedIn(folder)
+    let heroes = try #require(library.home?.hero)
+    let titles = RowTitles()
+    titles.items = Array(heroes.dropFirst())
+    let size = CGSize(width: 1000, height: 600)
+    let window = farWindow(
+        Heroes(titles: titles).environment(library).environment(\.images, library.images)
+            .frame(width: size.width, height: size.height).ignoresSafeArea(), size: size)
+    defer { window.orderOut(nil) }
+    func shown() -> [Int] { tint(of: window, in: CGRect(x: 500, y: 100, width: 300, height: 150)) }
+    // The backdrop has arrived: the plain fill is grey.
+    await waitUntil {
+        let now = shown()
+        return now.count == 3 && abs(now[0] - now[2]) > 20
+    }
+    // And has faded in.
+    try await Task.sleep(for: .milliseconds(450))
+    let first = shown()
+    titles.items.insert(heroes[0], at: 0)
+    try await Task.sleep(for: .milliseconds(500))
+    #expect(shown() == first)
+
+    // To the third of five by its dot: the margin, two dots of 12 pt and half its own. And once more.
+    let dot = NSPoint(x: size.width - 37 - 2 * 12 - 6, y: 42 + 11)
+    func click() async throws {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(try mouse(type, at: dot, in: window))
+            try await Task.sleep(for: .milliseconds(30))
+        }
+    }
+    try await gesture(until: shown() != first) { try await click() }
+    try await Task.sleep(for: .milliseconds(450))
+    let third = shown()
+    for _ in 0..<2 { try await click() }
+    titles.items.removeFirst()
+    try await Task.sleep(for: .milliseconds(500))
+    #expect(shown() == third && third != first && library.path.isEmpty)
+}
+
+private struct Heroes: View {
+    let titles: RowTitles
+    var body: some View { HeroView(items: titles.items) }
+}
+
 /// A page with the hero at its top, scrolled from outside.
 private struct HeroPage: View {
     @Observable final class Place { var at = ScrollPosition() }

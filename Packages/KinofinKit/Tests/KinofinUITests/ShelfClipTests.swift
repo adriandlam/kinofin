@@ -65,3 +65,44 @@ import Testing
     }
     #expect(white == 0, "\(white) white samples where the Next arrow sits")
 }
+
+@MainActor @Observable final class RowTitles {
+    var items = (0..<20).map { title("Title \($0)") }
+
+    static func title(_ name: String) -> MergedItem {
+        let item = BaseItem(id: name, name: name, serverID: "s1", type: .movie)
+        return MergedItem(id: name, copies: [ItemCopy(serverID: "s1", item: item)])
+    }
+}
+
+private struct TitlesRow: View {
+    let titles: RowTitles
+    var body: some View { Shelf(title: "Recently Added Movies", items: titles.items) { PosterTile(item: $0) } }
+}
+
+/// A row stays where it was scrolled to, and what was added since came in out of sight, to its left: a new first title
+/// brings it back. Any other change leaves it.
+@MainActor @Test func aNewFirstTitleBringsTheRowBack() async throws {
+    let folder = try scratchFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let (_, library) = try await signedIn(folder)
+    let titles = RowTitles()
+    let size = CGSize(width: 820, height: 320)
+    // Without motion: a window on no screen has nothing to drive an animation, and the row stood still.
+    let window = farWindow(
+        TitlesRow(titles: titles).environment(library).environment(\.images, library.images)
+            .environment(\._accessibilityReduceMotion, true).frame(width: size.width, height: size.height), size: size)
+    defer { window.orderOut(nil) }
+    let root = try #require(window.contentView)
+    func row() -> NSScrollView? { descendants(of: root).lazy.compactMap { $0 as? NSScrollView }.first }
+    await waitUntil { row()?.documentView.map { $0.frame.width > 2_000 } == true }
+    let scroll = try #require(row()).contentView
+    let start = scroll.bounds.origin.x
+    scroll.scroll(to: NSPoint(x: start + 656, y: scroll.bounds.origin.y))
+    titles.items.removeLast()
+    try await Task.sleep(for: .milliseconds(500))
+    #expect(scroll.bounds.origin.x == start + 656)
+    titles.items.insert(RowTitles.title("New"), at: 0)
+    await waitUntil { scroll.bounds.origin.x == start }
+    #expect(scroll.bounds.origin.x == start)
+}

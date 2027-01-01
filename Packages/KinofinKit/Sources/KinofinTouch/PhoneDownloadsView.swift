@@ -27,8 +27,6 @@ import SwiftUI
     func pause(_ id: String)
     func resume(_ id: String)
     func remove(_ id: String)
-    func keepCount(show seriesID: String, serverID: String) -> Int
-    func setKeep(_ count: Int, show: BaseItem, serverID: String) async
 }
 
 extension TouchDownloads: DownloadListReading {}
@@ -298,7 +296,6 @@ struct DownloadedEpisodesView<Model: DownloadListReading>: View {
         let next = DownloadRules.ordered(episodes.compactMap(model.item)).first { $0.userData?.played != true }
         List {
             Section { ForEach(episodes) { d in episode(d, next: next) } }.listSectionSeparator(.hidden)
-            keepRow(group)
         }
         .listStyle(.plain)
         .navigationTitle(group?.title ?? "").navigationBarTitleDisplayMode(.inline)
@@ -373,28 +370,6 @@ struct DownloadedEpisodesView<Model: DownloadListReading>: View {
     private func ask(_ d: Download, name: String?) {
         let name = name ?? group?.title ?? "Episode"
         question = DestructiveQuestion(d.state == .done ? .delete(name, device: DeviceIdiom.current.name) : .stop(name)) { remove(d) }
-    }
-
-    /// The show's own Keep choice, from the server its downloads came from; Settings › Downloads sets the rest.
-    @ViewBuilder private func keepRow(_ group: DownloadGroup?) -> some View {
-        if let first = group?.downloads.first, let item = model.item(first), let seriesID = item.seriesID {
-            Section {
-                // Read from the model, which Settings › Downloads changes too: never a stale or first-frame Off.
-                Picker("Keep Unwatched Episodes", selection: Binding(get: { model.keepCount(show: seriesID, serverID: first.manifest.serverID) }, set: { count in
-                    var show = BaseItem(id: seriesID, name: item.seriesName ?? group?.title ?? "", serverID: first.manifest.serverID, type: .series)
-                    show.imageTags = item.seriesPrimaryImageTag.map { ["Primary": $0] }
-                    Task { await model.setKeep(count, show: show, serverID: first.manifest.serverID) }
-                })) {
-                    ForEach(DownloadRules.keepCounts, id: \.self) { Text(DownloadRules.keepTitle($0)).tag($0) }
-                }
-            } header: {
-                // Its own group, apart from the episodes above it.
-                Text("This Show")
-            } footer: {
-                Text("Other shows use the choice in Settings › Downloads.").font(.footnote).foregroundStyle(.secondary)
-            }
-            .listSectionSeparator(.hidden)
-        }
     }
 
     private func toggle(_ d: Download) {

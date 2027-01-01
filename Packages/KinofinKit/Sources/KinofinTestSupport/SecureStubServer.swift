@@ -301,7 +301,8 @@ public final class SecureStubServer: @unchecked Sendable {
             [weak self] in
             if file.isLast {
                 // Over TLS a `cancel` drops what hasn't left yet (1 answer in 8, measured), so it comes a moment later.
-                self?.queue.asyncAfter(deadline: .now() + 0.1) { connection.cancel() }
+                // A tenth of a second was too short under the thread checker.
+                self?.queue.asyncAfter(deadline: .now() + 0.5) { connection.cancel() }
             } else {
                 self?.serve(connection, rest, showing: request.certificate)
             }

@@ -24,7 +24,14 @@ struct ShelfHeader: View {
 
 struct ShelfRow<Tiles: View>: View {
     var spacing: CGFloat? = nil
+    /// Its first title. A new one there brings the row back to its start: a row stays where a finger left it for as
+    /// long as Kinofin runs, and what had just been added to Home came in out of sight, to the left. Not under
+    /// VoiceOver and Switch Control, which would find another title where they were.
+    let first: String?
     @ViewBuilder let tiles: Tiles
+    @State private var position = ScrollPosition(edge: .leading)
+    @State private var wayBack = RowReturn()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ScrollView(.horizontal) {
@@ -32,6 +39,24 @@ struct ShelfRow<Tiles: View>: View {
                 .browseMargins().scrollTargetLayout()
         }
         .scrollTargetBehavior(.viewAligned).scrollClipDisabled().scrollIndicators(.hidden)
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: Bool.self) {
+            $0.contentOffset.x + $0.contentInsets.leading > 1
+        } action: { _, away in
+            wayBack.isAway = away
+        }
+        // As a title joins before them SwiftUI moves the row along at once, so the tiles in sight stay where they are.
+        // Home animates its tiles over, though: they hopped aside by one and slid back.
+        .transaction(value: first) { if wayBack.isAway { $0.animation = nil } }
+        .onScrollPhaseChange { last, phase in
+            if [last, phase].contains(where: { $0 != .idle && $0 != .animating }) { wayBack.use() }
+        }
+        .task(id: first) {
+            let isDue = await wayBack.isDue(for: first) {
+                UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
+            }
+            if isDue { withAnimation(reduceMotion ? nil : TouchMotion.move) { position.scrollTo(edge: .leading) } }
+        }
     }
 }
 

@@ -51,7 +51,7 @@ private func copy(_ server: String, height: Int) -> PlayableCopy {
     let retained: [Preferences.Key] = [
         .ownerName, .activeUsers, .currentPerson, .deviceID, .seerrAddress, .seerrID, .rememberedTargets,
         .lastRemoteDestination, .streamRates, .traktPluginCheckPrefix, .watchlistRequestsPrefix,
-        .recentSearches, .phoneKeepShows, .phoneKeepDeclined, .watchedElsewhere, .sidebarHidden,
+        .recentSearches, .phoneKeepDeclined, .watchedElsewhere, .sidebarHidden,
         .lastPlayback, .serversLastReached, .askedAgeRange,
     ]
     let perPerson = [

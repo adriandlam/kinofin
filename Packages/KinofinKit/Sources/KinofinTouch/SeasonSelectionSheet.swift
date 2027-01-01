@@ -96,12 +96,7 @@ struct SeasonSelectionSheet<Top: View>: View {
                 // Once sent, it stays until the answer: closing it then would leave the action running unseen.
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(sending) }
                 ToolbarItem(placement: .confirmationAction) {
-                    if sending {
-                        LoadingIndicator(small: true)
-                    } else {
-                        // White with a black label, as the app's main buttons: the white accent alone would draw it white on white.
-                        Button(actionTitle, role: .confirm, action: confirm).tint(.white).foregroundStyle(.black).disabled(picked.isEmpty)
-                    }
+                    ConfirmButton(title: actionTitle, enabled: !picked.isEmpty, busy: sending, action: confirm)
                 }
             }
             .touchHaptic(.error, trigger: failed)

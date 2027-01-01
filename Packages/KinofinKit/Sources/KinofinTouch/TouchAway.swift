@@ -54,8 +54,11 @@ import UIKit
         playback.known = { [weak self] in self?.home.answersForPlay($0, down: $1, remote: self?.remote) }
         remote.pendingChanges = { [weak home] in home?.pendingTitleChanges() ?? [] }
         remote.command = { [weak self] command, server in
-            if case .titlesChanged(let titles, let folders) = command { self?.titlesChanged(titles, folders: folders, from: server) }
-            else { self?.targetCommand?(command, server) }
+            switch command {
+            case .titlesChanged(let titles, let folders): self?.titlesChanged(titles, folders: folders, from: server)
+            case .libraryChanged: self?.libraryChanged(on: server)
+            default: self?.targetCommand?(command, server)
+            }
         }
         remote.capabilities = {
             guard UIDevice.current.userInterfaceIdiom == .pad else { return nil }
@@ -123,6 +126,15 @@ import UIKit
         guard playback.player?.pictureInPicture != false else { return home.titlePages.played(titles, on: server) }
         guard !home.titles.isOwn(titles, folders: folders, from: server) else { return }
         Task { await home.titlesChanged([server: .init(titles: titles, folders: folders)]) }
+    }
+
+    /// A film that arrived while Kinofin was open stood on Home only after the next return to it. Not under the player,
+    /// nor with nobody looking: Home asks after both.
+    func libraryChanged(on server: String) {
+        guard playback.player?.pictureInPicture != false, home.health.foreground else {
+            return home.note([server: .all])
+        }
+        Task { await home.titlesChanged([server: .all]) }
     }
 
     private func didSendPlay(_ id: String, item: MergedItem) {

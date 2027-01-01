@@ -98,6 +98,15 @@ import KinofinModels
             Task { await library.titlesChanged([server: .init(titles: titles, folders: folders)]) }
             return
         }
+        // Nor behind another app, where nobody sees it: Home asks as Kinofin comes to the front. Beside a film in
+        // Picture in Picture it is there.
+        if command == .libraryChanged {
+            guard library.playing == nil || library.playerMinimized, library.health.foreground else {
+                return library.homeModel.note([server: .all])
+            }
+            Task { await library.titlesChanged([server: .all]) }
+            return
+        }
         TargetCommandRouter.route(command, from: server, combineMessageHeader: false, actions: .init(
             play: { request, server in
                 Task {

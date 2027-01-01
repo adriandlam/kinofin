@@ -545,12 +545,13 @@ import Testing
     /// A server that may not convert has only the file, and it plays in mpv: whatever the connection tested at, over a
     /// limit in Settings, which is for conversions, over the two together, and once AVPlayer couldn't open it. A limit
     /// picked here can't be kept there, nor cellular's, and HDR isn't opened in mpv unasked: those say so. A `roomy`
-    /// limit is over what the film weighs, and has no say. `elsewhere`: the film is on another server too, which may
-    /// make it lighter for a slow line. That one takes over, as from any server that can't play it.
+    /// limit is over what the film weighs, and has no say, nor has a line that was fast before the launch. `elsewhere`:
+    /// the film is on another server too, which may make it lighter for a slow line. That one takes over, as from any
+    /// server that can't play it.
     @Test(
         arguments: [
-            "reading", "settings", "settings and reading", "roomy settings and reading", "AVPlayer failed", "picked",
-            "cellular", "roomy cellular and reading", "HDR",
+            "reading", "fast before", "settings", "settings and reading", "roomy settings and reading",
+            "AVPlayer failed", "picked", "cellular", "roomy cellular and reading", "HDR",
         ], [false, true])
     func aServerThatMayNotConvertPlaysTheFile(under: String, elsewhere: Bool) async throws {
         let (mp4, bitrate) = (under == "AVPlayer failed", 15_000_000)
@@ -573,22 +574,30 @@ import Testing
             let fits = Fixture.limit(asked: request).map { $0 >= bitrate } != false
             return (200, answer(plays: opens && fits && body?["EnableDirectPlay"] as? Bool != false))
         }
-        let client = JellyfinClient(
-            baseURL: base, identity: ClientIdentity(deviceID: "p", deviceName: "Phone"), token: "secret",
-            transport: SlowProbeTransport(transport: transport))
+        func client(reads bytes: Int = 4_000) -> JellyfinClient {
+            JellyfinClient(
+                baseURL: base, identity: ClientIdentity(deviceID: "p", deviceName: "Phone"), token: "secret",
+                transport: SlowProbeTransport(transport: transport, bytes: bytes))
+        }
         let info = try JSONDecoder().decode(PlaybackInfo.self, from: answer(plays: false))
         let source = try #require(info.mediaSources.first)
         let defaults = testDefaults(suiteName: "only-the-file-\(UUID())")!
+        let prefs = Preferences(defaults: defaults)
         if under.contains("settings") { defaults.set(limit, forKey: Preferences.Key.maxBitrate.rawValue) }
         if under.contains("cellular") { defaults.set(limit, forKey: Preferences.Key.cellularMaxBitrate.rawValue) }
         let engine = FakeEngine(answers: true)
         // The line has room for the film and more, which the speed test missed.
         engine.observedBitrate = 40_000_000
         let model = TouchPlayerModel(
-            copy: copy(source), item: BaseItem(id: "i1", name: "Title", serverID: "s", type: "Movie"), client: client,
-            start: .resume(nil), prefs: Preferences(defaults: defaults), makePlayer: { _ in HeldOpeningPlayer() },
-            makeMPV: { _ in engine })
-        let speed = ServerSpeed()
+            copy: copy(source), item: BaseItem(id: "i1", name: "Title", serverID: "s", type: "Movie"), client: client(),
+            start: .resume(nil), prefs: prefs, makePlayer: { _ in HeldOpeningPlayer() }, makeMPV: { _ in engine })
+        if under == "fast before" {
+            let last = ServerSpeed(prefs: prefs)
+            last.path = "wifi"
+            last.start(["s": client(reads: 2_000_000)])
+            #expect(await !last.rates(for: ["s": client()], waitingUntil: .now + .seconds(30)).isEmpty)
+        }
+        let speed = ServerSpeed(prefs: prefs)
         speed.path = "wifi"
         model.serverSpeed = speed
         if under.hasSuffix("and reading") { model.automaticBitrateLimit = 4_000_000 }
@@ -986,6 +995,7 @@ private final class HeldOpeningPlayer: AVPlayer {
 /// Returns a small partial sample after a short delay, using the production ServerSpeed measurement.
 private struct SlowProbeTransport: BitrateTestTransport {
     let transport: FakeTransport
+    var bytes = 4_000
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) { try await transport.send(request) }
 
@@ -993,7 +1003,7 @@ private struct SlowProbeTransport: BitrateTestTransport {
         AsyncThrowingStream { continuation in
             Task {
                 try? await Task.sleep(for: .milliseconds(30))
-                continuation.yield(4_000)
+                continuation.yield(bytes)
                 continuation.finish()
             }
         }

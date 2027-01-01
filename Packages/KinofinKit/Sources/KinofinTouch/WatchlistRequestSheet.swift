@@ -66,11 +66,11 @@ struct WatchlistRequestSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(sending) }
                 ToolbarItem(placement: .confirmationAction) {
-                    if sending {
-                        LoadingIndicator(small: true).accessibilityLabel("Requesting Titles")
-                    } else {
-                        Button(actionTitle(selected.count), role: .confirm) { confirm(selected) }
-                            .tint(.white).foregroundStyle(.black).disabled(selected.isEmpty)
+                    ConfirmButton(
+                        title: actionTitle(selected.count), enabled: !selected.isEmpty, busy: sending,
+                        busyTitle: "Requesting Titles"
+                    ) {
+                        confirm(selected)
                     }
                 }
             }

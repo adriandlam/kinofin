@@ -307,7 +307,7 @@ struct PhoneHomeView: View {
             ShelfHeader(title: shelf.row.title) { page = .shelf(shelf.row) }
             if let tiles = shelf.tiles {
                 ShelfInView { shown in
-                    ShelfRow(spacing: shelf.landscape ? 16 : nil) {
+                    ShelfRow(spacing: shelf.landscape ? 16 : nil, first: tiles.first?.id) {
                         ForEach(tiles.enumerated(), id: \.element.id) { index, tile in
                             tileButton(tile, row: shelf.row)
                                 .prefetchArtwork(in: tiles, after: index, count: 3, enabled: shown,

@@ -44,12 +44,6 @@ public struct DestructiveWords: Equatable, Sendable {
             : Self(title: "Delete \(count) Downloads?", message: "They are removed from this \(device) and stay in your library.", button: "Delete Downloads")
     }
 
-    /// Settings › Downloads › Kept Shows: the show's next episodes stop downloading; what's here stays.
-    public static func stopKeeping(_ name: String, device: String) -> Self {
-        Self(title: "Stop Keeping “\(name)”?", message: "New episodes stop downloading. Those on this \(device) stay.",
-            button: "Stop Keeping")
-    }
-
     public static func removeFromPlaylist(_ name: String) -> Self {
         Self(title: "Remove “\(name)” from This Playlist?", message: "It stays in your library.", button: "Remove from Playlist")
     }
