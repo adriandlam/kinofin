@@ -435,6 +435,8 @@ private let parked: @Sendable (Duration) async throws -> Void = { _ in try await
     #expect(titles(3_000_000) == ["Original", "2 Mbps"])
     // Settings' 15 Mbps isn't one of the menu's: it gets a row, so the menu shows it checked.
     #expect(titles(30_000_000, current: .limit(15_000_000)).contains("15 Mbps"))
+    let fitted = QualityRow.rows(bitrate: 30_000_000, hdr: false, current: .limit(8_005_484))
+    #expect(fitted.filter { $0.title == "8 Mbps" }.map(\.quality) == [.limit(8_005_484)])
     #expect(QualityRow.rows(bitrate: nil, hdr: false, current: .original).count == 7)
 }
 

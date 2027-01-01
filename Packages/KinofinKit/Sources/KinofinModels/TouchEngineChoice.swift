@@ -48,6 +48,12 @@ package enum TouchEngineChoice {
             || unlisted(sound?.codec, DeviceProfile.audioCodecs)
     }
 
+    /// What AVPlayer plays only once the server has repackaged or converted it. An MP4 comes with every name it has.
+    static func isForMPV(_ source: MediaSource, audio: Int?) -> Bool {
+        !source.isMP4
+            || needsMPV(container: "mp4", streams: source.mediaStreams, audio: audio, av1: VTCapabilities.av1)
+    }
+
     enum MPVStream: Equatable {
         case original
         case converted(cap: Int?)

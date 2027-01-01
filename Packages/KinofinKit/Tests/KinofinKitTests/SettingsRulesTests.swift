@@ -52,7 +52,7 @@ private func copy(_ server: String, height: Int) -> PlayableCopy {
         .ownerName, .activeUsers, .currentPerson, .deviceID, .seerrAddress, .seerrID, .rememberedTargets,
         .lastRemoteDestination, .streamRates, .traktPluginCheckPrefix, .watchlistRequestsPrefix,
         .recentSearches, .phoneKeepShows, .phoneKeepDeclined, .watchedElsewhere, .sidebarHidden,
-        .lastPlayback, .serversLastReached,
+        .lastPlayback, .serversLastReached, .askedAgeRange,
     ]
     let perPerson = [
         Preferences.Key.browsePrefix.rawValue + "alex",

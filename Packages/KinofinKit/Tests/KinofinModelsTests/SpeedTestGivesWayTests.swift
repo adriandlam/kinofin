@@ -13,8 +13,10 @@ import Testing
     private let speed = ServerSpeed()
 
     private func open(
-        _ container: String, _ range: String = "SDR", over line: TestedLine, nightAudio: Bool = false
+        _ container: String, _ range: String = "SDR", over line: TestedLine, nightAudio: Bool = false,
+        speed: ServerSpeed? = nil
     ) async throws -> (model: TouchPlayerModel, servers: [String: JellyfinClient]) {
+        let speed = speed ?? self.speed
         line.film.withLock { $0 = (container, range) }
         let client = JellyfinClient(
             baseURL: URL(string: "https://jellyfin.invalid")!,
@@ -73,6 +75,33 @@ import Testing
         #expect(line.asked.withLock { $0 } == 1 && line.calledOff.withLock { $0 } == 0)
     }
 
+    /// The line carried far more than the film needs when it was last tested: the film plays without a test, which it
+    /// waited for, and so it does after a launch. One that steps down all the same has the next one tested. Where the
+    /// server limits what it sends, such a film is the file as it is too, tested or not.
+    @Test(arguments: [false, true]) func aFilmFarUnderTheLastReadingIsNotTested(isLimited: Bool) async throws {
+        let line = TestedLine(isLimited: isLimited)
+        let prefs = Preferences(defaults: testDefaults(suiteName: "last-reading-\(UUID())")!)
+        // Each after a launch of its own.
+        func play() async throws -> TouchPlayerModel {
+            try await open("mkv", over: line, speed: ServerSpeed(prefs: prefs)).model
+        }
+        for _ in 1...2 {
+            let model = try await play()
+            #expect(model.method == .directPlay && line.asked.withLock { $0 } == 1)
+            await model.stop()
+        }
+        let slow = try await play()
+        let engine = try #require(slow.engine as? FakeEngine)
+        engine.send(.time(700, duration: 3_000, buffered: 700))
+        for state in [EngineState.waiting(nil), .playing, .waiting(nil)] { engine.send(.state(state)) }
+        await waitUntil { slow.notice == TouchPlayerModel.lowered }
+        await slow.stop()
+        #expect(line.asked.withLock { $0 } == 1)
+        let next = try await play()
+        #expect(line.asked.withLock { $0 } == 2)
+        await next.stop()
+    }
+
     /// Night Audio is mpv's, so an MP4 goes by the test too.
     @Test func anMP4InMPVKeepsItsTest() async throws {
         let line = TestedLine(runsOn: true)
@@ -109,16 +138,24 @@ private final class TestedLine: BitrateTestTransport {
     let asked = Mutex(0)
     let calledOff = Mutex(0)
 
-    init(runsOn: Bool = false) { self.runsOn = Mutex(runsOn) }
+    /// Its server sends no film as it is over the internet.
+    let isLimited: Bool
+
+    init(runsOn: Bool = false, isLimited: Bool = false) {
+        self.runsOn = Mutex(runsOn)
+        self.isLimited = isLimited
+    }
 
     /// mpv gets the file; AVPlayer too, if it is an MP4 and the subtitle isn't on.
     func answer(mpv: Bool, subtitle: Bool = false) -> Data {
         let film = film.withLock { $0 }
+        let unplayed = subtitle ? "SubtitleCodecNotSupported" : "ContainerNotSupported"
+        let reason = isLimited ? "ContainerBitrateExceedsLimit" : unplayed
         return Data(
             #"""
-            {"MediaSources":[{"Id":"m1","Container":"\#(film.container)","Bitrate":4000000,
-            "SupportsDirectPlay":\#(mpv || film.container == "mp4" && !subtitle),
-            "TranscodingUrl":"/Videos/m1/master.m3u8?TranscodeReasons=\#(subtitle ? "SubtitleCodec" : "Container")NotSupported",
+            {"MediaSources":[{"Id":"m1","Container":"\#(film.container)","Bitrate":8000000,
+            "SupportsDirectPlay":\#(!isLimited && (mpv || film.container == "mp4" && !subtitle)),
+            "TranscodingUrl":"/Videos/m1/master.m3u8?TranscodeReasons=\#(reason)",
             "MediaStreams":[{"Type":"Video","Index":0,"Codec":"hevc","VideoRange":"\#(film.range)"},
             {"Type":"Audio","Index":1,"Codec":"aac"},
             {"Type":"Subtitle","Index":2,"Codec":"ass","IsExternal":true}]}],"PlaySessionId":"p"}

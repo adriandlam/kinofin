@@ -15,13 +15,15 @@ import Testing
         var mpv: [(media: MPVMedia, engine: FakeEngine)] = [], players = 0
         /// From the second film on, opening takes longer than anybody waits for it out of sight.
         var opensSlowly = false
-        /// What the file on a page is, as its server's list says.
-        var container = "mkv"
+        /// A film as its server lists it.
+        private let film: (_ id: String) -> BaseItem
 
         /// `converts`: the files play nowhere as they are. `mp4`: Apple's player plays them.
-        init(converts: Bool = false, mp4: Bool = false) throws {
+        init(converts: Bool = false, mp4: Bool = false, container: String = "mkv", isHDR: Bool = false) throws {
+            let film = { Stage.film($0, container: container, isHDR: isHDR) }
+            self.film = film
             let films = Dictionary(
-                uniqueKeysWithValues: try ["a", "b"].map { ("/Items/\($0)", try JSONEncoder().encode(Stage.film($0))) })
+                uniqueKeysWithValues: try ["a", "b"].map { ("/Items/\($0)", try JSONEncoder().encode(film($0))) })
             transport = FakeTransport { request in
                 let path = request.url?.path ?? ""
                 if let film = films[path] { return (200, film) }
@@ -59,10 +61,13 @@ import Testing
             }
         }
 
-        static func film(_ id: String) -> BaseItem {
+        static func film(_ id: String, container: String = "mkv", isHDR: Bool = false) -> BaseItem {
             var item = BaseItem(id: id, name: id, serverID: "s", type: "Movie")
             item.runTimeTicks = 3_000 * PlaybackClock.tick
-            item.mediaSources = [MediaSource(id: id, container: "mkv", supportsDirectPlay: true)]
+            let hdr = MediaStream(type: .video, index: 0, codec: "hevc", videoRange: "HDR", videoRangeType: "HDR10")
+            item.mediaSources = [
+                MediaSource(id: id, container: container, supportsDirectPlay: true, mediaStreams: isHDR ? [hdr] : [])
+            ]
             return item
         }
 
@@ -82,8 +87,7 @@ import Testing
 
         /// Film `id`'s page stands open, until the task is cancelled.
         func stands(_ id: String) -> Task<Void, Never> {
-            var film = Stage.film(id)
-            film.mediaSources![0].container = container
+            let film = film(id)
             let copy = PlayableCopy(serverID: "s", serverName: "Bristol", itemID: id, source: film.mediaSources![0])
             let title = MergedItem(id: id, copies: [ItemCopy(serverID: "s", item: film)])
             return Task {
@@ -95,7 +99,7 @@ import Testing
         /// Play on film `id`'s page.
         func play(_ id: String = "a", onCellular: Bool = false) async throws -> TouchPlayerModel {
             await playback.play(
-                MergedItem(id: id, copies: [ItemCopy(serverID: "s", item: Stage.film(id))]), explicit: nil,
+                MergedItem(id: id, copies: [ItemCopy(serverID: "s", item: film(id))]), explicit: nil,
                 start: .resume(nil), servers: [SignedInServer(id: "s", name: "Bristol", client: client)], down: [],
                 display: DisplayCapabilities(supportsHDR: false, maxHeight: 1080), prefs: prefs)
             let model = try #require(playback.player)
@@ -241,10 +245,10 @@ import Testing
     }
 
     /// Apple's player loads all it can get, so a page waits with it for Play. For an MP4 the server isn't even asked.
+    /// An MKV is Apple's player's only where it is HDR.
     @Test(arguments: ["mkv", "mov,mp4,m4a,3gp,3g2,mj2"])
     func aPageOpensNothingInApplesPlayer(container: String) async throws {
-        let stage = try Stage(mp4: true)
-        stage.container = container
+        let stage = try Stage(mp4: true, container: container, isHDR: container == "mkv")
         await stage.stands("a").value
         #expect(stage.asked("/PlaybackInfo", "a").isEmpty == (container != "mkv"))
         #expect(stage.players == 0 && stage.mpv.isEmpty)

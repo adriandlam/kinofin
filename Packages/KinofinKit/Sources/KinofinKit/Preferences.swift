@@ -52,6 +52,8 @@ public final class Preferences: @unchecked Sendable {
         case awayLastTarget = "awayLastTarget"
         // Servers' hosts, and whether each was last reached through a VPN (`VPNRule`).
         case hostsBehindVPN = "hostsBehindVPN"
+        // What each server's speed test last read, by network (`ServerSpeed`).
+        case testedRates = "testedRates"
 
         // Sign-ins, device identity, and remembered destinations survive a reset.
         /// Whose face is blue: the first person signed in on this Mac.
@@ -71,13 +73,15 @@ public final class Preferences: @unchecked Sendable {
         case lastPlayback = "lastPlayback"
         // When each server last answered (`ServerHealth`).
         case serversLastReached = "serversLastReached"
+        // Whether this device has answered the age range question some places' law has every app ask.
+        case askedAgeRange = "askedAgeRange"
 
         var survivesReset: Bool {
             switch self {
             case .ownerName, .activeUsers, .currentPerson, .deviceID, .seerrAddress, .seerrID, .rememberedTargets,
                 .lastRemoteDestination, .streamRates, .traktPluginCheckPrefix, .watchlistRequestsPrefix,
                 .recentSearches, .phoneKeepShows, .phoneKeepDeclined, .watchedElsewhere, .sidebarHidden,
-                .lastPlayback, .serversLastReached:
+                .lastPlayback, .serversLastReached, .askedAgeRange:
                 true
             default:
                 false
@@ -175,6 +179,16 @@ public final class Preferences: @unchecked Sendable {
         get { defaults.dictionary(forKey: Key.hostsBehindVPN.rawValue) as? [String: Bool] ?? [:] }
         set { defaults.set(newValue, forKey: Key.hostsBehindVPN.rawValue) }
     }
+
+    var testedRates: [String: Int] { defaults.dictionary(forKey: Key.testedRates.rawValue) as? [String: Int] ?? [:] }
+
+    /// nil forgets it.
+    func noteTestedRate(_ rate: Int?, for name: String) {
+        // ponytail: a phone that has seen fifty networks starts anew; drop the oldest if that is ever felt.
+        var all = testedRates.count < 50 ? testedRates : [:]
+        all[name] = rate
+        defaults.set(all, forKey: Key.testedRates.rawValue)
+    }
     public var padAllowsRemoteControl: Bool { storedBool(.padAllowsRemoteControl, Default.padAllowsRemoteControl) }
     public var padAskedRemoteControl: Bool { storedBool(.padAskedRemoteControl, Default.padAskedRemoteControl) }
 
@@ -213,8 +227,11 @@ public final class Preferences: @unchecked Sendable {
 
     /// Nobody is signed in any more: who was, what they played last, and the servers and devices they had. Settings stay.
     package func forgetPeople() {
-        let theirs: [Key] = [.ownerName, .activeUsers, .currentPerson, .lastPlayback, .watchedElsewhere,
-            .serversLastReached, .streamRates, .rememberedTargets, .lastRemoteDestination, .hostsBehindVPN]
+        let theirs: [Key] = [
+            .ownerName, .activeUsers, .currentPerson, .lastPlayback, .watchedElsewhere,
+            .serversLastReached, .streamRates, .rememberedTargets, .lastRemoteDestination, .hostsBehindVPN,
+            .testedRates,
+        ]
         for key in theirs { defaults.removeObject(forKey: key.rawValue) }
     }
 

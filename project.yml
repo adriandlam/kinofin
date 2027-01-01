@@ -159,6 +159,8 @@ targets:
       path: App-iOS/Kinofin.entitlements
       properties:
         com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)com.kinofin.Kinofin
+        # Some places' law has every app ask for an age range (`AgeRangeQuestion`).
+        com.apple.developer.declared-age-range: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.kinofin.Kinofin

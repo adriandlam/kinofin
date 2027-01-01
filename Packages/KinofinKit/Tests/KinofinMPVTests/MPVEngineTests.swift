@@ -664,7 +664,11 @@ func onlyAnMP4IsReadWithMuchRoom(file: String, mp4: Bool, bytes: Int) throws {
     defer { engine.close() }
     engine.start(at: 0)
     let options = engine.property("stream-lavf-o")?.split(separator: ",").map(String.init) ?? []
-    #expect(Set(options) == ["reconnect=1", "reconnect_streamed=1", "reconnect_delay_max=\(isLive ? 1 : 600)"])
+    #expect(
+        Set(options)
+            == Set(
+                ["reconnect=1", "reconnect_streamed=1", "reconnect_delay_max=\(isLive ? 1 : 600)"]
+                    + (isLive ? [] : ["initial_request_size=65536"])))
 }
 
 /// An untouched DVD rip or a 1080i recording showed comb lines on movement: mpv leaves frames marked interlaced as they

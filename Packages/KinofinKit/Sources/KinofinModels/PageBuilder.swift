@@ -21,6 +21,16 @@ import KinofinKit
     /// The finished downloads, by title and by show.
     var finished: Set<String> { Download.savedIDs(downloads()) }
 
+    /// Whether an episode of the show is here, to play without its servers.
+    func holds(_ show: MergedItem) -> Bool {
+        downloads().contains { download in
+            download.state == .done
+                && show.copies.contains {
+                    $0.serverID == download.manifest.serverID && $0.item.id == download.manifest.seriesID
+                }
+        }
+    }
+
     /// What was saved beside the title's downloads, else its page as it was kept, for each of its copies on a server not
     /// in `besides`: a movie's or episode's item.json, a show's from any of its episodes. Watched, position and favourite
     /// are the copy's, as the saved file has them as they were at the click, unless that knows of a later play.
@@ -134,9 +144,17 @@ public struct LoadedTitle: Sendable {
 }
 
 /// A show's next episode: `unknown` when its episodes couldn't be asked for, which is never "the show is finished".
+/// `here`: the next one on this device, no server having given any.
 public enum NextEpisode: Equatable, Sendable {
-    case episode(MergedItem), none, unknown
-    public var episode: MergedItem? { if case .episode(let episode) = self { episode } else { nil } }
+    case episode(MergedItem)
+    case here(MergedItem)
+    case none, unknown
+    public var episode: MergedItem? {
+        switch self {
+        case .episode(let episode), .here(let episode): episode
+        case .none, .unknown: nil
+        }
+    }
 }
 
 /// The requests behind a title's page and Play, on every device.
@@ -167,11 +185,12 @@ public enum PageBuilder {
         ).found
     }
 
-    /// `details`, and whether a server was still looking for the title when `enough` called it off.
+    /// `details`, and whether a server was still looking for the title when `enough` called it off. `having`: one that
+    /// plays is in already. `heard`: whether a server known to have it said anything, if only that it failed.
     private static func ask(
         _ merged: MergedItem, servers: [SignedInServer], skipping: Set<String>, searchingHeld: Bool,
-        until enough: (@Sendable (ItemCopy) -> Bool)?, saved: SavedTitles?
-    ) async -> (found: [(serverID: String, item: BaseItem)], cutShort: Bool) {
+        until enough: (@Sendable (ItemCopy) -> Bool)?, having: Bool = false, saved: SavedTitles?
+    ) async -> (found: [(serverID: String, item: BaseItem)], cutShort: Bool, heard: Bool) {
         let down = skipping
         let clients = Dictionary(servers.map { ($0.id, $0.client) }, uniquingKeysWith: { first, _ in first })
             .filter { !down.contains($0.key) }
@@ -203,11 +222,12 @@ public enum PageBuilder {
                 }
             }
         }
-        let found = await answers(to: lookups, patience: enough == nil ? nil : title.type == .series ? showPatience : patience) { copies in
+        let limit = enough == nil ? nil : title.type == .series ? showPatience : patience
+        let found = await answers(to: lookups, patience: limit, having: having) { copies in
             copies.contains { copy in copy.map { enough?($0) == true } == true }
         }
         let all = found.flatMap(\.answer).compactMap { $0 }.map { (serverID: $0.serverID, item: $0.item) }
-        return (all, found.count { $0.place >= known } < lookups.count - known)
+        return (all, found.count { $0.place >= known } < lookups.count - known, found.contains { $0.place < known })
     }
 
     /// The title whole, as one server has it; nil when it didn't come.
@@ -266,17 +286,23 @@ public enum PageBuilder {
         // episode in hand watched or begun, the others are asked again: their disks may only be waking.
         let known = forPlay && Set(shows.map(\.serverID)).count > 1 ? [] : shows
         async let early = episodesByShow(of: known, servers: servers, patience: patience)
-        var (answered, cutShort) = await ask(
-            merged, servers: servers, skipping: down, searchingHeld: searchingHeld, until: enough, saved: saved)
+        // An episode on this device plays without them: they get as long as beside one that has answered. One that was
+        // off took its ten seconds here, and three more for the episode.
+        let isHere = forPlay && isShow && saved?.holds(merged) == true
+        var (answered, cutShort, heard) = await ask(
+            merged, servers: servers, skipping: down, searchingHeld: searchingHeld, until: enough, having: isHere,
+            saved: saved)
         guard !Task.isCancelled else { return nil }
         // A show opened from an episode knows only its name: once its details say what it is, look on the other servers.
         if isShow, LibraryMerger.key(for: merged.representative) == nil,
             answered.contains(where: { LibraryMerger.key(for: $0.item) != nil }) {
             let fuller = PageRules.merged(merged, found: answered.map { ItemCopy(serverID: $0.serverID, item: $0.item) }, down: down)
-            (answered, cutShort) = await ask(
+            (answered, cutShort, heard) = await ask(
                 fuller, servers: servers, skipping: down, searchingHeld: searchingHeld, until: enough, saved: nil)
         }
-        var (byShow, episodeFailures) = await early
+        // With no word from any that has the show, nor are their lists waited for; that another doesn't have it says
+        // nothing of them. One that answers is, however long its list takes: it may know of a later episode.
+        var (byShow, episodeFailures) = isHere && !heard ? ([:], []) : await early
         guard !Task.isCancelled else { return nil }
         func addEpisodes(of late: [(serverID: String, item: BaseItem)]) async {
             let more = await episodesByShow(of: late.map { (serverID: $0.serverID, id: $0.item.id) }, servers: servers,
@@ -341,7 +367,9 @@ public enum PageBuilder {
         }
         let changes = before + pending()
         let episodes = title.episodes.map { PageRules.applying(changes, to: $0).overlaying(changes) }
-        if let next = PageRules.next(in: episodes) { return .episode(next) }
+        if let next = PageRules.next(in: episodes) {
+            return title.answering.isEmpty && title.listing.isEmpty ? .here(next) : .episode(next)
+        }
         return title.episodesFailed ? .unknown : .none
     }
 

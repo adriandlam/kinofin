@@ -413,7 +413,11 @@ package struct QualityRow: Hashable {
     package static func rows(bitrate: Int?, hdr: Bool, converts: Bool = true, current: Quality) -> [Self] {
         func under(_ bits: Int) -> Bool { bitrate.map { bits < $0 } ?? true }
         var limits = converts ? menuLimits.filter(under) : []
-        if case .limit(let bits) = current, !limits.contains(bits) { limits = (limits + [bits]).sorted(by: >) }
+        if case .limit(let bits) = current {
+            // One fitted to the line can read the same as a step, as 8.005 and 8 do: one row, and that one is checked.
+            limits.removeAll { KeepUpOffer.bitrateLabel($0) == KeepUpOffer.bitrateLabel(bits) }
+            limits = (limits + [bits]).sorted(by: >)
+        }
         return [Self(quality: .original, title: "Original")] + limits.map { bits in
             let title = KeepUpOffer.bitrateLabel(bits) + (hdr && under(bits) ? ", SDR" : "")
             return Self(quality: .limit(bits), title: title)

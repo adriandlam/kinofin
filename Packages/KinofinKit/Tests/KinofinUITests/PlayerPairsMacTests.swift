@@ -696,6 +696,31 @@ import Testing
         await model.stop()
     }
 
+    /// The app draws a picture subtitle, so it counts from its pick on. A sound on its way counted with it: when its
+    /// stream didn't come it stayed ticked over the one that plays, was remembered, and couldn't be picked again.
+    @Test(arguments: [false, true]) func aPictureSubtitleLeavesASoundOnItsWayAlone(comes: Bool) async throws {
+        var film = twoSounds
+        film.mediaStreams.append(MediaStream(type: .subtitle, index: 3, codec: "pgssub", language: "eng"))
+        let away = Locked(false)
+        let transport = GatedTransport(troubled(try serves(film)) { away.value ? (503, Data()) : nil })
+        let model = PlayerModel(
+            copy: PlayableCopy(serverID: "s1", serverName: "Server", itemID: "i1", source: film),
+            client: client(transport), start: .resume(nil), prefs: try prefs(), quality: .limit(8_000_000),
+            sleep: settling, makePlayer: noMedia, mpv: nil)
+        await model.start()
+        try #require(model.engineKind == .avPlayer && model.method == .transcode && model.audioIndex == 1)
+        transport.hold(Fixture.isPlaybackInfo)
+        model.select(audio: 2)
+        await transport.untilHeld()
+        model.select(subtitle: 3)
+        #expect(model.audioIndex == 2 && model.subtitleIndex == 3 && model.prefs.audioLanguage != "fra")
+        away.value = !comes
+        transport.open()
+        await waitUntil { comes ? model.prefs.audioLanguage == "fra" : model.notice != nil }
+        #expect(model.audioIndex == (comes ? 2 : 1) && model.subtitleIndex == 3)
+        await model.stop()
+    }
+
     /// mpv is given a film's subtitle files as it is made. Made for a quality carried over, which the server then can't
     /// make, it had none, and the ticked one never showed.
     @Test func theFilmComesBackWithItsSubtitleFiles() async throws {

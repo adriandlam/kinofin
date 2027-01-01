@@ -136,6 +136,7 @@ import UIKit
         let asked = merged.id
         var merged = merged
         var queue = queue
+        var down = down
         // A playlist or collection is a folder with no files: it plays its first unwatched entry (a show among them
         // then resolves below), then the rest, in order, as the Mac's does.
         if ItemKind.playableLists.contains(merged.representative.type) {
@@ -156,8 +157,10 @@ import UIKit
                 pending: { pendingChanges() })
             guard ticket == self.ticket, !Task.isCancelled else { return }
             // None, or not known because its servers didn't answer: either way nothing plays, and it says so.
-            guard let next = next.episode else { return await cannotPlay(merged, prefs: prefs, again: again) }
-            merged = next
+            guard let episode = next.episode else { return await cannotPlay(merged, prefs: prefs, again: again) }
+            // No server gave it: none is waited for again, for the episode.
+            if case .here = next { down.formUnion(servers.map(\.id)) }
+            merged = episode
         }
         let saved = saved(merged)
         // Tracks were picked on one copy: that one is waited for, as one picked by hand is.
@@ -174,7 +177,7 @@ import UIKit
             fetched = told
         } else {
             // From Downloads too: the file plays, from where the title was left on any device.
-            fetched = await Self.answers(within: saved.isEmpty ? nil : .seconds(3), sleep: sleep) { [merged] in
+            fetched = await Self.answers(within: saved.isEmpty ? nil : .seconds(3), sleep: sleep) { [merged, down] in
                 await PageBuilder.details(merged, servers: servers,
                     skipping: down, until: CopyRule.enough(for: merged, explicit: wanted, setting: playFrom ?? CopyRule.playFrom(prefs), down: down))
             }
@@ -447,8 +450,7 @@ import UIKit
         fit: @escaping @MainActor (CALayer) -> Void
     ) async {
         // Apple's player would load the whole film, so it opens none here (`openOutOfSight`), and its films need no asking.
-        guard !copy.source.isMP4 || TouchEngineChoice.needsMPV(
-            container: "mp4", streams: copy.source.mediaStreams, audio: nil, av1: VTCapabilities.av1) else { return }
+        guard TouchEngineChoice.isForMPV(copy.source, audio: nil) else { return }
         let until = ContinuousClock.now + .seconds(180)
         let wanted = { @MainActor [weak self] in
             guard let self, !Task.isCancelled, self.player == nil, self.preparing == nil else { return false }

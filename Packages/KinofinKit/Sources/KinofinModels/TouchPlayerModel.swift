@@ -878,8 +878,10 @@ import VideoToolbox
         let clients = [copy.serverID: client]
         let speedDeadline = ContinuousClock.now + .seconds(5)
         // A film that plays untested goes on so when it is reopened, as for a subtitle only mpv draws: a test beside it
-        // would read low, and it came lighter for nothing.
-        if canUseMPV, quality == .original, !untested || standardFailed { serverSpeed?.start(clients) }
+        // would read low, and it came lighter for nothing. Nor is one tested that the line carried twice over the last
+        // time: too heavy after all, it steps down by itself, as an MP4 does.
+        let carried = !standardFailed && serverSpeed?.carries(copy.source.bitrate, from: copy.serverID, client) == true
+        if canUseMPV, quality == .original, !untested && !carried || standardFailed { serverSpeed?.start(clients) }
         // Picked in the menu, Original is the picture as it is, whatever the server's own limit says (owner, 2026-12-06:
         // the person's choice plays), also over AirPlay and with HDR, which are AVPlayer's.
         let original = choseQuality && quality == .original
@@ -919,16 +921,18 @@ import VideoToolbox
                 route: route, limitedByServer: opened.limitedByServer, reason: opened.reason)
         }
 
-        func originalQuality(over av: Opened?, preferMPV: Bool, preferMPVForAudio: Bool = false) async throws -> Opened? {
+        func originalQuality(
+            over av: Opened?, asked: Opened? = nil, preferMPV: Bool, preferMPVForAudio: Bool = false
+        ) async throws -> Opened? {
             // Picked in the menu, it is the file whatever the test read, too. So it is where the server may not convert
             // the picture: what it sends for a slow line is the same one, and was called lighter. Not once AVPlayer
             // couldn't play it: another server that has the film then comes first, below.
-            let asItIs = choseQuality || av != nil && !standardFailed && !converts
+            let asItIs = choseQuality || carried || av != nil && !standardFailed && !converts
             var speed = serverSpeed?.rates(for: clients)[copy.serverID]
             if speed == nil, preferMPV, !asItIs {
                 speed = await serverSpeed?.rates(for: clients, waitingUntil: speedDeadline)[copy.serverID]
             }
-            let probe = av == nil ? try await ask(.mpv) : nil
+            let probe = av == nil ? try await ask(.mpv) : asked
             let source = av?.source ?? probe?.source ?? copy.source
             let limited = av?.limitedByServer ?? probe?.limitedByServer ?? false
             let bitrate = source.bitrate ?? copy.source.bitrate
@@ -1009,6 +1013,20 @@ import VideoToolbox
                     : opened.fitsLink ? Self.fitted : Self.limited
                 return .success(opened)
             }
+            // What is mpv's anyway, such as an MKV, the server is asked about for mpv alone. AVPlayer's answer came
+            // first, the same film repackaged, and was put aside: 0.43 s of an MKV's start at 200 ms (2026-12-31). Not
+            // HDR, which AVPlayer shows once it is repackaged, nor where another server may make it lighter for a slow
+            // line.
+            if canUseMPV, quality == .original, !standardFailed, !copy.isHDR, converts || nextCopy == nil,
+                TouchEngineChoice.isForMPV(copy.source, audio: audio)
+            {
+                do {
+                    let asked = try await ask(.mpv)
+                    if let mpv = try await originalQuality(over: asked, asked: asked, preferMPV: true) {
+                        return .success(mpv)
+                    }
+                } catch is OpeningError {}
+            }
             var av = try await ask(.avPlayer)
             if let cap = PlayerPolicy.conversionLimit(quality: quality, method: av.decision.method) {
                 av = try await ask(.avPlayer, cap: cap)
@@ -1023,8 +1041,9 @@ import VideoToolbox
             // Not where AVPlayer keeps the HDR: the speed test is short and can read far under the line, and the film was
             // then converted, or asked about as one that can't show its HDR. Too heavy for the line, it steps down itself.
             if canUseMPV, quality == .original, standardFailed || !preservesHDR,
-                let mpv = try? await originalQuality(over: av,
-                    preferMPV: standardFailed || mpvReason != nil || (limited && !preservesHDR), preferMPVForAudio: audioPrefersMPV)
+                let mpv = try? await originalQuality(
+                    over: av, preferMPV: standardFailed || mpvReason != nil || (limited && !preservesHDR),
+                    preferMPVForAudio: audioPrefersMPV)
             {
                 return .success(mpv)
             }
@@ -1888,6 +1907,7 @@ import VideoToolbox
             guard let self else { return }
             defer { self.stepDown = nil }
             guard !Task.isCancelled, !self.choseQuality, !self.openingStream, !self.stopped else { return }
+            self.serverSpeed?.forget(self.copy.serverID, self.client)
             await self.changeQuality(.limit(fit), automaticDrop: true)
         }
     }

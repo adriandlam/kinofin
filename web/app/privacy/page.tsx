@@ -13,11 +13,12 @@ export default function Privacy() {
     <TextPage
       title="Privacy"
       lead="Kinofin has no account, no analytics and no tracking. What you do in it stays between your devices and the services you connect."
-      aside={<p className="text-sm text-muted">Last updated 28 December 2026.</p>}
+      aside={<p className="text-sm text-muted">Last updated 1 January 2027.</p>}
     >
       <section aria-labelledby="collect-h">
         <h2 id="collect-h">What we collect</h2>
         <p>Nothing, apart from what TestFlight sends us while you test the beta (see Feedback and crash reports below) and what you write to us yourself. There is no Kinofin account, and the app sends nothing to us. The app holds no analytics, advertising or tracking code, and it never reads your device’s advertising identifier.</p>
+        <p>In some places, such as California and Texas, the law has every app ask for an age range. There, Kinofin asks your iPhone or iPad for yours once, when you first open it. It doesn’t use the answer, keep it or send it anywhere.</p>
       </section>
 
       <section aria-labelledby="goes-h">
