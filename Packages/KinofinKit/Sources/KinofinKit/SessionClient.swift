@@ -122,6 +122,15 @@ public enum SessionClient {
         let available = target.sessions.filter {
             !unreachable.contains($0.serverID) && controls(for: $0.session).contains(.play)
         }
+        // A channel has no file to choose and no place to go on from, so any player takes it by its ID.
+        if item.representative.type == .channel {
+            for destination in available {
+                guard let copy = item.copies.first(where: { $0.serverID == destination.serverID }) else { continue }
+                return RemotePlayRoute(
+                    destination: destination, play: RemotePlay(itemIDs: [copy.item.id], startPositionTicks: 0))
+            }
+            return nil
+        }
         let start = startPositionTicks ?? item.resumeTicks ?? 0
         if let explicit {
             guard let destination = available.first(where: { $0.serverID == explicit.serverID }),
@@ -212,7 +221,7 @@ public enum SessionClient {
         if session.nowPlayingItem != nil, session.playState?.isPaused == false {
             ticks += date.timeIntervalSince(arrival) * 10_000_000
         }
-        if let duration = session.nowPlayingItem?.runTimeTicks { ticks = min(ticks, Double(max(duration, 0))) }
+        if let length = session.nowPlayingItem?.length { ticks = min(ticks, Double(length)) }
         // Double rounds Int64.max upward; keep malformed server positions from trapping on conversion.
         if ticks >= Double(Int64.max) { return Int64.max }
         return Int64(max(ticks, 0))

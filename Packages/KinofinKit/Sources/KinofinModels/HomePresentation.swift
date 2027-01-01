@@ -353,6 +353,12 @@ public struct HomePresentation: Equatable, Sendable {
         serverNames = Array(Set(servers.map(\.name))).sorted().joined(separator: " and ")
         self.targets = targets
     }
+
+    /// The spotlight's titles that no copy has a Tomatometer for: Trakt, then Seerr, is asked for each. With Show Spotlight off
+    /// nothing on Home shows one, and a title's page asks for its own.
+    public func unscored(spotlight: Bool) -> [MergedItem] {
+        spotlight ? (hero ?? []).map(\.item).filter { CriticsRules.jellyfin($0) == nil } : []
+    }
 }
 
 public enum HomeWords {

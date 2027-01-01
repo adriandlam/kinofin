@@ -13,8 +13,9 @@ import SwiftUI
     init(model: TouchPlayerModel) {
         self.model = model
         surface.fills = model.fills
+        surface.isLive = model.isLive
         nowPlaying = PlayerNowPlaying(model: model)
-        model.onPlayer = { [weak surface] in surface?.attach($0) }
+        model.onPlayer = { [weak surface, weak model] in surface?.attach($0, airPlays: model?.airPlaysVideo == true) }
         model.onWarmUp = { [weak surface] in surface?.fit($0) }
         model.onNowPlayingChange = { [weak nowPlaying, weak surface] reactivate in
             nowPlaying?.update(reactivatingAudio: reactivate)
@@ -73,9 +74,11 @@ struct PhonePlayerPresenter: ViewModifier {
             .environment(\.phonePlayerCoverRequested, requestingCover || presented || dismissing)
             .onChange(of: playback.phase, initial: true) { _, _ in synchronize() }
             .onChange(of: scenePhase) { _, phase in
+                // A TV channel that is paused already. One that is paused later lets go by itself.
+                if phase == .background { session?.model.leaveSoon() }
                 guard phase == .active else { return }
                 session?.model.cameBack()
-                if hidesCoverWhenActive { hideCover() }
+                if hidesCoverWhenActive { uncover() }
             }
             .task(id: requestingCover && !presented && !dismissing) { await presentWhenReady() }
             .task(id: playback.problems) { await showProblemWhenReady() }
@@ -241,7 +244,11 @@ struct PhonePlayerPresenter: ViewModifier {
     }
 
     private func showProblemWhenReady() async {
-        guard playback.problem != nil else { return }
+        guard playback.problem != nil else {
+            // Over without a tap on the alert: something newer plays or was opened.
+            showingProblem = false
+            return
+        }
         while !Task.isCancelled, presented || hasModal {
             try? await Task.sleep(for: .milliseconds(50))
         }
@@ -311,7 +318,7 @@ struct PhonePlayerPresenter: ViewModifier {
             // Not scenePhase: this closure keeps the value from when the title opened.
             let appActive = UIApplication.shared.applicationState == .active
             hidesCoverWhenActive = active && presented && !appActive
-            if active, presented, appActive { hideCover() }
+            if active, presented, appActive { uncover() }
         }
         session.surface.onRestore = { done in
             hidesCoverWhenActive = false
@@ -339,7 +346,7 @@ struct PhonePlayerPresenter: ViewModifier {
     /// AVPlayer's picture goes in the surface's own layer; mpv brings its layer. Both are no-ops for the one showing.
     private func attachPicture(_ session: PlayerSession) {
         if let player = session.model.avPlayer {
-            session.surface.attach(player)
+            session.surface.attach(player, airPlays: session.model.airPlaysVideo)
         } else if let engine = session.model.engine {
             session.surface.attachMPV(engine, model: session.model)
         }
@@ -359,6 +366,14 @@ struct PhonePlayerPresenter: ViewModifier {
         var t = Transaction()
         t.disablesAnimations = UIDevice.current.userInterfaceIdiom == .phone
         return t
+    }
+
+    /// Picture in Picture leaves the page in view, as a close does. An episode may have ended under the player since, and
+    /// Home still had it in Continue Watching. The title's own page said Play, not Resume.
+    private func uncover() {
+        hideCover()
+        home?.titlePages.expire()
+        Task { await home?.refresh() }
     }
 
     private func hideCover() {

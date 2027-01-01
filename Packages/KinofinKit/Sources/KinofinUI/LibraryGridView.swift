@@ -218,7 +218,7 @@ struct LibraryGridView: View {
             }
             .centeredInPage(taken: Self.taken)
         } else if model.loaded, items.isEmpty {
-            let words = Self.emptyWords(model, hidden: library.visibility.hidesAll(model.all))
+            let words = Self.emptyWords(model, hidden: !model.partial && library.visibility.hidesAll(model.all))
             ContentUnavailableView(words.title, systemImage: Self.emptySymbol(model), description: words.detail.map(Text.init))
                 .centeredInPage(taken: Self.taken)
         } else {

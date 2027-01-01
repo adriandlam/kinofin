@@ -6,6 +6,9 @@ public struct NowPlayingPresentation: Equatable, Sendable {
     public let waiting: Bool
     /// Sent to a device that hasn't reported it yet: a spinner stands where Pause will.
     public let starting: Bool
+    /// A TV channel. It has no length, its place starts over with every report, and there is nothing to have watched: no
+    /// times, version or tracks.
+    public let isLive: Bool
     public let itemID: String?
     public let picture: URLRequest?
     public let chapters: [Chapter]
@@ -39,7 +42,8 @@ public struct NowPlayingPresentation: Equatable, Sendable {
         picture: URLRequest? = nil, chapters: [Chapter] = [], pill: NowPlayingPill? = nil,
         version: CaptionFacts? = nil, menuHeader: String? = nil, audioIndex: Int? = nil, subtitleIndex: Int? = nil,
         preferredLanguages: [String] = [], requestedTitle: String? = nil, waiting: Bool = false,
-        starting: Bool = false, runtime: Int64? = nil, hasEpisodes: Bool = false, watched: Bool? = nil
+        starting: Bool = false, runtime: Int64? = nil, hasEpisodes: Bool = false, watched: Bool? = nil,
+        isLive: Bool = false
     ) {
         self.waiting = waiting
         self.starting = starting
@@ -48,6 +52,8 @@ public struct NowPlayingPresentation: Equatable, Sendable {
         glyph = DestinationPresentation.glyph(for: (chip ?? target).kind)
         self.isMoving = isMoving
         let item = playing ? target.nowPlayingItem : nil
+        let live = isLive || item?.channelType != nil
+        self.isLive = live
         itemID = item?.id
         self.picture = picture
         self.chapters = chapters
@@ -60,8 +66,8 @@ public struct NowPlayingPresentation: Equatable, Sendable {
             episodeNumber = nil
             episodeName = nil
         }
-        duration = item?.runTimeTicks ?? runtime
-        self.position = position
+        duration = live ? nil : item?.runTimeTicks ?? runtime
+        self.position = live ? nil : position
         self.paused = paused
         self.playing = item != nil || (requestedTitle != nil && !waiting)
         self.hasEpisodes = self.playing && (hasEpisodes || item?.seriesName?.isEmpty == false)
@@ -69,11 +75,14 @@ public struct NowPlayingPresentation: Equatable, Sendable {
         self.controls = self.playing ? controls : []
         self.step = step
         self.issue = issue
-        self.version = version
-        self.menuHeader = menuHeader
-        tracks = NowPlayingTracks(streams: item?.mediaStreams ?? [], controls: self.controls,
+        self.version = live ? nil : version
+        self.menuHeader = live ? nil : menuHeader
+        let (streams, choices) = (item?.mediaStreams ?? [], live ? [] : self.controls)
+        tracks = NowPlayingTracks(
+            streams: streams, controls: choices,
             audioIndex: audioIndex, subtitleIndex: subtitleIndex, preferredLanguages: preferredLanguages)
-        allTracks = NowPlayingTracks(streams: item?.mediaStreams ?? [], controls: self.controls,
+        allTracks = NowPlayingTracks(
+            streams: streams, controls: choices,
             audioIndex: audioIndex, subtitleIndex: subtitleIndex, preferredLanguages: preferredLanguages, expanded: true)
         var menuItem = item
         if let watched, var current = menuItem {
@@ -108,7 +117,8 @@ public struct NowPlayingPresentation: Equatable, Sendable {
             step: 10, issue: issue, picture: picture,
             requestedTitle: Self.titleLine(
                 name: request.item.title, seriesName: request.item.representative.seriesName),
-            waiting: waiting, starting: !waiting, runtime: request.item.representative.runTimeTicks)
+            waiting: waiting, starting: !waiting, runtime: request.item.representative.runTimeTicks,
+            isLive: request.item.representative.type == .channel)
     }
 
     public static func titleLine(name: String?, seriesName: String?) -> String {
@@ -151,7 +161,7 @@ public struct NowPlayingPresentation: Equatable, Sendable {
         let known = !item.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if known, controls.contains(.displayContent) { items.append(.showOn(deviceName)) }
         if let series = item.seriesName, !series.isEmpty, controls.contains(.previousTrack) { items.append(.previousEpisode) }
-        if known { items.append(.watched(item.userData?.played == true)) }
+        if known, item.channelType == nil { items.append(.watched(item.userData?.played == true)) }
         if controls.contains(.stop) { items.append(.stop) }
         return items
     }

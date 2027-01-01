@@ -152,7 +152,7 @@ public struct RequestPagePresentation: Equatable, Sendable {
     public let directedBy: String?
     /// TMDB's cast. They aren't in the library, so a face opens nothing (the Mac's rule).
     public let cast: [RequestCast]
-    /// Once asked for: "Downloading", with "Ready in 12 min" and the bar.
+    /// Once asked for: "Downloading", with "12 min left" and how much of it is there.
     public let status: (headline: String, detail: String?, bar: Double?)?
     public let canRequest: Bool
     public let choices: [RequestChoiceRow]
@@ -177,7 +177,9 @@ public struct RequestPagePresentation: Equatable, Sendable {
             status = ("In Library", nil, nil)
         } else {
             let headline = RequestRules.statusLabel(title.status) ?? "Requested"
-            let line = RequestsRules.line(title, now: now)
+            // Short, to stand under "Downloading" with the other buttons beside it.
+            let left = title.status == .downloading ? RequestsRules.left(title, now: now).map { "\($0) left" } : nil
+            let line = left ?? RequestsRules.line(title, now: now)
             // The owner's: a sent request says "Requested" with a checkmark, without "Searching" under it.
             status = (headline, line == headline || line.isEmpty || title.status == .searching ? nil : line, RequestsRules.bar(title))
         }

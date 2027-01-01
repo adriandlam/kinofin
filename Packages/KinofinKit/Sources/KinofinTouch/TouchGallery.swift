@@ -108,7 +108,7 @@ private struct RemoteGallery: View {
             if screen == "now-playing-intro-skipped" { _position = State(initialValue: 91 * 10_000_000) }
             if screen == "now-playing-skip-intro" { _position = State(initialValue: 60 * 10_000_000) }
             if screen == "now-playing-next-episode" { _position = State(initialValue: 3_100 * 10_000_000) }
-        case "now-playing-mac":
+        case "now-playing-mac", "now-playing-channel":
             targets = Self.playbackDevices
             _destination = State(initialValue: .target(deviceID: "playing-mac"))
             _paused = State(initialValue: true)
@@ -361,6 +361,10 @@ private struct GalleryNowPlayingView: View {
         var target = target
         if galleryState == "now-playing-watched" {
             target.sessions[0].session.nowPlayingItem?.userData = UserData(played: true)
+        }
+        if galleryState == "now-playing-channel" {
+            target.sessions[0].session.nowPlayingItem = RemoteNowPlayingItem(
+                id: "news", name: "Harbour News", channelType: "TV")
         }
         let extras = ["now-playing-version", "now-playing-tracks", "now-playing-tracks-all", "now-playing-tracks-audio-only", "now-playing-menu", "episodes", "episodes-no-spoilers", "episodes-error", "now-playing-episode"].contains(galleryState ?? "")
         var controls = target.controls

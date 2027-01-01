@@ -8,6 +8,7 @@ struct HeroView: View {
     let items: [MergedItem]?
     @State private var page = 0
     @State private var hovering = false
+    @State private var inSight = true
     @State private var dwell = HeroDwell()
     /// Which way a page that was asked for came: 1 from the right (the next), -1 from the left. 0 for one reached by
     /// waiting.
@@ -32,9 +33,12 @@ struct HeroView: View {
         let items = items ?? []
         let current = items.isEmpty ? nil : items[min(page, items.count - 1)]
         // Held under the pointer, while a title plays over the window, and while the window isn't the one in use:
-        // nothing turns or ticks behind a sheet, Settings or another app. Nor, as on the iPhone, under Reduce Motion,
-        // or for VoiceOver and Switch Control, which would find another title's Play where they were.
-        let held = hovering || library.playing != nil || !appearsActive || reduceMotion || voiceOver || switchControl
+        // nothing turns or ticks behind a sheet, Settings or another app, nor scrolled away or under a title's page, where
+        // each page it came to was asked for all the same. Nor, as on the iPhone, under Reduce Motion, or for VoiceOver
+        // and Switch Control, which would find another title's Play where they were.
+        let held =
+            hovering || !inSight || !library.path.isEmpty || library.playing != nil || !appearsActive || reduceMotion
+            || voiceOver || switchControl
         ZStack(alignment: .bottomLeading) {
             if let current {
                 HeroInfo(item: current)
@@ -75,6 +79,7 @@ struct HeroView: View {
             }
         }
         .onHover { hovering = $0 }
+        .onScrollVisibilityChange(threshold: 0.01) { inSight = $0 }
         // As a tile asks for its page (`FetchedWhenPointedAt`), and for each title turned to under the pointer.
         .task(id: hovering ? current?.id : nil) {
             if hovering, let current { await library.detail(current).warmPlay(pointedAt: true) }

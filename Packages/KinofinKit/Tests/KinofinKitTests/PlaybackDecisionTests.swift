@@ -89,6 +89,26 @@ private func source(_ fixture: String) throws -> MediaSource {
     #expect(PlaybackDecision.preferredAudioIndex(french, language: "fre") == 3)
 }
 
+/// Sounds that don't say their language may be in two: the file's own default plays, not the fuller one.
+@Test(arguments: [nil, "und"]) func anUntaggedSoundIsntTakenForAnother(language: String?) {
+    let streams = [
+        MediaStream(type: "Audio", index: 1, codec: "aac", language: language, channels: 2, isDefault: true),
+        MediaStream(type: "Audio", index: 2, codec: "ac3", language: language, channels: 6),
+    ]
+    #expect(PlaybackDecision.preferredAudioIndex(streams, language: nil) == 1)
+}
+
+@Test(arguments: [nil, "eng"]) func aCommentaryMarkedAsTheDefaultIsntTheFilmsSound(language: String?) {
+    let commentary = MediaStream(
+        type: "Audio", index: 2, codec: "aac", language: language, displayTitle: "Director’s Commentary", channels: 2,
+        isDefault: true)
+    let film = MediaStream(type: "Audio", index: 1, codec: "dts", language: language, channels: 6)
+    #expect(PlaybackDecision.preferredAudioIndex([film, commentary], language: nil) == 1)
+    let french = MediaStream(type: "Audio", index: 3, codec: "dts", language: "fre", channels: 6)
+    #expect(PlaybackDecision.preferredAudioIndex([french, commentary], language: language) == 3)
+    #expect(PlaybackDecision.preferredAudioIndex([commentary], language: nil) == 2)
+}
+
 @Test func playbackRequests() async throws {
     let transport = FakeTransport { request in
         request.url?.path.hasSuffix("/PlaybackInfo") == true ? (200, Fixture.data("playbackinfo-direct.json")) : (204, Data())

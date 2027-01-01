@@ -173,10 +173,49 @@ private let television = library("TV Shows", .tvShows)
                 == .libraries)
         #expect(LibraryDestination.link(.libraries) == .libraries)
     }
+
+    @Test func itsRowStandsAfterTVShows() {
+        let group = LibraryLink.Group.catalog
+        func rows(order: [String] = [], hidden: Set<String> = []) -> [LibraryLink.Kind] {
+            group.rows(hasSeerr: true, hasTrakt: true, hasLiveTV: true, order: order, hidden: hidden)
+        }
+        #expect(!group.rows(hasSeerr: true, hasTrakt: true, hasLibraries: true).contains(.liveTV))
+        #expect(rows() == [.movies, .shows, .liveTV, .collections, .genres])
+        // An order saved before there was one names every other row.
+        #expect(rows(order: ["genres", "shows", "movies", "collections"]).last == .liveTV)
+        #expect(rows(hidden: ["liveTV"]) == [.movies, .shows, .collections, .genres])
+        #expect(LibraryDestination.link(.liveTV) == .liveTV && LibraryDestination.link(.playlists) == .playlists)
+        #expect(LibraryDestination.item(merged(clip("Harbour News", .channel))) == .liveTV)
+    }
 }
 
 /// Home asks for the libraries at each refresh and keeps them, so the page asks for nothing.
 @MainActor @Suite struct HomeLibrariesTests {
+    /// Jellyfin lists the view for who may watch, once there is a tuner. A server that is away keeps its row.
+    @Test func liveTVComesFromTheViews() async throws {
+        let folder = try scratchFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let views = Locked("livetv-views.json")
+        let bristol = server(
+            "Bristol",
+            FakeTransport { request in
+                if views.value.isEmpty { throw JellyfinError.unreachable }
+                guard request.url?.path == "/UserViews" else { return try answer([]) }
+                return (200, Fixture.data(views.value))
+            })
+        let home = HomeModel(cache: HomeCache(file: folder.appending(path: "home.json")))
+        await home.replaceServers([bristol, server("Edinburgh", libraries: [films]).0])
+        #expect(home.liveTVServers.isEmpty)
+        await home.refresh()
+        #expect(home.liveTVServers.map(\.id) == ["bristol"])
+        views.value = ""
+        await home.refresh()
+        #expect(home.failingIDs == ["bristol"] && home.liveTVServers.map(\.id) == ["bristol"])
+        views.value = "livetv-views-no-live-tv.json"
+        await home.refresh()
+        #expect(home.liveTVServers.isEmpty)
+    }
+
     @Test func homeKeepsTheLibrariesOfAServerThatIsAwayAndForgetsASignedOutOnes() async throws {
         let folder = try scratchFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

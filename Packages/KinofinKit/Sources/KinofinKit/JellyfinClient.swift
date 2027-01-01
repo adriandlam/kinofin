@@ -117,10 +117,12 @@ public struct JellyfinClient: Sendable {
 
     /// Sends and checks the status: 401 → `.unauthorized`, any other non-2xx → `.server(status:)`.
     /// `timeout`: how long this request may go without data, for one the server works on before answering.
+    /// `once`: for what must not be done twice. Throws `NotSent` in place of `.unreachable` when it never arrived.
     func exchange(
         _ method: String, _ path: String, query: [URLQueryItem] = [], body: (any Encodable & Sendable)? = nil,
-        timeout: TimeInterval? = nil
+        timeout: TimeInterval? = nil, once: Bool = false
     ) async throws -> Data {
+        let away: any Error = once ? NotSent() : JellyfinError.unreachable
         var request = try request(method, path, query: query, body: body)
         if let timeout { request.timeoutInterval = timeout }
         if onlyWiFi {
@@ -128,8 +130,13 @@ public struct JellyfinClient: Sendable {
             request.allowsExpensiveNetworkAccess = false
             request.allowsConstrainedNetworkAccess = false
         }
-        guard await isThere() else { throw JellyfinError.unreachable }
-        let (data, response) = try await timeout == nil ? transport.send(request) : transport.sendPatiently(request)
+        guard await isThere() else { throw away }
+        let (data, response) =
+            if once {
+                try await transport.sendOnce(request)
+            } else {
+                try await timeout == nil ? transport.send(request) : transport.sendPatiently(request)
+            }
         // A login proxy refuses in Jellyfin's words: what Jellyfin answers for anybody says whose no this is. A proxy's is
         // noted, and nothing more goes there (`ServerAccess.holdsBack`): a film's reports did, every ten seconds.
         if ServerAccess.isLoginPage(response), !ServerAccess.headers(at: baseURL).isEmpty,
@@ -140,7 +147,7 @@ public struct JellyfinClient: Sendable {
         switch response.statusCode {
         // Hotel Wi-Fi's sign-in page, or a proxy's: nothing reached the server, as `DownloadResponse` reads one too. Only the
         // question of what is at an address takes a page as its answer (`publicInfo`).
-        case 200 where response.mimeType?.lowercased() == "text/html": throw JellyfinError.unreachable
+        case 200 where response.mimeType?.lowercased() == "text/html": throw away
         case 200..<300: return data
         case 401: throw JellyfinError.unauthorized
         default: throw JellyfinError.server(status: response.statusCode)

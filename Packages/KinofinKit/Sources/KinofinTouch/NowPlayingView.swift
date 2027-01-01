@@ -186,16 +186,20 @@ struct NowPlayingView: View {
             // The next episode's words fade as its artwork does.
             .animation(reduceMotion ? nil : TouchMotion.easeOut(0.2), value: presentation.itemID)
 
-            PlaybackScrubber(
-                position: presentation.position, duration: presentation.duration,
-                step: presentation.step, canSeek: presentation.controls.contains(.seek), chapters: presentation.chapters,
-                seek: { command(.seek(ticks: $0)) }, heldPosition: scrubPosition, heldRate: scrubRate,
-                scrubbing: { ticks, rate in
-                    scrubPosition = ticks
-                    scrubRate = rate
-                    scrubbing(ticks)
-                })
+            if !presentation.isLive {
+                PlaybackScrubber(
+                    position: presentation.position, duration: presentation.duration,
+                    step: presentation.step, canSeek: presentation.controls.contains(.seek),
+                    chapters: presentation.chapters,
+                    seek: { command(.seek(ticks: $0)) }, heldPosition: scrubPosition, heldRate: scrubRate,
+                    scrubbing: { ticks, rate in
+                        scrubPosition = ticks
+                        scrubRate = rate
+                        scrubbing(ticks)
+                    }
+                )
                 .id(presentation.itemID)
+            }
         }
     }
 
@@ -246,7 +250,8 @@ struct NowPlayingView: View {
 
     private var picture: some View {
         // No title in the blank: it's under the picture already.
-        NowPlayingPicture(title: presentation.title, request: presentation.picture, hidesTitle: true)
+        NowPlayingPicture(
+            title: presentation.title, request: presentation.picture, hidesTitle: true, isLogo: presentation.isLive)
     }
 
     private var transport: some View {
@@ -341,17 +346,22 @@ struct NowPlayingView: View {
 }
 
 extension NowPlayingView {
-    /// A choice each: the language you'd most likely want first, then the rest, as the menu scrolls.
+    /// A choice each: the language you'd most likely want first, then the rest, as the menu scrolls. Toggles, as on a
+    /// title's page: an inline picker is a section of the menu itself, and no heading showed over it.
     fileprivate func trackSection(_ column: NowPlayingTrackColumn) -> some View {
         Section(column.title) {
-            Picker(column.title, selection: Binding(get: { column.rows.first(where: \.selected)?.id }, set: { id in
-                guard let row = column.rows.first(where: { $0.id == id }), !row.selected else { return }
-                if column.subtitle { command(.subtitle(row.index)) }
-                else if let index = row.index { command(.audio(index)) }
-            })) {
-                ForEach(column.rows) { row in Text(row.label).tag(Optional(row.id)) }
+            ForEach(column.rows) { row in
+                Toggle(row.label, isOn: Binding(get: { row.selected }, set: { _ in pick(row, in: column) }))
             }
-            .pickerStyle(.inline).labelsHidden()
+        }
+    }
+
+    private func pick(_ row: NowPlayingTrackRow, in column: NowPlayingTrackColumn) {
+        guard !row.selected else { return }
+        if column.subtitle {
+            command(.subtitle(row.index))
+        } else if let index = row.index {
+            command(.audio(index))
         }
     }
 

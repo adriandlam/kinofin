@@ -71,6 +71,24 @@ private func isWrite(_ request: URLRequest) -> Bool {
         #expect(shown() == ["Arrival"] && log.waiting.isEmpty)
     }
 
+    /// Two servers with one provider's list have the same channel IDs, and another channel's heart.
+    @Test func aChannelsHeart() async throws {
+        let folder = try scratchFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (one, other) = (logTransport(), logTransport())
+        let log = TitleStateLog(folder: folder)
+        log.replaceServers([logServer("s1", transport: one), logServer("s2", transport: other)])
+        func channel(on server: String) -> BaseItem {
+            BaseItem(id: "news", name: "Harbour News", serverID: server, type: .channel)
+        }
+        let news = MergedItem(serverID: "s1", item: channel(on: "s1"))
+        #expect(await log.change(news, .favorite(true)) == .sent)
+        #expect(one.requests.filter(isWrite).count == 1 && other.requests.isEmpty)
+        #expect(log.shown(channel(on: "s1"), server: "s1").userData?.isFavorite == true)
+        #expect(log.shown(channel(on: "s2"), server: "s2").userData?.isFavorite != true)
+        #expect(log.newFavorites.isEmpty, "the Favorites grid is of movies and shows")
+    }
+
     /// From the first mark until the app quit, every title of every list was taken apart and put together again whenever a
     /// list was read. Now only those a change is about, or a place that waits for its server, and each shows what it did.
     @Test func onlyWhatAChangeIsAboutIsMadeAnew() async throws {

@@ -19,7 +19,12 @@ public struct RemoteArtwork: View {
         Group {
             if let data = state.artwork, let image = UIImage(data: data) { Image(uiImage: image).resizable().scaledToFill() }
             // A glyph on a lighter grey: without artwork the slot (and the Dynamic Island's minimal view) still reads.
-            else { ZStack { Color(white: 0.2); Image(systemName: "film").foregroundStyle(.secondary) } }
+            else {
+                ZStack {
+                    Color(white: 0.2)
+                    Image(systemName: state.hasLength ? "film" : "tv").foregroundStyle(.secondary)
+                }
+            }
         }.clipped().clipShape(.rect(cornerRadius: 8)).accessibilityHidden(true)
     }
 }
@@ -36,18 +41,23 @@ public struct RemoteActivityCard: View {
                 }
                 Spacer(minLength: 0)
             }
-            RemoteActivityProgress(state)
-            HStack {
-                if state.paused {
-                    Text(PlaybackClock.text(state.position))
-                    Spacer()
-                    Text("−" + PlaybackClock.text(state.duration - state.position))
-                } else {
-                    Text(timerInterval: state.interval, countsDown: false)
-                    Spacer()
-                    HStack(spacing: 0) { Text("−"); Text(timerInterval: state.interval, countsDown: true).fixedSize() }
-                }
-            }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            if state.hasLength {
+                RemoteActivityProgress(state)
+                HStack {
+                    if state.paused {
+                        Text(PlaybackClock.text(state.position))
+                        Spacer()
+                        Text("−" + PlaybackClock.text(state.duration - state.position))
+                    } else {
+                        Text(timerInterval: state.interval, countsDown: false)
+                        Spacer()
+                        HStack(spacing: 0) {
+                            Text("−")
+                            Text(timerInterval: state.interval, countsDown: true).fixedSize()
+                        }
+                    }
+                }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
             RemoteActivityButtons(state)
         }.padding(16).foregroundStyle(.white).tint(.white)
     }
@@ -66,8 +76,7 @@ public struct RemoteActivityButtons: View {
     public init(_ state: AwayPlayback) { self.state = state }
     public var body: some View {
         HStack(spacing: 28) {
-            Button(intent: RemoteActionIntent(.back, deviceID: state.deviceID)) { Image(systemName: "gobackward.\(state.step)").frame(width: 44, height: 44) }
-                .disabled(!state.canSeek).accessibilityLabel(NowPlayingPresentation.stepLabel(forward: false, seconds: state.step))
+            if state.skips { skip(.back) }
             if state.paused {
                 Button(intent: RemoteActionIntent(.play, deviceID: state.deviceID)) { Image(systemName: "play.fill").frame(width: 52, height: 44) }
                     .disabled(!state.canPause).accessibilityLabel("Play")
@@ -75,9 +84,18 @@ public struct RemoteActivityButtons: View {
                 Button(intent: PauseDeviceIntent(id: state.deviceID, name: state.deviceName ?? state.detail)) { Image(systemName: "pause.fill").frame(width: 52, height: 44) }
                     .disabled(!state.canPause).accessibilityLabel("Pause")
             }
-            Button(intent: RemoteActionIntent(.forward, deviceID: state.deviceID)) { Image(systemName: "goforward.\(state.step)").frame(width: 44, height: 44) }
-                .disabled(!state.canSeek).accessibilityLabel(NowPlayingPresentation.stepLabel(forward: true, seconds: state.step))
+            if state.skips { skip(.forward) }
         }.font(.title2).buttonStyle(.plain).frame(maxWidth: .infinity)
+    }
+
+    private func skip(_ command: AwayCommand) -> some View {
+        let forward = command == .forward
+        return Button(intent: RemoteActionIntent(command, deviceID: state.deviceID)) {
+            Image(systemName: NowPlayingPresentation.stepSymbol(forward: forward, seconds: state.step))
+                .frame(width: 44, height: 44)
+        }
+        .disabled(!state.canSeek)
+        .accessibilityLabel(NowPlayingPresentation.stepLabel(forward: forward, seconds: state.step))
     }
 }
 public struct KinofinRemoteActivity: Widget {

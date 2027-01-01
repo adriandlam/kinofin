@@ -52,26 +52,7 @@ struct LibraryView: View {
         .disabled(library.playing != nil && !library.playerMinimized)
         .overlay {
             if let request = library.playing, let server = library.detailServers.first(where: { $0.id == request.copy.serverID }) {
-                let file = library.playingFile
-                let away = !library.homeModel.online || library.failingIDs.contains(request.copy.serverID)
-                PlayerView(
-                    model: PlayerModel(
-                        copy: file?.asSaved(request.copy) ?? request.copy, client: server.client, start: request.start, title: request.item.name,
-                        item: request.item, alternatives: request.copies.filter { $0 != request.copy }, saved: file,
-                        tried: request.tried, unattended: library.unattended,
-                        sleepTimer: library.sleepTimer, quality: library.quality, queue: library.queue?.map(\.representative),
-                        tracks: (request.audio, request.subtitle),
-                        scrobble: library.trakt.scrobbler(for: request.item, serverID: request.copy.serverID, userID: server.client.userID,
-                            offline: file != nil && away),
-                        reported: { [servers = library.detailServers] in
-                            await library.reportWaits(
-                                $0, item: request.item, copy: request.copy, copies: request.copies, servers: servers)
-                        },
-                        ended: { [servers = library.detailServers] in
-                            library.playbackEnded([request.copy] + request.copies, finished: $0, servers: servers)
-                        },
-                        closed: { library.noteStop(request.copy, at: $0, runtime: $1, credits: $2) })
-                ) {
+                PlayerView(model: library.player(for: request, on: server)) {
                     library.closePlayer()
                 } playNext: { episode, fromStart, unattended in
                     library.playNext(episode, after: request, fromStart: fromStart, unattended: unattended)
@@ -169,9 +150,11 @@ struct LibraryView: View {
                 }
             }
         }
-        // The lid closed mid-film: woken, the Mac would play on aloud, in whatever room it is by then.
+        // The lid closed mid-film: woken, the Mac would play on aloud, in whatever room it is by then. A channel is somebody
+        // else's to watch meanwhile.
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in
-            library.activePlayer?.setPlaying(false)
+            guard let player = library.activePlayer else { return }
+            if player.leaveChannel() == nil { player.setPlaying(false) }
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
             library.downloads.retryWaiting()
@@ -240,6 +223,7 @@ struct LibraryView: View {
         // Its model is made anew when the person changes or a server goes: the page that stayed asked for nothing.
         case .explore: ExploreView(model: library.explore).id(ObjectIdentifier(library.explore))
         case .genres: GenresView(model: library.explore)
+        case .liveTV: LiveTVView()
         case .libraries: LibrariesView()
         case .watchlist: WatchlistView()
         case .playlists: PlaylistsView()

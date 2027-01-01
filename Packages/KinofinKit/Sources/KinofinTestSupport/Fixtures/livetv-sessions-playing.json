@@ -1,0 +1,181 @@
+[
+  {
+    "PlayState": {
+      "PositionTicks": 20000000,
+      "CanSeek": false,
+      "IsPaused": false,
+      "IsMuted": false,
+      "VolumeLevel": 100,
+      "MediaSourceId": "00954dc80c776cafd70e8404b961d3fb",
+      "PlayMethod": "DirectPlay",
+      "RepeatMode": "RepeatNone",
+      "PlaybackOrder": "Default",
+      "LiveStreamId": "e2329f4997b378e64ccf8fa396deb76e_af999c25a00715699361240d4c6c7a53_00954dc80c776cafd70e8404b961d3fb"
+    },
+    "AdditionalUsers": [],
+    "Capabilities": {
+      "PlayableMediaTypes": [],
+      "SupportedCommands": [],
+      "SupportsMediaControl": false,
+      "SupportsPersistentIdentifier": true
+    },
+    "RemoteEndPoint": "127.0.0.1",
+    "PlayableMediaTypes": [],
+    "Id": "ca7f2feaa9c4fe6f148d76815ce395dd",
+    "UserId": "52262d757ae041be80826c196d3eaeaf",
+    "UserName": "Alex",
+    "Client": "Kinofin",
+    "LastActivityDate": "2026-12-31T02:53:54.493827Z",
+    "LastPlaybackCheckIn": "2026-12-31T02:53:54.493827Z",
+    "DeviceName": "Lab",
+    "NowPlayingItem": {
+      "Name": "Harbour News",
+      "ServerId": "510d1d46095543a7b72cf9245b5d3fd5",
+      "Id": "0016a5e7c2562f3ff79e8f70af5e3914",
+      "DateCreated": "2026-12-31T02:53:12.616953Z",
+      "ExternalUrls": [],
+      "EnableMediaSourceDisplay": true,
+      "ChannelId": null,
+      "Taglines": [],
+      "Genres": [],
+      "Number": "1",
+      "ChannelNumber": "1",
+      "ProviderIds": {
+        "ExternalServiceId": "Emby"
+      },
+      "IsFolder": false,
+      "ParentId": "54c4e8dbdc43511d9b3a452c48adf58a",
+      "Type": "TvChannel",
+      "Studios": [],
+      "GenreItems": [],
+      "LocalTrailerCount": 0,
+      "SpecialFeatureCount": 0,
+      "PrimaryImageAspectRatio": 2.5,
+      "MediaStreams": [
+        {
+          "Codec": "h264",
+          "ColorRange": "tv",
+          "ColorSpace": "bt709",
+          "TimeBase": "1/90000",
+          "VideoRange": "SDR",
+          "VideoRangeType": "SDR",
+          "AudioSpatialFormat": "None",
+          "DisplayTitle": "1080p H264 SDR",
+          "NalLengthSize": "0",
+          "IsInterlaced": false,
+          "BitRate": 20000000,
+          "BitDepth": 8,
+          "IsDefault": false,
+          "IsForced": false,
+          "IsHearingImpaired": false,
+          "IsOriginal": false,
+          "Height": 1080,
+          "Width": 1920,
+          "AverageFrameRate": 24,
+          "RealFrameRate": 24,
+          "ReferenceFrameRate": 24,
+          "Profile": "High",
+          "Type": "Video",
+          "AspectRatio": "16:9",
+          "Index": -1,
+          "IsExternal": false,
+          "IsTextSubtitleStream": false,
+          "SupportsExternalStream": false,
+          "PixelFormat": "yuv420p",
+          "Level": 40,
+          "IsAnamorphic": false
+        },
+        {
+          "Codec": "aac",
+          "TimeBase": "1/90000",
+          "VideoRange": "Unknown",
+          "VideoRangeType": "Unknown",
+          "AudioSpatialFormat": "None",
+          "LocalizedDefault": "Default",
+          "LocalizedExternal": "External",
+          "LocalizedLanguage": "English",
+          "LocalizedOriginal": "Original",
+          "DisplayTitle": "AAC - Stereo",
+          "IsInterlaced": false,
+          "ChannelLayout": "stereo",
+          "BitRate": 4931,
+          "Channels": 2,
+          "SampleRate": 48000,
+          "IsDefault": false,
+          "IsForced": false,
+          "IsHearingImpaired": false,
+          "IsOriginal": false,
+          "Profile": "LC",
+          "Type": "Audio",
+          "Index": -1,
+          "IsExternal": false,
+          "IsTextSubtitleStream": false,
+          "SupportsExternalStream": false
+        }
+      ],
+      "ImageTags": {
+        "Primary": "72c24d747e1488a4a865e6c80b19fbb8"
+      },
+      "BackdropImageTags": [],
+      "ImageBlurHashes": {
+        "Primary": {
+          "72c24d747e1488a4a865e6c80b19fbb8": "O23bgo~q-;RjIUIUM{ofofayayj[j[ayM{M{ayofayj[of"
+        }
+      },
+      "Chapters": [],
+      "LocationType": "Remote",
+      "MediaType": "Video",
+      "ChannelType": "TV",
+      "CurrentProgram": {
+        "Name": "Harbour News Extra: The Long Interview With Everybody Who Was at the Opening of the New Bridge",
+        "ServerId": "510d1d46095543a7b72cf9245b5d3fd5",
+        "Id": "000d53354b1836c94c966856e6e6e586",
+        "DateCreated": "2026-12-31T02:53:12.821974Z",
+        "ExternalUrls": [],
+        "EnableMediaSourceDisplay": true,
+        "ChannelId": "0016a5e7c2562f3ff79e8f70af5e3914",
+        "ChannelName": "Harbour News",
+        "Overview": "Harbour News Extra: The Long Interview With Everybody Who Was at the Opening of the New Bridge on Harbour News. An invented program for testing.",
+        "Taglines": [],
+        "Genres": [
+          "News"
+        ],
+        "RunTimeTicks": 15000000000,
+        "ChannelNumber": "1",
+        "ProviderIds": {
+          "ProgramEtag": "xmltv-sha256-v1:99096822ED5CE4D31A1F36446C6835BEF42151FB0C0149A08177B1405D810ACB"
+        },
+        "ParentId": "0016a5e7c2562f3ff79e8f70af5e3914",
+        "Type": "Program",
+        "Studios": [],
+        "GenreItems": [
+          {
+            "Name": "News",
+            "Id": "ed1edc90e96b1ecda3342a652ebf213b"
+          }
+        ],
+        "LocalTrailerCount": 0,
+        "SpecialFeatureCount": 0,
+        "ImageTags": {},
+        "BackdropImageTags": [],
+        "ImageBlurHashes": {},
+        "Chapters": [],
+        "MediaType": "Video",
+        "EndDate": "2026-12-31T02:55:00.0000000Z",
+        "ChannelPrimaryImageTag": "72c24d747e1488a4a865e6c80b19fbb8",
+        "StartDate": "2026-12-31T02:30:00.0000000Z",
+        "IsNews": true
+      }
+    },
+    "DeviceId": "kinofin-iphone",
+    "ApplicationVersion": "1.0",
+    "IsActive": true,
+    "SupportsMediaControl": false,
+    "SupportsRemoteControl": false,
+    "NowPlayingQueue": [],
+    "HasCustomDeviceName": false,
+    "ServerId": "510d1d46095543a7b72cf9245b5d3fd5",
+    "UserPrimaryImageTag": "27f02934305088747e1a9ba822640b9f",
+    "SupportedCommands": []
+  }
+]

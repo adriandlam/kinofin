@@ -1,7 +1,9 @@
 import CoreMedia
 
 public enum PictureInPicturePlayback {
-    public static func timeRange(duration: Double) -> CMTimeRange {
+    /// `live`: a TV channel. iOS then shows its own live mark and no scrubber.
+    public static func timeRange(duration: Double, live: Bool = false) -> CMTimeRange {
+        if live { return CMTimeRange(start: .negativeInfinity, duration: .positiveInfinity) }
         guard duration.isFinite, duration > 0 else { return .invalid }
         return CMTimeRange(start: .zero, duration: mediaTime(duration, duration: nil) ?? .invalid)
     }

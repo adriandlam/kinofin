@@ -12,13 +12,17 @@ extension HomePage {
     @MainActor static func spotlight(_ item: MergedItem) -> HomePage { .title(item, zoom: HomeHeroPager.zoom(item)) }
 }
 
-/// Play sent to another device: the phone itself shows nothing else straight away, so Home says where it went.
+/// Play sent to another device: until the bar at the foot has the title, the phone itself shows nothing else.
 struct PlayNotice: Equatable {
     let id = UUID()
     let text: String
     let symbol: String
-    init(device: String, kind: RemoteTarget.Kind) {
-        text = "Playing on \(device)"; symbol = DestinationPresentation.glyph(for: kind)
+    /// Where a Play went, for the bar that says so next.
+    var device: RemoteTarget.ID? = nil
+    init(device: String, id: RemoteTarget.ID? = nil, kind: RemoteTarget.Kind) {
+        text = "Playing on \(device)"
+        symbol = DestinationPresentation.glyph(for: kind)
+        self.device = id
     }
 }
 
@@ -46,12 +50,13 @@ extension Optional where Wrapped == PlayNotices {
 }
 
 extension RemoteModel {
-    /// Where a Play goes when it isn't this device (nil target: the chosen destination); nil when the mini player
-    /// already shows that device, as the notice would only repeat it.
+    /// Where a Play goes when it isn't this device (nil target: the chosen destination); nil when the bar at
+    /// the foot already names that device, as the notice would only repeat it.
     func playNotice(for target: RemoteTarget?) -> PlayNotice? {
         guard let target = target ?? destinationTarget, target.takesTitles else { return nil }
-        if hasMiniPlayer, miniPlayerTarget?.id == target.id { return nil }
-        return PlayNotice(device: DeviceSheetPresentation.name(for: target, among: targets), kind: target.kind)
+        if barDeviceID == target.id { return nil }
+        return PlayNotice(
+            device: DeviceSheetPresentation.name(for: target, among: targets), id: target.id, kind: target.kind)
     }
 }
 
@@ -61,13 +66,15 @@ struct PlayNoticeOverlay: ViewModifier {
     var shown = true
     /// A persistent notice stays until dismissed.
     var kept: PlayNotice? = nil
+    /// The notice on screen.
+    @State private var up: UUID?
     @Environment(RemoteModel.self) private var remote: RemoteModel?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
     func body(content: Content) -> some View {
         content.overlay(alignment: .bottom) {
-            if shown, let notice {
+            if shown, let notice, notice.id == up {
                 Label(notice.text, systemImage: notice.symbol)
                     .font(.subheadline.weight(.semibold)).lineLimit(1)
                     .padding()
@@ -79,10 +86,14 @@ struct PlayNoticeOverlay: ViewModifier {
                     .accessibilityAction(named: "Dismiss") { self.notice = nil }
             }
         }
-        .animation(reduceMotion ? TouchMotion.easeOut(0.2) : TouchMotion.reveal, value: notice)
+        .animation(reduceMotion ? TouchMotion.easeOut(0.2) : TouchMotion.reveal, value: [notice?.id, up])
         .task(id: shown ? notice?.id : nil) {
             guard shown, let notice else { return }
             AccessibilityNotification.Announcement(notice.text).post()
+            // The bar at the foot names the device too, with the title, and mostly at once: then nothing floats over it.
+            if notice.device != nil { try? await Task.sleep(for: .seconds(0.4)) }
+            if Task.isCancelled { return }
+            up = notice.id
             if notice == kept { return }
             // Not time-boxed under VoiceOver: it stays until dismissed, the next Play, or VoiceOver turning off.
             if voiceOver { return }
@@ -90,6 +101,9 @@ struct PlayNoticeOverlay: ViewModifier {
             if self.notice == notice { self.notice = nil }
         }
         .onChange(of: voiceOver) { _, on in if !on { notice = nil } }
+        .onChange(of: remote?.barDeviceID) { _, id in
+            if let id, id == notice?.device { notice = nil }
+        }
         // The Play it speaks of went nowhere, and the alert says so.
         .onChange(of: remote?.playIssue == nil) { _, none in if !none { notice = nil } }
     }
@@ -260,7 +274,7 @@ struct PhoneHomeView: View {
     /// so high that the edge lies over the artwork of a page at rest, as it did with the largest text.
     private var heroWordsTop: CGFloat {
         wide ? max(170, min(TouchWindowLayout.homeHeroHeight(width: contentWidth, scaledHeight: 620 * tileScale), heroCap) - 330 * tileScale)
-            : 166 + PhoneHero.lift(screenHeight > 0 ? screenHeight : PhoneHero.assumedHeight)
+            : 176 + PhoneHero.lift(screenHeight > 0 ? screenHeight : PhoneHero.assumedHeight)
     }
     @ViewBuilder private var hero: some View {
         if let items = values.hero {
@@ -466,9 +480,9 @@ private struct HomeHeroPager: View {
     @State private var wordsHeight: [DynamicTypeSize: CGFloat] = [:]
     // The title page's sizes, so the zoom between them grows the picture without moving the words.
     @ScaledMetric(relativeTo: .largeTitle) private var headingHeight: CGFloat = 96
-    // ponytail: 166, not the page's 176: measured on screen, the page's scroll content starts 10 pt higher than the
-    // pager's. Re-measure if either page's top changes (`movie` and `home` galleries, title rows must match).
-    private var contentTop: CGFloat { 166 + PhoneHero.lift(pageHeight > 0 ? pageHeight : PhoneHero.assumedHeight) }
+    // ponytail: the title page's top, written here again. Change both (`movie` and `home` galleries, title rows must
+    // match).
+    private var contentTop: CGFloat { 176 + PhoneHero.lift(pageHeight > 0 ? pageHeight : PhoneHero.assumedHeight) }
 
     /// The title page grows out of the hero its artwork opens.
     static func zoom(_ item: MergedItem) -> String { "hero/\(item.id)" }

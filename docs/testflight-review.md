@@ -41,6 +41,8 @@ If you have more time:
 - With a VPN such as Tailscale on, Wi-Fi Only downloads go on only while Kinofin runs. Leave Wi-Fi while one comes in: it
   should wait until you are back.
 - If you have an older iPhone or iPad, such as an iPhone 11, use it and say whether Kinofin keeps up.
+- If your server has live TV, open Live TV in Library and watch a channel. We have only tried it with a pretend tuner:
+  say which tuner or channel list you have, and whether the tuner is free again once you close the channel.
 - If you use Seerr, connect it in Settings and request a title.
 - Report anything that crashes, freezes or looks wrong: in TestFlight, open Kinofin and tap Send Beta Feedback.
   Playback Info (in the player's More menu) helps, and so does Settings › About Kinofin › Share Diagnostics. You can
@@ -48,8 +50,8 @@ If you have more time:
 
 Subtitles are off until you choose some. Kinofin then remembers the language.
 
-Not in this beta: the Mac app, music, live TV, Chromecast and languages other than English. Signing in to Trakt works
-for invited people only so far. A film split into two files plays only the first.
+Not in this beta: the Mac app, music, recording TV, Chromecast and languages other than English. Signing in to Trakt
+works for invited people only so far. A film split into two files plays only the first.
 
 ## Beta App Review Information
 
@@ -73,6 +75,9 @@ account. Signing in to Trakt happens on trakt.tv. Until Trakt approves Kinofin i
 please skip it. The pictures of titles in Seerr load from TMDB's image server. Downloads come only from the Jellyfin
 server you signed in to and stay in the app: it has no way to export or share them, and deleting the app deletes them.
 A Seerr request asks the owner of your own Seerr server for a title; the app fetches nothing for it.
+
+Live TV shows the channels of a tuner or channel list that the owner of the Jellyfin server has set up there. Kinofin
+brings no channels and has no place to add any. The demo server has none, so Live TV doesn't appear with it.
 
 People run their own servers, most of them at home at an address without https, so the app allows plain http and asks for
 the local network, to list the servers there while one is being added and to connect to them. The audio background mode

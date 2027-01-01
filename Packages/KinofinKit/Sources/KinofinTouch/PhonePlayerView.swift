@@ -161,12 +161,12 @@ struct PhonePlayerView: View {
     private var bars: EdgeInsets { usesPadBars && shown ? EdgeInsets(top: PadPlayerBars.top, leading: 0, bottom: PadPlayerBars.bottom, trailing: 0) : EdgeInsets() }
     private var pictureEdges: Edge.Set { usesPadBars && shown ? .horizontal : .all }
     private var showsLoading: Bool { display.showsSpinner && model.error == nil }
-    /// A stream change loading while the old one plays on, or the next title looked for, when the last frame may stand
-    /// still. Only with the controls away: over them it would take Pause's place on the phone, and a playing picture
-    /// needs a Pause that can be seen (HIG: a control you can't see).
+    /// A stream change loading while the old one plays on, a picture not back yet, or the next title looked for, when
+    /// the last frame may stand still. Only with the controls away: over them it would take Pause's place on the phone,
+    /// and a playing picture needs a Pause that can be seen (HIG: a control you can't see).
     // ponytail: the owner hasn't ruled on a spinner in Pause's place during a switch; this keeps Pause.
     private var showsSwitching: Bool {
-        !shown && (model.session.findsNext || display.isSwitching && model.error == nil)
+        !shown && (model.session.findsNext || (display.isSwitching || model.lacksPicture) && model.error == nil)
     }
 
     var body: some View {
@@ -525,6 +525,8 @@ struct PhonePlayerView: View {
             .gesture(
                 SpatialTapGesture().onEnded { tap in
                     waitingTap?.cancel()
+                    // No second tap to wait for: nothing skips.
+                    guard !model.isLive else { return controls.toggle() }
                     switch taps.tap(x: tap.location.x, width: size.width) {
                     case .controls: controls.toggle()
                     case .skip(let direction):
@@ -764,6 +766,17 @@ struct PlayerControlsOverlay: View {
         return tracksHighlighted || tracksMenuOpen
     }
 
+    /// Where a film has its timeline, a TV channel has the program's.
+    @ViewBuilder private var timeline: some View {
+        if let live = model.live {
+            PhoneLiveLine(live: live, goLive: model.goLive)
+        } else {
+            PhoneTimeline(
+                model: model, display: display, scrub: $scrub, scrubbingAt: scrubbingAt, seekStep: seekStep,
+                shown: shown, pin: { pin($0, .timeline) })
+        }
+    }
+
     var body: some View {
         Group { if usesPadBars { padBars } else { overlay } }
             .animation(reduceMotion ? nil : TouchMotion.easeOut(0.2), value: heldAt != nil)
@@ -792,9 +805,7 @@ struct PlayerControlsOverlay: View {
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("phonePlayer")).minY } action: { trackRowTop = $0 }
                 // Over the timeline's taller touch band where the two meet.
                 .zIndex(1)
-                PhoneTimeline(
-                    model: model, display: display, scrub: $scrub, scrubbingAt: scrubbingAt, seekStep: seekStep,
-                    shown: shown, pin: { pin($0, .timeline) })
+                timeline
             }
             .padding(.top, PadPlayerBars.buttonsTop)
             .padding(.bottom, 4)
@@ -816,10 +827,7 @@ struct PlayerControlsOverlay: View {
             topBar
                 .frame(height: 44).padding(.horizontal, 24).frame(height: PadPlayerBars.top, alignment: .top).background(.black)
             Spacer(minLength: 0)
-            PhoneTimeline(
-                model: model, display: display, scrub: $scrub, scrubbingAt: scrubbingAt, seekStep: seekStep,
-                shown: shown, pin: { pin($0, .timeline) }
-            )
+            timeline
                 .padding(.horizontal, 40)
                 .padding(.bottom, 8)
                 .background(alignment: .bottom) {
@@ -841,7 +849,7 @@ struct PlayerControlsOverlay: View {
     }
 
     @ViewBuilder private var trackButtons: some View {
-        tracksMenu
+        if !model.isLive { tracksMenu }
         if model.item.type == .episode {
             PlayerBarButton(symbol: "play.rectangle.on.rectangle", label: "Episodes", selected: panel == .episodes, glass: !usesPadBars) {
                 panel = panel == .episodes ? nil : .episodes
@@ -950,7 +958,9 @@ struct PlayerControlsOverlay: View {
     private var topBar: some View {
         let hidesTrailing = !usesPadBars && panel == .episodes
         return HStack(alignment: .center, spacing: 12) {
-            PlayerTitleBar(title: model.title, line: model.episodeLine, close: close)
+            PlayerTitleBar(
+                title: model.live?.title ?? model.title, line: model.live?.line.map { ("", $0) } ?? model.episodeLine,
+                close: close)
             Spacer(minLength: 12)
             GlassEffectContainer(spacing: 13) {
                 HStack(spacing: 12) { topRight }
@@ -1008,9 +1018,12 @@ struct PlayerControlsOverlay: View {
     private var moreRows: [UIMenuElement] {
         let movie = model.item.type == .movie
         let timer = model.session.sleepTimer?.choice
-        let timers = [row("Off", on: timer == nil) { model.session.setSleepTimer(nil) }] + SleepTimer.choices.map { choice in
+        let choices = SleepTimer.choices(live: model.isLive)
+        let timerOff = row("Off", on: timer == nil) { model.session.setSleepTimer(nil) }
+        let times = choices.map { choice in
             row(choice.title(movie: movie), on: choice == timer) { model.session.setSleepTimer(choice) }
         }
+        let timers = [timerOff] + times
         // A downloaded copy plays as it was saved: no Quality to pick, so none shown.
         let quality = !model.allowsQualityChange ? [] : [UIMenu(title: "Quality", image: UIImage(systemName: "4k.tv"),
             children: model.qualityRows.map { choice in
@@ -1025,7 +1038,7 @@ struct PlayerControlsOverlay: View {
         }
         let chapterMenu = chapters.isEmpty ? []
             : [UIMenu(title: "Chapters", image: UIImage(systemName: "list.bullet"), children: chapters)]
-        return [row("Play On…", symbol: "play.tv", showDevices)] + quality + chapterMenu + [
+        return (model.isLive ? [] : [row("Play On…", symbol: "play.tv", showDevices)]) + quality + chapterMenu + [
             UIMenu(title: "Sleep Timer", subtitle: model.session.sleepLabel(movie: movie), image: UIImage(systemName: "moon.zzz"), children: timers),
             row("Lock Screen", symbol: "lock", lockScreen),
             row("Playback Info", symbol: "info.circle", showPlaybackInfo),
@@ -1035,17 +1048,7 @@ struct PlayerControlsOverlay: View {
     /// `compact`: the iPad's bar, with the three closer and smaller.
     private func transport(compact: Bool) -> some View {
         HStack(spacing: compact ? 20 : 64) {
-            Button {
-                stepped += 1
-                model.seek(by: -seekStep)
-            } label: {
-                Image(systemName: Self.skipSymbol(back: true, step: Int(seekStep))).font(compact ? .title2 : .title)
-                    .frame(width: 56, height: 56).contentShape(.hoverEffect, .circle).hoverEffect(.highlight)
-            }
-            .accessibilityLabel("Back \(Int(seekStep)) seconds")
-            .accessibilityShowsLargeContentViewer {
-                Label("Back \(Int(seekStep)) seconds", systemImage: Self.skipSymbol(back: true, step: Int(seekStep)))
-            }
+            if !model.isLive { skip(back: true, compact: compact) }
             // The glyph, the haptic and the player all answer in the same frame; the glyph swaps with no animation.
             Button {
                 pressed += 1
@@ -1061,23 +1064,27 @@ struct PlayerControlsOverlay: View {
             .accessibilityShowsLargeContentViewer {
                 Label(display.showsPlaying ? "Pause" : "Play", systemImage: display.showsPlaying ? "pause.fill" : "play.fill")
             }
-            Button {
-                stepped += 1
-                model.seek(by: seekStep)
-            } label: {
-                Image(systemName: Self.skipSymbol(back: false, step: Int(seekStep))).font(compact ? .title2 : .title)
-                    .frame(width: 56, height: 56).contentShape(.hoverEffect, .circle).hoverEffect(.highlight)
-            }
-            .accessibilityLabel("Forward \(Int(seekStep)) seconds")
-            .accessibilityShowsLargeContentViewer {
-                Label("Forward \(Int(seekStep)) seconds", systemImage: Self.skipSymbol(back: false, step: Int(seekStep)))
-            }
+            if !model.isLive { skip(back: false, compact: compact) }
         }
         // Bare symbols over the picture, as the system player draws them.
         .buttonStyle(.borderless)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .foregroundStyle(.white)
         .shadow(color: .black.opacity(0.3), radius: 8)
+    }
+
+    private func skip(back: Bool, compact: Bool) -> some View {
+        let symbol = Self.skipSymbol(back: back, step: Int(seekStep))
+        let label: LocalizedStringKey = back ? "Back \(Int(seekStep)) seconds" : "Forward \(Int(seekStep)) seconds"
+        return Button {
+            stepped += 1
+            model.seek(by: back ? -seekStep : seekStep)
+        } label: {
+            Image(systemName: symbol).font(compact ? .title2 : .title)
+                .frame(width: 56, height: 56).contentShape(.hoverEffect, .circle).hoverEffect(.highlight)
+        }
+        .accessibilityLabel(label)
+        .accessibilityShowsLargeContentViewer { Label(label, systemImage: symbol) }
     }
 
     /// "gobackward.10": SF Symbols draws the steps Settings offers; any other has the plain arrow.
@@ -1101,7 +1108,10 @@ struct PlayerTitleBar: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.5)
                 if let line {
-                    Text("\(Text(line.code).foregroundStyle(.overArtworkSecondary))  \(line.name)")
+                    // A TV channel's has no code, only its name.
+                    (line.code.isEmpty
+                        ? Text(line.name)
+                        : Text("\(Text(line.code).foregroundStyle(.overArtworkSecondary))  \(line.name)"))
                         .font(.subheadline).lineLimit(1).minimumScaleFactor(0.5)
                 }
             }
@@ -1366,6 +1376,70 @@ struct PhoneTimeline: View {
         scrub = nil
         detents = ScrubDetents()
         pin(false)
+    }
+}
+
+/// A TV channel's place for the timeline, in the same room: how far the program has got with its start and end, and LIVE
+/// at the line's end, or the way back there. LIVE has the button's width, and the times their line without a guide:
+/// nothing moves as one takes the other's place.
+struct PhoneLiveLine: View {
+    let live: LivePlayback
+    let goLive: () -> Void
+    @State private var pressed = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.everyMinute) { _ in
+            let now = Date.now
+            HStack(alignment: .top, spacing: 16) {
+                VStack(spacing: 6) {
+                    ProgressCapsule(fraction: live.program?.fraction(at: now) ?? 0).frame(height: 24)
+                    HStack {
+                        Text(live.program.map { LiveWords.time($0.start) } ?? " ")
+                        Spacer()
+                        Text(live.program.map { LiveWords.time($0.end) } ?? " ")
+                    }
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(.overArtworkSecondary)
+                    .lineLimit(1).minimumScaleFactor(0.5)
+                }
+                .opacity(live.program == nil ? 0 : 1)
+                .accessibilityHidden(true)
+                ZStack(alignment: .trailing) {
+                    label.hidden()
+                    if live.isBehind {
+                        Button {
+                            pressed += 1
+                            goLive()
+                        } label: {
+                            label.glassEffect(.regular.interactive(), in: .capsule)
+                                .frame(minHeight: 44).contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityShowsLargeContentViewer { Text("Go to Live") }
+                        .transition(.opacity)
+                    } else if live.isShown {
+                        Text("LIVE").accessibilityHidden(true).transition(.opacity)
+                    }
+                }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.white)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                // On the thin line's middle, reaching over it as the timeline's touch band does.
+                .frame(height: 24)
+            }
+            .background {
+                Color.clear.accessibilityElement().accessibilityLabel(live.spoken(at: now))
+            }
+        }
+        .animation(reduceMotion ? nil : TouchMotion.easeOut(0.2), value: live.isBehind)
+        .animation(reduceMotion ? nil : TouchMotion.easeOut(0.2), value: live.isShown)
+        .animation(reduceMotion ? nil : TouchMotion.easeOut(0.2), value: live.program == nil)
+        .touchHaptic(.impact(weight: .light), trigger: pressed)
+    }
+
+    private var label: some View {
+        Text("Go to Live").lineLimit(1).fixedSize().padding(.horizontal, 12).frame(height: 32)
     }
 }
 

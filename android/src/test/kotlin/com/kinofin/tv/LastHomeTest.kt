@@ -3,6 +3,8 @@ package com.kinofin.tv
 import java.io.File
 import kotlin.io.path.createTempDirectory
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
@@ -71,5 +73,18 @@ class LastHomeTest {
         there = false
         page.load()
         assertEquals("now", page.value)
+    }
+
+    /** Under a title's page, or with Kinofin left, a list that got no answer asked again every three seconds for as long as that took. */
+    @Test fun theNextTryWaitsUntilThePageIsSeen() = runBlocking {
+        var asked = 0
+        val page = Loaded { if (++asked < 3) throw Failure.Unreachable() else "now" }
+        val seen = CompletableDeferred<Unit>()
+        val loading = async { page.insist(seen::await, pause = 1) {} }
+        delay(50)
+        assertEquals(1, asked)
+        seen.complete(Unit)
+        assertEquals("now", loading.await())
+        assertEquals(3, asked)
     }
 }

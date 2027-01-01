@@ -186,7 +186,9 @@ struct FoldedSearchProbe: UIViewRepresentable {
             let page = sequence(first: self as UIResponder, next: \.next).lazy.compactMap {
                 $0 as? UIViewController
             }.first
-            if let bar = page?.tabBarController?.tabBar { search.watch(bar) }
+            guard let tabs = page?.tabBarController else { return }
+            search.watch(tabs.tabBar)
+            TabBarOpening.watch(tabs)
         }
     }
 }

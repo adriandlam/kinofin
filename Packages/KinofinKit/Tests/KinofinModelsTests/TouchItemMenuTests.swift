@@ -34,6 +34,16 @@ import Testing
         #expect(!tile(item("BoxSet")).joined().contains(.addToPlaylist))
     }
 
+    @Test func aChannelsMenu() {
+        #expect(tile(item("TvChannel")) == [[.play], [.addFavorite]])
+        #expect(
+            tile(item("TvChannel", favorite: true), .init(watchlisted: false, download: .available))
+                == [[.play], [.removeFavorite]])
+        var away = TouchItemMenu.Facts()
+        away.away = true
+        #expect(tile(item("TvChannel"), away) == [[], [.addFavorite]])
+    }
+
     @Test func anEpisodeHasItsOwnMenuAndGoesToItsShowOnlyWhereAsked() {
         let episode = item("Episode", position: started, played: false)
         #expect(tile(episode) == [[.resume, .playFromBeginning], [.markWatched, .addFavorite, .addToPlaylist]])

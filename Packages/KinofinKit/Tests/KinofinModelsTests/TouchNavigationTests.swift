@@ -9,6 +9,19 @@ import Testing
     )
 }
 
+/// The Go menu lists Live TV where Library does, and not without it.
+@Test func touchGoMenuHasLiveTVWhereThereIsSome() {
+    func rows(_ hasLiveTV: Bool) -> [TouchNavigation.Destination] {
+        TouchNavigation.goDestinations(
+            library: LibraryLink.Group.allCases.flatMap {
+                $0.rows(hasSeerr: false, hasTrakt: false, hasLiveTV: hasLiveTV)
+            })
+    }
+    let shows = rows(true).firstIndex(of: .libraryRow(.shows))
+    #expect(rows(true).firstIndex(of: .libraryRow(.liveTV)) == shows.map { $0 + 1 })
+    #expect(rows(true).filter { $0 != .libraryRow(.liveTV) } == rows(false))
+}
+
 @Test func nowPlayingInspectorRequiresEnoughWindowWidthAndRegularLayout() {
     #expect(!TouchWindowLayout.showsNowPlayingInspector(regular: true, width: 834))
     #expect(!TouchWindowLayout.showsNowPlayingInspector(regular: true, width: 999))

@@ -209,6 +209,21 @@ private func episode(_ id: String, show: String) -> BaseItem {
     await model.stop()
 }
 
+/// Two lower qualities, one soon after the other: what the first was seen to carry doesn't count for the second.
+@MainActor @Test func aQualityPickedJustNowIsLeftAloneAtFirst() async throws {
+    let (model, engine) = try await player(try prefs())
+    engine.send(.state(.playing))
+    engine.observedBitrate = 20 * mbps
+    await model.choose(.limit(4 * mbps))
+    for _ in 0..<3 { model.noteRate() }
+    await model.choose(.limit(2 * mbps))
+    for _ in 0..<3 { model.noteRate() }
+    #expect(model.keepUp == nil, "two in a row since")
+    model.noteRate()
+    #expect(model.keepUp != nil)
+    await model.stop()
+}
+
 /// Settings' limit may be there to save data: the original isn't offered past it. The same on the phone.
 @MainActor @Test(arguments: [(10, false), (11, true)])
 func theOriginalIsOfferedBackWithinSettingsLimit(limit: Int, offered: Bool) async throws {

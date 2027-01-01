@@ -130,14 +130,18 @@ private struct PlaybackMenu: Commands {
                 Button(player?.showsPlaying == true ? "Pause" : "Play") { player?.togglePlayback() }
                     .keyboardShortcut(.space, modifiers: [])
                 Divider()
-                Button("Back \(seekSeconds) Seconds") { seek(-seekSeconds) }
-                    .keyboardShortcut(.leftArrow, modifiers: [])
-                Button("Forward \(seekSeconds) Seconds") { seek(seekSeconds) }
-                    .keyboardShortcut(.rightArrow, modifiers: [])
-                Button("Back \(big) Seconds") { seek(-big) }
-                    .keyboardShortcut(.leftArrow, modifiers: .shift)
-                Button("Forward \(big) Seconds") { seek(big) }
-                    .keyboardShortcut(.rightArrow, modifiers: .shift)
+                Group {
+                    Button("Back \(seekSeconds) Seconds") { seek(-seekSeconds) }
+                        .keyboardShortcut(.leftArrow, modifiers: [])
+                    Button("Forward \(seekSeconds) Seconds") { seek(seekSeconds) }
+                        .keyboardShortcut(.rightArrow, modifiers: [])
+                    Button("Back \(big) Seconds") { seek(-big) }
+                        .keyboardShortcut(.leftArrow, modifiers: .shift)
+                    Button("Forward \(big) Seconds") { seek(big) }
+                        .keyboardShortcut(.rightArrow, modifiers: .shift)
+                }
+                // A TV channel has nowhere to skip to, and no chapters below.
+                .disabled(player?.isLive == true)
                 Button("Previous Chapter") { player?.chapter(-1) }
                     .keyboardShortcut(.leftArrow, modifiers: [.command, .shift])
                     .disabled(player?.chapterStarts.isEmpty != false)

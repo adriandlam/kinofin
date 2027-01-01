@@ -1,4 +1,5 @@
 import Foundation
+import IOKit.pwr_mgt
 import KinofinKit
 import KinofinModels
 import Observation
@@ -244,7 +245,8 @@ import SwiftUI
         }
         // As Home has done with the list it saved: Trakt may not be there to match this one again.
         matchedTraktShelf = matchedTraktShelf?.owned(on: Set(detailServers.map(\.id)))
-        onServersChecked?()
+        for live in held { live.follow(detailServers) }
+        onSocketsChange?()
     }
     /// `session.serversRevision` as last followed.
     @ObservationIgnored private var followed = 0
@@ -324,6 +326,8 @@ import SwiftUI
         let added = AddedRows()
         /// Every server's playlists and their pages: the iPhone's own.
         let playlists = LibraryPlaylists()
+        /// The channels and what is on them: the iPhone's own too.
+        let liveTV = LiveTVModel()
         /// Seerr titles found in the library, by `SeerrTitle.id`: the pointer resting on a tile finds its title ahead, and
         /// the click opens it with nothing to wait for.
         let inLibrary = SeerrInLibrary()
@@ -360,8 +364,9 @@ import SwiftUI
         return model
     }
 
-    /// A search of this library, the iPhone's own: the toolbar's field has one and the command bar another.
-    func makeSearch() -> LibrarySearchModel {
+    /// A search of this library, the iPhone's own: the toolbar's field has one and the command bar another, which shows no
+    /// `people`.
+    func makeSearch(people: Bool = true) -> LibrarySearchModel {
         LibrarySearchModel(defaults: remembers?.defaults ?? unsaved, held: { [weak self] in self?.heldForSearch() },
             renewing: { [weak self] in self?.renewSavedLists() },
             servers: { [weak self] in (self?.detailServers ?? [], self?.failingIDs ?? []) },
@@ -372,7 +377,7 @@ import SwiftUI
                 if seerr.requestOptions == nil { Task { await self.seerr.loadRequestOptions() } }
                 return client
             }, visibility: { [weak self] in self?.visibility ?? LibraryVisibility() },
-            clips: { [weak self] in self?.homeModel.mayHaveClips($0) ?? true })
+            clips: { [weak self] in self?.homeModel.mayHaveClips($0) ?? true }, people: people)
     }
 
     /// Every movie and show the grids hold: what a genre's or a decade's grid is cut from before any server answers.
@@ -397,6 +402,8 @@ import SwiftUI
     /// Something was watched or marked here: the lists this Mac saved have it as it was. An episode is in no film's, nor a film
     /// in the shows'; nil, what waited for its server has gone, and can be either.
     private func outdateLists(_ type: ItemKind? = nil) {
+        // No grid has a channel in it.
+        if type == .channel { return }
         let spared: GridKind? = switch type {
         case .movie?: .shows
         case .series?, .season?, .episode?: .movies
@@ -503,6 +510,15 @@ import SwiftUI
     func loadPlaylists() async {
         await models.playlists.load(servers: detailServers, failing: failingIDs)
         leaveAPlaylistGone()
+    }
+
+    /// Every server's channels and what is on them.
+    var liveTV: LiveTVModel { models.liveTV }
+
+    /// A server that takes the right to watch away takes its view too: Home, asked again, has the row go.
+    func loadLiveTV(force: Bool = false) async {
+        let refused = await liveTV.load(servers: homeModel.liveTVServers, failing: failingIDs, force: force)
+        if refused { await refreshHome() }
     }
 
     /// The playlist on screen is gone (deleted in Jellyfin's web app): Home rather than an empty page.
@@ -803,7 +819,11 @@ import SwiftUI
             if let from { detail.season = PageRules.season(from) }
             detail.model.opened = from
             path.append(.item(page))
-        default: break
+        case .liveTV: go(to: .liveTV)
+        // No title leads there.
+        case .favorites, .playlists, .watchlist, .traktList, .genres, .libraries, .downloads, .discover, .requests,
+            .request:
+            break
         }
     }
 
@@ -990,7 +1010,7 @@ import SwiftUI
 
     /// After each of the player's Progress and Stopped reports: `kind` is where the session got to
     /// when the report couldn't reach `copy`'s server, which waits for it and shows at once; nil, the report landed
-    /// (or too little was watched to keep), and nothing waits. Finished, the title's other copies are marked watched.
+    /// and nothing waits. Finished, the title's other copies are marked watched.
     /// `servers`: as they were when it started. What it leaves is for the people in use then, not for whoever is now.
     func reportWaits(
         _ kind: StateChange.Kind?, item: BaseItem, copy: PlayableCopy, copies: [PlayableCopy], servers: [SignedInServer]
@@ -1014,7 +1034,7 @@ import SwiftUI
 
     /// What Play starts; the player shows while it is set.
     struct PlayRequest: Identifiable, Equatable {
-        let id = UUID()
+        var id = UUID()
         let item: BaseItem
         let copy: PlayableCopy
         let start: PlaybackStart
@@ -1036,8 +1056,12 @@ import SwiftUI
             if playing?.id != oldValue?.id {
                 playerMinimized = false
                 playingFile = playing.flatMap(file)
+                // The one that makes way ends now, not once its picture has faded out: a channel gives its tuner back
+                // before the next one asks for it, and the server hears that it stopped before the next one starts.
+                if playing != nil, let last = activePlayer { stop(last) }
                 // What couldn't play before is old news.
                 if playing != nil { for card in cards.cards where card.sharesDiagnostics { cards.dismiss(card) } }
+                dropAhead()
             }
             // A download from the server being streamed from waits until playback stops: the stream comes first.
             let streaming = playingFile == nil ? playing?.copy.serverID : nil
@@ -1087,7 +1111,7 @@ import SwiftUI
             (request.audio, request.subtitle) = picks.on(opened)
             picks.remember(for: item, on: opened, in: remembers ?? .shared)
         }
-        playing = request
+        playing = openedAhead(request) ?? request
     }
 
     /// Every copy of `merged` on every server that answers, each with its full item (media sources, people). A shelf
@@ -1166,7 +1190,45 @@ import SwiftUI
     /// The command bar while it's open.
     var commandBar: CommandBarModel?
     /// The player on screen, for the command bar's track and copy choices.
-    @ObservationIgnored weak var activePlayer: PlayerModel?
+    @ObservationIgnored weak var activePlayer: PlayerModel? {
+        didSet {
+            // The last one on this server may still be telling it that it stopped, which ends whatever plays there by
+            // then. One from another server may have been on for a moment since.
+            let before = closing + [oldValue].compactMap(\.self)
+            if let activePlayer, let last = before.last(where: { $0.copy.serverID == activePlayer.copy.serverID }) {
+                activePlayer.follow(last)
+            }
+            guard let live = activePlayer?.live else { return }
+            live.onHolds = { [weak self, unowned live] in
+                self?.held.removeAll { $0 === live }
+                if live.holds { self?.held.append(live) }
+                self?.waitForSleep()
+                self?.onSocketsChange?()
+            }
+        }
+    }
+    /// The TV channels not given back yet. Each is somebody's tuner, and outlives its player by its Close.
+    @ObservationIgnored private var held: [LivePlayback] = []
+    /// The servers one is held on, as `TouchPlayback.channelServers`.
+    var channelServers: Set<String> { Set(held.map(\.serverID)) }
+    /// Only while a channel is held: a film doesn't keep the Mac from sleeping for a moment.
+    @ObservationIgnored private var sleepHold: SleepHold?
+
+    private func waitForSleep() {
+        if held.isEmpty {
+            sleepHold = nil
+        } else if sleepHold == nil {
+            sleepHold = SleepHold { [weak self] in await self?.leaveChannels() }
+        }
+    }
+
+    /// The Mac goes to sleep: it does once this ends. Asleep before the Close was out, it left the tuner taken until it woke.
+    func leaveChannels() async {
+        activePlayer?.leaveChannel()
+        await lastReports()
+    }
+    /// The title on the Up Next card, open already and out of sight.
+    @ObservationIgnored let ahead = NextAhead()
 
     func toggleCommandBar(app: AppModel? = nil) {
         commandBar = commandBar == nil ? CommandBarModel(library: self, app: app) : nil
@@ -1201,6 +1263,14 @@ import SwiftUI
             guard ticket == playTicket else { return }
             guard let set = PageRules.playThrough(films, collection: true) else { return await cannotPlay(merged) }
             return await play(set.first, fromStart: fromStart, queue: set.rest, playFrom: playFrom)
+        }
+        // A channel has one copy, no place to go on from and nothing after it: nothing is asked before it opens.
+        if merged.representative.type == .channel, let copy = merged.copies.first {
+            let ticket = nextPlayTicket()
+            await ready(for: merged, preferring: copy.serverID)
+            guard ticket == playTicket else { return }
+            let name = accounts.names[copy.serverID] ?? ""
+            return play(copy.item, copy: .channel(copy, serverName: name), from: .exact(0), fresh: true)
         }
         let ticket = nextPlayTicket()
         let timer = sleepTimer
@@ -1336,8 +1406,9 @@ import SwiftUI
         }
     }
 
-    /// Told each time the library has the servers as `session` now has them, their addresses checked.
-    @ObservationIgnored var onServersChecked: (() -> Void)?
+    /// Told each time the library has the servers as `session` now has them, their addresses checked, and as a TV channel
+    /// is opened or given back.
+    @ObservationIgnored var onSocketsChange: (() -> Void)?
 
     /// The player closes: what it queued and timed goes with it, and the servers' new resume points are fetched once
     /// its last report has landed.
@@ -1358,11 +1429,12 @@ import SwiftUI
 
     /// Players that closed, or made way for the next title, whose server or Trakt doesn't know yet where they stopped.
     @ObservationIgnored private var closing: [PlayerModel] = []
-    var hasMoreToReport: Bool { activePlayer != nil || !closing.isEmpty }
+    var hasMoreToReport: Bool { activePlayer != nil || !closing.isEmpty || !held.isEmpty }
 
     @discardableResult func stop(_ player: PlayerModel) -> Task<Void, Never> {
+        if player === activePlayer { dropAhead() }
         closing.append(player)
-        let stopping = Task { await player.stop() }
+        let stopping = Task.immediate { await player.stop() }
         Task {
             await stopping.value
             await trakt.lastScrobble?.value
@@ -1373,14 +1445,28 @@ import SwiftUI
 
     /// Quitting while a title plays, or just after it closed: the player closes, and the app stays until its server and
     /// Trakt know where it stopped. Not for longer than `limit`: a server that went away doesn't hold up ⌘Q.
-    func finishPlaying(within limit: Duration = .seconds(2)) async {
+    func finishPlaying(within limit: Duration? = nil) async {
         if let activePlayer { stop(activePlayer) }
-        let players = closing
+        await lastReports(within: limit)
+    }
+
+    /// As `finishPlaying`, with what plays now left alone.
+    func lastReports(within limit: Duration? = nil) async {
+        let (players, channels) = (closing, held)
         _ = await Task {
             for player in players { await player.stop() }
+            for channel in channels { await channel.closing?.value }
             await trakt.lastScrobble?.value
-        }.value(within: limit)
+        }.value(within: limit ?? reportPatience)
     }
+
+    /// A channel's first opening takes 3 to 6 seconds, and only its answer says what to close. A server that is away gives
+    /// none.
+    var reportPatience: Duration {
+        held.allSatisfy { failingIDs.contains($0.serverID) } ? .seconds(2) : channelPatience
+    }
+    /// Real time, which a whole test suite running at once can use up: tests give more.
+    @ObservationIgnored var channelPatience: Duration = .seconds(10)
 
     /// A kinofin:// link: its title's page, or the title playing from where it was left.
     func follow(_ link: KinofinLink, trusted: Bool = false) async {
@@ -1500,7 +1586,7 @@ import SwiftUI
     /// Shuffle plays each from its beginning; a playlist resumes where each was left.
     @ObservationIgnored var queueFromStart = false
     /// The server whose own library it was started in: what follows it plays from there too.
-    @ObservationIgnored private var playsFrom: String?
+    @ObservationIgnored private(set) var playsFrom: String?
 
     /// A collection's titles, whatever its grid's filter.
     private func collectionTitles(_ collection: MergedItem) async -> [MergedItem] {
@@ -1633,6 +1719,7 @@ import SwiftUI
 
     private func libraryKinds(in group: LibraryLink.Group) -> [LibraryLink.Kind] {
         group.rows(hasSeerr: false, hasTrakt: trakt.signedIn, hasLibraries: libraries.isOffered,
+            hasLiveTV: !homeModel.liveTVServers.isEmpty,
             order: browse.sidebarOrder, hidden: browse.hiddenSidebarRows)
     }
 
@@ -1781,6 +1868,7 @@ import SwiftUI
                 await trakt.refresh()
                 await seerr.learn(matchedTraktShelf ?? [])
             case .playlists: await loadPlaylists()
+            case .liveTV: await loadLiveTV(force: true)
             case .playlist(let key): await playlist(key)?.load(servers: detailServers)
             case .downloads: break
             }
@@ -1818,11 +1906,12 @@ final class ServerDirectory: Sendable {
 /// The fixed sidebar destinations, plus a shortcut to a specific playlist.
 enum SidebarItem: Hashable, CaseIterable {
     case home, explore, movies, shows, collections, genres, libraries, watchlist, favorites, playlists, downloads
+    case liveTV
     case playlist(String)
 
     static let allCases: [SidebarItem] = [
-        .home, .explore, .movies, .shows, .collections, .genres, .libraries, .watchlist, .favorites, .playlists,
-        .downloads,
+        .home, .explore, .movies, .shows, .liveTV, .collections, .genres, .libraries, .watchlist, .favorites,
+        .playlists, .downloads,
     ]
 
     init?(_ kind: LibraryLink.Kind) {
@@ -1857,6 +1946,7 @@ enum SidebarItem: Hashable, CaseIterable {
         case .explore: "explore"
         case .movies: "movies"
         case .shows: "shows"
+        case .liveTV: "liveTV"
         case .collections: "collections"
         case .genres: "genres"
         case .libraries: "libraries"
@@ -1865,6 +1955,49 @@ enum SidebarItem: Hashable, CaseIterable {
         case .playlists: "playlists"
         case .downloads: "downloads"
         case .playlist(let key): "playlist:\(key)"
+        }
+    }
+}
+
+/// Holds the Mac's sleep until `finish` has ended; the system waits 30 seconds at most. The workspace's own notice holds
+/// it only until its observers return, and a Close needs the server's answers.
+@MainActor final class SleepHold {
+    private let finish: @MainActor () async -> Void
+    private var connection: io_connect_t = 0
+    private var port: IONotificationPortRef?
+    private var notifier: io_object_t = 0
+
+    init(finish: @escaping @MainActor () async -> Void) {
+        self.finish = finish
+        connection = IORegisterForSystemPower(
+            Unmanaged.passUnretained(self).toOpaque(), &port,
+            { context, _, message, change in
+                guard let context else { return }
+                let hold = Unmanaged<SleepHold>.fromOpaque(context).takeUnretainedValue()
+                let change = Int(bitPattern: change)
+                MainActor.assumeIsolated { hold.hear(message, change) }
+            }, &notifier)
+        if let port { IONotificationPortSetDispatchQueue(port, .main) }
+    }
+
+    isolated deinit {
+        IODeregisterForSystemPower(&notifier)
+        IOServiceClose(connection)
+        if let port { IONotificationPortDestroy(port) }
+    }
+
+    /// Each of the two waits for its answer. Their names are C macros that Swift doesn't have.
+    private func hear(_ message: UInt32, _ change: Int) {
+        switch message {
+        // kIOMessageCanSystemSleep: left alone for a while. It may.
+        case 0xE000_0270: IOAllowPowerChange(connection, change)
+        // kIOMessageSystemWillSleep.
+        case 0xE000_0280:
+            Task {
+                await finish()
+                IOAllowPowerChange(connection, change)
+            }
+        default: break
         }
     }
 }

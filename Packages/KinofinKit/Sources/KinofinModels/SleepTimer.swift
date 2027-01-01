@@ -16,6 +16,8 @@ public struct SleepTimer: Equatable, Sendable {
     }
 
     public static let choices: [Choice] = [15, 30, 45, 60, 90].map(Choice.minutes) + [.endOfTitle]
+    /// A TV channel has no end. Nor does its player take over a film's timer that waits for one.
+    public static func choices(live: Bool) -> [Choice] { live ? choices.filter { $0 != .endOfTitle } : choices }
     /// The sound fades out over the last seconds, so a sleeper isn't woken by it stopping.
     public static let fade: Double = 10
 

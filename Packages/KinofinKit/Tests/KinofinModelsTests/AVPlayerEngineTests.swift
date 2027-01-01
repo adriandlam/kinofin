@@ -31,6 +31,47 @@ import Testing
     engine.close()
 }
 
+/// AirPlay's next stream comes in the player that is there, and lands as the one before it did, on the Mac too.
+@MainActor @Test(arguments: [false, true]) func theNextStreamInTheSamePlayerLands(touch: Bool) async throws {
+    let file = try fixtureFile("subtitles.mp4")
+    var rules = touch ? AVPlayerEngine.Rules.touch : .mac
+    rules.keepsPlayer = true
+    let engine = AVPlayerEngine(player: AVPlayer(url: file), subtitles: TextSubtitles(), rules: rules)
+    var landings = 0
+    engine.onEvent = { if $0 == .landed { landings += 1 } }
+    engine.start(at: 30)
+    await waitUntil { landings == 1 }
+    let here = engine.player
+    await engine.replace(with: file, at: 90)
+    #expect(engine.currentTime == nil && engine.player === here)
+    await waitUntil { landings == 2 }
+    #expect(abs((engine.currentTime ?? 0) - 90) < 0.5)
+    engine.close()
+}
+
+/// AirPlay's list opened while another quality still loads beside the film: what comes into the player the list is for
+/// stays there. The stream asked for before it took over, and was then ended as one that nobody wants.
+@MainActor @Test func aStreamLoadingBesideGivesWayToOneInTheSamePlayer() async throws {
+    let file = try fixtureFile("subtitles.mp4")
+    let never = PlaylistAsset(subtitles: [("English - SRT", "en")])
+    var made = 0
+    let engine = AVPlayerEngine(
+        player: AVPlayer(url: file), subtitles: TextSubtitles(),
+        make: { _ in
+            made += 1
+            return AVPlayer(playerItem: never.item())
+        })
+    engine.start(at: 30)
+    let here = engine.player
+    let loading = Task { await engine.replace(with: file, at: 30) }
+    await waitUntil { made == 1 }
+    engine.rules.keepsPlayer = true
+    await engine.replace(with: file, at: 90)
+    await loading.value
+    #expect(engine.player === here)
+    engine.close()
+}
+
 /// A stream that failed has no say in where the next one opens on the Mac: its clock stands where it broke, and a seek
 /// made since went nowhere. One made while the next one loads is where that opens, also after one that hasn't come yet:
 /// on a slow line a lighter stream takes over from it.
@@ -117,6 +158,61 @@ import Testing
     scratch.playedAtOnce = false
     engine.play()
     #expect(!scratch.playedAtOnce)
+    engine.close()
+}
+
+/// The next stream is sent after the old one once, to where some of it has come: 4 s for one that plays on, a picture for
+/// one that ran out of film. Sent sooner, AVPlayer began it anew 15 s before, and a converting server with it. Only when
+/// the old one was sought away does it load from there, not when that has just played past what had come.
+@MainActor
+@Test(arguments: [
+    (32.0, true, 36.5, [30.0]), (34, false, 34.2, [30]), (36, true, 40.5, [30]), (90, true, 95, [30, 90]),
+])
+func theNextStreamIsSentToWhatHasCome(place: Double, plays: Bool, through: Double, loads: [Double]) async throws {
+    let item = Loading(url: try fixtureFile("subtitles.mp4"))
+    let next = Sought(playerItem: item)
+    // Loaded from where the film was, which has gone on by the time that has opened.
+    let film = Locked(30.0)
+    let here: @MainActor () -> Double = {
+        defer { film.value = place }
+        return film.value
+    }
+    let loading = Task { await AVPlayerEngine.preroll(next, at: here, plays: { plays }, while: { true }) }
+    await waitUntil { item.status == .readyToPlay && next.loads == loads }
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(next.places.isEmpty)
+    item.come = 30...through
+    #expect(await loading.value === next && next.places == [place] && next.loads == loads)
+}
+
+/// So does the Mac's, whose engine takes it on itself. A paused one has nothing to wait for.
+@MainActor @Test func theMacsNextStreamStaysAheadOfOneThatPlays() async throws {
+    let file = try fixtureFile("subtitles.mp4")
+    var next = Sought()
+    let engine = AVPlayerEngine(player: AVPlayer(url: file), subtitles: TextSubtitles(), make: { _ in next })
+    engine.muted = true
+    var events: [EngineEvent] = []
+    engine.onEvent = { events.append($0) }
+    engine.start(at: 30)
+    await waitUntil { events.contains(.landed) }
+    let short = Loading(url: file)
+    short.come = 0...1
+    next = Sought(playerItem: short)
+    let began = ContinuousClock.now
+    await engine.replace(with: file, at: 30)
+    #expect(engine.player === next && next.places.count == 1 && ContinuousClock.now - began < .seconds(10))
+
+    engine.play()
+    await waitUntil { events.contains(.state(.playing)) }
+    let item = Loading(url: file)
+    next = Sought(playerItem: item)
+    let loading = Task { await engine.replace(with: file, at: 30) }
+    await waitUntil { item.status == .readyToPlay }
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(engine.player !== next && next.places.isEmpty)
+    item.come = 30...90
+    await loading.value
+    #expect(engine.player === next && next.places.count == 1)
     engine.close()
 }
 
@@ -280,6 +376,24 @@ import Testing
     engine.close()
 }
 
+/// Off where nothing is on is no pick: AVPlayer began a converted stream anew for it, just after it had taken over.
+@MainActor @Test func offWhereNothingIsOnPicksNothing() async throws {
+    let item = Picked(asset: AVURLAsset(url: try fixtureFile("subtitles.mp4")), automaticallyLoadedAssetKeys: nil)
+    let engine = AVPlayerEngine(player: AVPlayer(playerItem: item), subtitles: TextSubtitles())
+    let group = try #require(try await item.asset.loadMediaSelectionGroup(for: .legible))
+    await waitUntil { item.status == .readyToPlay }
+    item.select(nil, in: group)
+    item.picks = 0
+    let streams = [1, 2].map { MediaStream(type: "Subtitle", index: $0, codec: "mov_text") }
+    var picks: [Int] = []
+    for index in [nil, 1, nil, nil] {
+        #expect(await engine.selectInPlace(audio: nil, subtitle: index, streams: streams, changed: [.subtitle]))
+        picks.append(item.picks)
+    }
+    #expect(picks == [0, 1, 2, 2])
+    engine.close()
+}
+
 /// Off picked, or the title closed, while the server is still taking the subtitles out: they don't come on after that.
 @MainActor @Test(arguments: [false, true]) func aLaterPickOrAnEndIsNotOvertakenByLateSubtitles(closes: Bool) async throws {
     let item = AVPlayerItem(url: try fixtureFile("subtitles.mp4"))
@@ -355,9 +469,31 @@ func aTrackPickedInAFilmFromAServerIsReadFromWhereItIs(served: Bool) async throw
     engine.close()
 }
 
-/// Notes where it was sought, and how far before that it may land.
+/// Counts the tracks it is told to show, None too.
+private final class Picked: AVPlayerItem {
+    var picks = 0
+    override func select(_ option: AVMediaSelectionOption?, in group: AVMediaSelectionGroup) {
+        picks += 1
+        super.select(option, in: group)
+    }
+}
+
+/// Says how much of it has come, whatever has.
+private final class Loading: AVPlayerItem {
+    var come = 30.0...33
+    override var loadedTimeRanges: [NSValue] {
+        let ends = [come.lowerBound, come.upperBound].map { CMTime(seconds: $0, preferredTimescale: 600) }
+        return [NSValue(timeRange: CMTimeRange(start: ends[0], end: ends[1]))]
+    }
+}
+
+/// Notes where it was sought, and how far before that it may land; and where it was to load, without waiting for that.
 private final class Sought: AVPlayer {
-    var places: [Double] = [], before: [Double] = []
+    var places: [Double] = [], before: [Double] = [], loads: [Double] = []
+    override func seek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime) {
+        loads.append(time.seconds)
+        super.seek(to: time, toleranceBefore: toleranceBefore, toleranceAfter: toleranceAfter)
+    }
     override func seek(
         to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime,
         completionHandler: @escaping @Sendable (Bool) -> Void

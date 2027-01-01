@@ -13,6 +13,11 @@ import Testing
         #expect(PictureInPicturePlayback.mediaTime(.nan, duration: 100) == nil)
     }
 
+    @Test func noEnd() {
+        let range = PictureInPicturePlayback.timeRange(duration: 0, live: true)
+        #expect(range.start == .negativeInfinity && range.duration == .positiveInfinity)
+    }
+
     @Test func preservesAspectAndCapsBothAxes() throws {
         let landscape = try #require(PictureInPicturePlayback.frameSize(width: 3840, height: 2160))
         let portrait = try #require(PictureInPicturePlayback.frameSize(width: 1080, height: 1920))

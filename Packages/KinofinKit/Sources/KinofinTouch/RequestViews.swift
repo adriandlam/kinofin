@@ -422,7 +422,7 @@ struct RequestPageView: View {
         GeometryReader { geometry in
             // The title's top, level with a title page's: on the phone a share of the page's height down (`PhoneHero`),
             // known before the first frame is drawn.
-            let lift = PadLayout.wide(width) ? 0 : PhoneHero.lift(geometry.size.height)
+            let lift = PadLayout.wide(width) ? 0 : PhoneHero.lift(geometry.screenHeight)
             let titleTop = PadLayout.wide(width) ? 225 : 231 + lift
             ScrollView {
                 VStack(alignment: .leading) {
@@ -511,13 +511,17 @@ struct RequestPageView: View {
     }
 
     private var buttons: some View {
-        TitleActionRow(adaptsLastSecondary: showsTrailerSlot) {
+        TitleActionRow(adaptsLastSecondary: showsTrailerSlot, primaryShrinks: values.status != nil) {
             ZStack {
                 if let status = values.status {
                     // A status, not an action: dimmed to the secondary label colour, so it does not read as a second live
                     // button beside Trailer (the owner's). Set on the label: the button role's own colour overrides
-                    // what `.disabled` would dim.
-                    Button {} label: { actionCaption.foregroundStyle(.secondary) }
+                    // what `.disabled` would dim. A white of its own: glass dims words in the secondary colour once
+                    // more, to 3.7:1 (iOS 27.2).
+                    Button {
+                    } label: {
+                        actionCaption.foregroundStyle(.overArtworkSecondary)
+                    }
                         .secondaryButton(floating: true)
                         .allowsHitTesting(false)
                         .accessibilityLabel(status.headline)
@@ -651,19 +655,23 @@ struct RequestPageView: View {
     private var actionCaption: some View {
         let status = values.status
         return HStack(spacing: 6) {
-            Image(systemName: statusSymbol)
-                .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
-            // One line in every state, the bar under it adding no height: the row keeps Request's height, so nothing
-            // below moves when a request turns into a download.
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if let bar = status?.bar {
+                // As a download to this iPhone has it. A bar under the words hung low in the button.
+                DownloadProgressRing(progress: max(0.04, bar)).frame(width: statusRing, height: statusRing)
+            } else {
+                Image(systemName: statusSymbol)
+                    .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
+            }
+            // The second part under the first: beside it, the button had the row to itself and the others went under it
+            // (owner, 2026-12-31).
+            VStack(alignment: .leading, spacing: 0) {
                 // A status alone matches Trailer, its glass neighbour; the smaller size only makes room for a second part.
                 Text(status?.headline ?? "Request")
                     .font(status == nil ? .body.weight(.semibold) : status?.detail == nil ? .body : .subheadline.weight(.semibold))
-                if let detail = status?.detail { Text(detail).font(.subheadline).foregroundStyle(.secondary) }
+                if let detail = status?.detail { Text(detail).font(.caption).monospacedDigit() }
             }
-            .overlay(alignment: .bottom) {
-                if let bar = status?.bar { ProgressView(value: bar).offset(y: 8) }
-            }
+            // Two lines in the height of Request's one, so nothing below moves when a request turns into a download.
+            .padding(.vertical, status?.detail == nil ? 0 : -6)
         }
         .lineLimit(1)
         .minimumScaleFactor(0.75)
@@ -672,12 +680,12 @@ struct RequestPageView: View {
     }
 
     @ScaledMetric(relativeTo: .body) private var actionMinWidth: CGFloat = 120
+    @ScaledMetric(relativeTo: .body) private var statusRing: CGFloat = 20
 
     private var statusSymbol: String {
         guard values.status != nil else { return "plus" }
         switch values.title.status {
         case .needsApproval, .comingSoon: return "clock"
-        case .downloading: return "arrow.down"
         case .declined: return "xmark"
         default: return "checkmark"
         }

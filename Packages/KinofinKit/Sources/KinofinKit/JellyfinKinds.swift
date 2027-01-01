@@ -20,6 +20,8 @@ public struct ItemKind: RawRepresentable, Codable, Hashable, Sendable, Expressib
     public static let collectionFolder: Self = "CollectionFolder"
     /// Libraries of one kind that someone has their server show as one.
     public static let userView: Self = "UserView"
+    /// Live TV. In none of the sets below: resuming, downloads and watched marks hang on `playable`.
+    public static let channel: Self = "TvChannel"
 
     public static let moviesAndSeries: [Self] = [.movie, .series]
     public static let titlesAndEpisodes: [Self] = [.movie, .series, .episode]
@@ -56,6 +58,8 @@ public struct CollectionKind: RawRepresentable, Codable, Hashable, Sendable, Exp
     public static let music: Self = "music"
     public static let books: Self = "books"
     public static let photos: Self = "photos"
+    /// Listed only for someone who may watch live TV, on a server with a tuner.
+    public static let liveTV: Self = "livetv"
 }
 
 public struct StreamKind: RawRepresentable, Codable, Hashable, Sendable, ExpressibleByStringLiteral {

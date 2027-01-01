@@ -130,6 +130,23 @@ import Testing
         #expect(store.scan().map(\.manifest) == mac.downloads.map(\.manifest))
     }
 
+    /// Alex let it use his hotspot. Robin, who resumes it, didn't.
+    @Test func downloadNowIsHisWhoPressedIt() async throws {
+        let mac = mac()
+        mac.streamingServer = "bristol"
+        mac.add(manifests("e1", keeper: "alex"))
+        mac.downloadNow("bristol/e1")
+        #expect(mac.downloads[0].manifest.anyNetwork == true)
+        switchUser(to: "robin", on: mac)
+        mac.pause("bristol/e1")
+        mac.resume("bristol/e1")
+        #expect(mac.downloads[0].manifest.anyNetwork == nil)
+        #expect(store.manifest(serverID: "bristol", itemID: "e1")?.anyNetwork == nil)
+        switchUser(to: "alex", on: mac)
+        mac.downloadNow("bristol/e1")
+        #expect(store.manifest(serverID: "bristol", itemID: "e1")?.anyNetwork == true)
+    }
+
     /// Resume All asks for no one of them: Alex's stay Alex's, and wait for him.
     @Test func resumeAllLeavesThemAsTheyAre() async {
         let mac = mac()

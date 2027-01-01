@@ -65,7 +65,12 @@ import VideoToolbox
     public private(set) var time: Double = 0 { didSet { extras.follow(time) } }
     public private(set) var duration: Double
     public private(set) var buffered: Double = 0
-    public private(set) var isPlaying = false { didSet { session.paused = !isPlaying } }
+    public private(set) var isPlaying = false {
+        didSet {
+            session.paused = !isPlaying
+            if let live { notePlaying(live) }
+        }
+    }
     public private(set) var isBuffering = true
     /// The spinner over the picture, by `PlayerSpinner`: not for the moment AVPlayer waits on every resume.
     public private(set) var showsSpinner = true
@@ -74,6 +79,10 @@ import VideoToolbox
     /// whole wait; without this nothing said the pick was heard. Kept apart from `isBuffering`, which would stop the
     /// new stream loading beside the old one and count as a stall.
     public private(set) var isSwitching = false
+    /// Back in the app, the sound plays and the picture still isn't there: a channel's takes up to ten seconds, first
+    /// an old one, then black. Said once it lasts, and no wait either. Paused, a channel has none until it plays on.
+    public var lacksPicture: Bool { pictureIsLate && showsPlaying }
+    private var pictureIsLate = false
     /// What the last press asked for, shown at once until AVPlayer's own status agrees (or doesn't come).
     public private(set) var intendsToPlay: Bool?
     /// Play/pause as every control draws it: the press's answer first, then the player's. Until a stream lands the
@@ -91,6 +100,10 @@ import VideoToolbox
             !isBuffering && (isPlaying || !playsOn) ? true : nil
         } ?? false
     }
+    /// A TV channel's: what is on, how far behind the broadcast it is, and its place at the server. nil for every other
+    /// title.
+    package let live: LivePlayback?
+    public var isLive: Bool { live != nil }
     /// Chapters, scene thumbnails and picture subtitles, as they come in.
     package let extras: PlayerExtras
     public var chapters: [(start: Double, name: String)] { extras.chapters }
@@ -145,6 +158,7 @@ import VideoToolbox
     public func offersPictureInPicture(supported: Bool) -> Bool { supported && !keepsHDRInMPV }
 
     @discardableResult public func skipInPictureInPicture(by interval: CMTime) -> Bool {
+        guard !isLive else { return false }
         guard playsInMPV, !stopped, let offset = PictureInPicturePlayback.skipOffset(interval, step: prefs.seekStep),
             PlaybackClock.seekTarget(time + offset, duration: duration) != time else { return false }
         seek(by: offset)
@@ -178,6 +192,7 @@ import VideoToolbox
     @ObservationIgnored private var choseQuality = false
     @ObservationIgnored private var speedBeforeHold: Float = 1
     @ObservationIgnored private var spinnerDelay: Task<Void, Never>?
+    @ObservationIgnored private var pictureWait: Task<Void, Never>?
     @ObservationIgnored private var intentEnd: Task<Void, Never>?
     public private(set) var speed: Float = 1
 
@@ -185,12 +200,16 @@ import VideoToolbox
         copy: PlayableCopy, item: BaseItem, client: JellyfinClient, start: PlaybackStart, prefs: Preferences = .shared,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         makePlayer: @escaping @MainActor (URL) -> AVPlayer = { AVPlayer.opening($0) },
-        makeMPV: (@MainActor (MPVMedia) -> any PlaybackEngine)? = Engines.mpv, deviceIdiom: DeviceIdiom? = nil
+        makeMPV: (@MainActor (MPVMedia) -> any PlaybackEngine)? = Engines.mpv, deviceIdiom: DeviceIdiom? = nil,
+        now: @escaping () -> Date = { .now }
     ) {
         (self.copy, self.item, self.client, self.startPosition, self.prefs) = (copy, item, client, start, prefs)
         (self.sleep, self.makePlayer, self.makeMPV) = (sleep, makePlayer, makeMPV)
         noticeTimer = PlayerNoticeTimer(sleep: sleep)
-        session = PlaybackSession(prefs: prefs, sleep: sleep)
+        session = PlaybackSession(prefs: prefs, now: now, sleep: sleep)
+        live =
+            item.type == .channel
+            ? LivePlayback(channel: item, serverID: copy.serverID, client: client, now: now, sleep: sleep) : nil
         extras = PlayerExtras(client: client, copy: copy, subtitles: subtitles)
         reporter = PlaybackReporter(client: client, copy: copy, item: item, session: session, defaults: prefs.defaults)
         #if os(iOS)
@@ -198,12 +217,13 @@ import VideoToolbox
         #else
         self.deviceIdiom = deviceIdiom ?? .phone
         #endif
-        duration = Double(item.runTimeTicks ?? copy.source.runTimeTicks ?? 0) / Double(PlaybackClock.tick)
+        let length = item.type == .channel ? 0 : item.runTimeTicks ?? copy.source.runTimeTicks ?? 0
+        duration = Double(length) / Double(PlaybackClock.tick)
         let key = SubtitleSync.key(serverID: copy.serverID, seriesID: item.seriesID, itemID: copy.itemID)
         let changes = PlayerMemory(preferences: prefs).changes(for: key)
         subtitleOffset = changes.subtitleOffset
         audioOffset = changes.audioOffset
-        speed = changes.speed
+        speed = item.type == .channel ? 1 : changes.speed
         fills = changes.fills
         subtitles.offset = subtitleOffset
         subtitles.style = prefs.subtitleStyle
@@ -225,7 +245,11 @@ import VideoToolbox
             return extras.drawn(subtitleIndex, in: streams)
         }
         extras.pgsFailed = { [weak self] in self?.subtitleUnavailable() }
-        session.position = { [weak self] in (self?.time ?? 0, self?.duration ?? 0) }
+        // A channel's clock starts anew with each stream, so a stop is always at the same place (`StreamOutage`).
+        session.position = { [weak self] in
+            guard let self, !isLive else { return (0, 0) }
+            return (time, duration)
+        }
         session.next = { [weak self] in self?.nextEpisode }
         session.isEpisode = item.type == .episode
         session.seek = { [weak self] in self?.seekOnEngine(to: $0) }
@@ -236,11 +260,17 @@ import VideoToolbox
             self.isPlaying = false
         }
         session.applyVolume = { [weak self] in self?.writeVolume() }
+        session.onRefused = { [weak self] in self?.streamRefused() }
         session.onPlayNext = { [weak self] in self?.playEpisode?($0, $1, $2) }
         // Known before anything is asked of the server: the timeline never draws 0:00 on a resume while `start()`
         // waits on the network check.
         startTicks = PlaybackClock.startTicks(start, rewind: prefs.resumeRewind)
         time = Double(startTicks) / Double(PlaybackClock.tick)
+        live?.tooLong = { [weak self] in self?.noPictureInTime() }
+        live?.onProgram = { [weak self] in self?.onNowPlayingChange?(false) }
+        #if os(iOS)
+        live?.hidden = { UIApplication.shared.applicationState == .background }
+        #endif
     }
 
     #if DEBUG
@@ -348,6 +378,8 @@ import VideoToolbox
     @ObservationIgnored private var trackChanges = PlayerPolicy.TrackChange()
     /// The quality of the stream playing, and whether a person chose it, while another is asked for.
     @ObservationIgnored private var previousQuality: (picked: Quality?, chosen: Bool)?
+    /// What the file itself played under until a conversion was asked for in its place: that one hasn't played yet.
+    @ObservationIgnored private var fileQuality: (picked: Quality?, chosen: Bool, standardFailed: Bool)?
     private var reloadGeneration = 0
     /// The stream stopped, and is being asked for again.
     public var recovering: Bool { session.recovering && error == nil }
@@ -370,17 +402,22 @@ import VideoToolbox
     @ObservationIgnored private var audioChange: Task<Void, Never>?
 
     public func start() async {
-        guard engine == nil, !stopped, !starting else { return }
+        // Left as it opened, a channel waits for Play, not for its screen to come back.
+        guard engine == nil, !stopped, !starting, !isLeft else { return }
         starting = true
-        defer { starting = false }
-        guard await prepare() else { return }
+        if isLive { openingStream = false }
+        let generation = reloadGeneration
+        // Left meanwhile, a channel may be on its way again by now: that start is another one's.
+        func isMine() -> Bool { !isLive || generation == reloadGeneration }
+        defer { if isMine() { starting = false } }
+        guard await prepare(), isMine() else { return }
         // On its way already: sooner there than anything begun now.
         await onItsWay?.value
         guard !stopped, !Task.isCancelled else { return }
         let ready = takeReady()
         let result =
             if let ready { Result<Opened, any Error>.success(ready.opened) } else { await open(at: startTicks) }
-        guard !stopped, !Task.isCancelled else {
+        guard !stopped, !Task.isCancelled, isMine() else {
             ready?.close()
             return
         }
@@ -412,8 +449,9 @@ import VideoToolbox
 
     // MARK: Opened ahead
 
-    /// The film has loaded to its end, or far enough: the line is free for the next one.
-    var leavesLineFree: Bool { duration > 0 && !isBuffering && (buffered >= duration - 3 || buffered - time >= 60) }
+    var leavesLineFree: Bool {
+        PlayerPolicy.leavesLineFree(at: time, duration: duration, buffered: buffered, waits: isBuffering)
+    }
 
     /// The title open and paused in a player nobody sees, and what it was opened with.
     private struct Ready {
@@ -442,7 +480,8 @@ import VideoToolbox
     func openAhead(
         beside last: TouchPlayerModel?, fit: ((CALayer) -> Void)? = nil, while wanted: @escaping @MainActor () -> Bool
     ) async -> Bool {
-        guard engine == nil, ready == nil, onItsWay == nil, !starting, localManifest == nil else { return false }
+        guard engine == nil, ready == nil, onItsWay == nil, !starting, localManifest == nil, !isLive
+        else { return false }
         // Of its own: whoever asked may go, and Play still wants it.
         let work = Task {
             await openOutOfSight(beside: last, fit: last?.onWarmUp ?? fit) { [weak self] in
@@ -476,7 +515,9 @@ import VideoToolbox
             let player = makePlayer(opened.decision.url)
             // As little as mpv (`makeEngine`), until its engine sets what it holds.
             player.currentItem?.preferredForwardBufferDuration = 6
-            ready.player = await AVPlayerEngine.preroll(player, at: { at }, while: wanted)
+            // Play may come any moment, and takes it as it is by then.
+            ready.player = await AVPlayerEngine.preroll(
+                player, at: { at }, for: .seconds(AVPlayerEngine.handoverAhead), while: wanted)
         } else if let engine = makeEngine(opened, ahead: true) {
             ready.engine = engine
             fit?(engine.layer)
@@ -541,16 +582,14 @@ import VideoToolbox
         }
         var media = MPVMedia(
             url: opened.decision.url, sidecars: sidecars, itemID: copy.itemID, isMP4: opened.source.isMP4)
-        // Six seconds of film: enough to play on from, and little to have fetched for somebody who stops at the credits.
-        if ahead {
-            media.loadsAhead = min(max((opened.source.bitrate ?? 0) / 8 * 6, 4 << 20), 32 << 20)
-        }
+        if ahead { media.opensAhead(of: opened.source) }
         // Closed again beside the film that plays, it would take that one's sound along.
-        media.opensSilently = ahead || warmsUp
+        if warmsUp { media.opensSilently = true }
+        media.isLive = isLive
         if PlayerPolicy.usesSourceTracks(opened.decision.method) { media.picked = (audioIndex, subtitleIndex, streams) }
-        media.takeSegments(from: client, of: opened.source)
-        // One that takes over from another goes on at its frame. Warming up beside it, it seeks there once it has opened, so
-        // everything from the keyframe to the place it opens at was loaded for a landing nobody sees.
+        media.takeSegments(from: client, of: opened.source) { [weak session] in session?.refuse($0) }
+        // One that takes over from another goes on at its frame. Warming up beside it, it seeks there once it has
+        // opened, so everything from the keyframe to the place it opens at was loaded for a landing nobody sees.
         media.onKeyframe =
             warmsUp
             || engine == nil
@@ -591,10 +630,15 @@ import VideoToolbox
             loadPGS()
             switch warm?.1 {
             case .ready: handle(.landed)
-            case .loading: engine.catchUp { [weak self] in self?.time ?? seconds }
+            case .loading:
+                engine.catchUp { [weak self] in self?.time ?? seconds }
+                // Refused meanwhile, it isn't asked for again, and nobody would say so: its time begins now.
+                if session.refused == opened.decision.url { session.refuse(opened.decision.url) }
             // Asked for again in the open, where its failure is handled.
             case .failed, nil: engine.start(at: seconds)
             }
+            // A film's opening is mpv's own to give up on. A channel without a picture is AVPlayer's to try.
+            if isLive { watchOpening() }
         } else {
             if loaded == nil { beginStream(opened, at: seconds) }
             let player = loaded ?? makePlayer(opened.decision.url)
@@ -624,6 +668,7 @@ import VideoToolbox
             while !Task.isCancelled {
                 do { try await sleep(PlayerPolicy.progressInterval) } catch { return }
                 self?.noteRate()
+                self?.beat()
                 await self?.reporter.progress(regular: true)
             }
         }
@@ -634,7 +679,15 @@ import VideoToolbox
     /// AVPlayer and mpv say the same things, but each is answered by rules of its own: their waits, what their landing
     /// means and how they fail differ.
     private func handle(_ event: EngineEvent) {
-        guard !stopped else { return }
+        // A channel's engine stays for its last picture once it was let go. What it says then is no news, but for AVPlayer
+        // playing: somebody pressed Play outside the app (the TV's remote), and it has nothing to play on from.
+        guard !stopped, live?.isLetGo != true else {
+            if isLeft, engineKind == .avPlayer, case .state(let state) = event, state != .paused {
+                engine?.pause()
+                goLive()
+            }
+            return
+        }
         switch event {
         case .time(let seconds, let duration, let buffered):
             if let duration { updateDuration(duration) }
@@ -667,6 +720,7 @@ import VideoToolbox
         case .failed: if engineKind == .mpv { mpvFailed() } else { fail(openingAV: !standardStarted) }
         case .loading: lastMPVLoading = .now
         case .arriving(let pace): if seekLanded ? isPlaying : resumesAfterSwap { fellBehind(opening: pace) }
+        case .picture(let isUp): wait(forPicture: !isUp)
         }
     }
 
@@ -692,15 +746,19 @@ import VideoToolbox
     private func mpvLanded() {
         guard let engine else { return }
         seekLanded = true; seekingTo = nil
-        session.played = true
+        plays()
         isPlaying = session.canResume() && resumesAfterSwap; isBuffering = false
         spin(.hidden)
         onNowPlayingChange?(true)
         engine.rate = holding ? PlayerGestures.holdRate : speed
+        if let live {
+            slow?.cancel()
+            live.landed()
+        }
         Task {
             guard !stopped, self.engine === engine else { return }
             var shown = true
-            if mpvUsesSourceTracks {
+            if mpvUsesSourceTracks, !isLive {
                 let selected = audioChange != nil
                     ? true : await engine.selectInPlace(audio: audioIndex, subtitle: nil, streams: streams, changed: [.audio])
                 if !selected, self.engine === engine { showNotice(AudioTrackMatch.unavailable, for: .seconds(5)) }
@@ -718,8 +776,13 @@ import VideoToolbox
     }
 
     private func mpvFailed() {
+        if let live { return channelFailed(live) }
         // A stream loading beside this one takes over.
         if swapping { brokeDown = true; return }
+        if current?.decision.url == session.refused {
+            brokeDown = true
+            if goesBack() { return }
+        }
         if localNeedsMPV || (localManifest != nil && avoidMPV) {
             reporter.noteFailed(engine?.failure, limit: limit)
             error = Self.downloadFailed
@@ -752,6 +815,8 @@ import VideoToolbox
         var limitedByServer = false
         /// Lighter than the original because of what the connection tested at.
         var fitsLink = false
+        /// The film comes under another name, through this device (`RenamedFilm`).
+        var renamed: RenamedFilm?
         var reason: String
     }
 
@@ -759,6 +824,11 @@ import VideoToolbox
 
     private func showOpenError(_ result: Result<Opened, any Error>) {
         guard case .failure(let failure) = result else { return }
+        if isLive {
+            var words: String? = PlaybackFailure.opening(failure, server: copy.serverName, at: client.baseURL)
+            if case JellyfinError.server = failure { words = nil }
+            return endChannel(PlaybackFailure.facts(failure), saying: words)
+        }
         if failOver() { return }
         reporter.noteFailed(
             failure is OpeningError ? PlaybackFailure.noStream : PlaybackFailure.facts(failure), limit: forcedQualityLimit)
@@ -767,7 +837,9 @@ import VideoToolbox
             error = "\(copy.serverName) can’t lower this title’s quality to your limit. Change Quality on Cellular in Settings › Playback."
             return
         }
-        error = failure is OpeningError ? Self.cannotPlay
+        error =
+            failure is OpeningError && !cantConvert
+            ? Self.cannotPlay
             : PlaybackFailure.opening(failure, server: copy.serverName, at: client.baseURL)
     }
 
@@ -791,9 +863,10 @@ import VideoToolbox
         }
         // Nobody is signed out: a server's sign-in is held back until it has answered as itself.
         guard let token = client.token else { return .failure(JellyfinError.unreachable) }
+        if let live { return await openChannel(live) }
         // The speed test's cap in force, on a server that may not convert the picture: it has nothing lighter. Another
         // server that has the film may, and comes first; with none, the film plays as if nothing had been read.
-        if automaticBitrateLimit != nil, pickedQuality == nil, forcedQualityLimit != nil, !copy.source.supportsTranscoding {
+        if automaticBitrateLimit != nil, pickedQuality == nil, forcedQualityLimit != nil, !converts {
             guard nextCopy == nil else { return .failure(OpeningError.unavailable) }
             automaticBitrateLimit = nil
         }
@@ -819,13 +892,22 @@ import VideoToolbox
                 : airPlay
                     ? .airPlay(maxBitrate: cap)
                     : .standard(av1: av1, rangeType: copy.videoRangeType, maxBitrate: cap, drawsText: drawsText)
+            // Not over AirPlay: a TV can't come to this device for the film. Nor an SDR one, which is mpv's: its page opens
+            // it there ahead, so Play took no time. In Apple's player it took one second at 60 ms, and six at 400.
+            let look = kind == .avPlayer && !airPlay && copy.isHDR ? session.look(into: copy, on: client) : nil
             let info = try await client.playbackInfo(itemID: copy.itemID, mediaSourceID: sourceID, audioIndex: audio,
                 subtitleIndex: subtitle, startTicks: ticks, profile: profile, converting: converting)
+            // From one that can't convert it is the picture as it is, too, whatever the server's own limit says.
+            let answer = await session.stream(
+                info, copy: copy, baseURL: route, token: token, engine: kind, audio: audio,
+                original: original || cap == nil && cantConvert, look: look)
             try Task.checkCancellation()
-            guard let (source, decision) = PlayerPolicy.stream(info, copy: copy, baseURL: route, token: token,
-                engine: kind, audio: audio, original: original) else { throw OpeningError.unavailable }
-            return Opened(info: info, source: source, decision: decision, limit: cap, kind: kind, route: route,
-                limitedByServer: cap == nil && PlayerPolicy.bitrateLimited(decision), reason: "")
+            guard let (source, decision, renamed) = answer,
+                !cantConvert || choseQuality || airPlay || decision.method != .transcode
+            else { throw OpeningError.unavailable }
+            return Opened(
+                info: info, source: source, decision: decision, limit: cap, kind: kind, route: renamed?.route ?? route,
+                limitedByServer: cap == nil && PlayerPolicy.bitrateLimited(decision), renamed: renamed, reason: "")
         }
 
         func mpvPlaylist(_ opened: Opened) -> Opened? {
@@ -838,10 +920,10 @@ import VideoToolbox
         }
 
         func originalQuality(over av: Opened?, preferMPV: Bool, preferMPVForAudio: Bool = false) async throws -> Opened? {
-            // Picked in the menu, it is the file whatever the test read, too. So it is where the server may not convert the
-            // picture: what it sends for a slow line is the same one, and was called lighter. Not once AVPlayer couldn't
-            // play it: another server that has the film then comes first, below.
-            let asItIs = choseQuality || av != nil && !standardFailed && !copy.source.supportsTranscoding
+            // Picked in the menu, it is the file whatever the test read, too. So it is where the server may not convert
+            // the picture: what it sends for a slow line is the same one, and was called lighter. Not once AVPlayer
+            // couldn't play it: another server that has the film then comes first, below.
+            let asItIs = choseQuality || av != nil && !standardFailed && !converts
             var speed = serverSpeed?.rates(for: clients)[copy.serverID]
             if speed == nil, preferMPV, !asItIs {
                 speed = await serverSpeed?.rates(for: clients, waitingUntil: speedDeadline)[copy.serverID]
@@ -996,17 +1078,40 @@ import VideoToolbox
         }
     }
 
+    /// mpv, but for AirPlay, and once mpv has shown nothing.
+    private func openChannel(_ live: LivePlayback) async -> Result<Opened, any Error> {
+        let kind: Engine = airPlayVideo || avoidMPV || makeMPV == nil ? .avPlayer : .mpv
+        let (limit, generation) = (forcedQualityLimit, reloadGeneration)
+        let route = await session.route(to: client)
+        // Closed or left meanwhile, it has been let go already, and nobody would close what this opens.
+        guard !stopped, generation == reloadGeneration, !Task.isCancelled else { return .failure(CancellationError()) }
+        var reason = avoidMPV ? "Switched players after a playback error." : ""
+        if airPlayVideo { reason = "AirPlay video is active." } else if limit != nil { reason = Self.limited }
+        do {
+            let stream = try await live.tune(
+                for: kind, airPlay: airPlayVideo, limit: limit, client: client, baseURL: route)
+            return .success(
+                Opened(
+                    info: stream.info, source: stream.source, decision: stream.decision, limit: limit, kind: kind,
+                    route: route, reason: reason))
+        } catch { return .failure(error) }
+    }
+
     /// A new play session.
     private func begin(_ opened: Opened) {
         // What was opened and why, so a phone's log answers "why is this buffering" without a debugger.
         let video = opened.source.mediaStreams.first { $0.type == .video }
         playerLog.notice("""
             Opened \(self.copy.itemID, privacy: .public) from \(self.copy.serverID, privacy: .public): \
-            engine \(String(describing: opened.kind), privacy: .public), method \(String(describing: opened.decision.method), privacy: .public), \
+            engine \(String(describing: opened.kind), privacy: .public), method \(String(describing: opened.decision.method), privacy: .public)\(opened.renamed == nil ? "" : ", renamed", privacy: .public), \
             server reasons \(opened.decision.reasons.joined(separator: ","), privacy: .public), limit \(opened.limit ?? 0, privacy: .public) \
             (by server: \(opened.limitedByServer, privacy: .public)), file \(opened.source.container ?? "?", privacy: .public) \
             \(video?.codec ?? "?", privacy: .public) \(opened.source.bitrate ?? 0, privacy: .public) b/s, why: \(opened.reason, privacy: .public)
             """)
+        if let live {
+            live.opened()
+            time = 0
+        }
         current = opened
         engineKind = opened.kind
         route = opened.route
@@ -1014,19 +1119,33 @@ import VideoToolbox
         engineReason = opened.reason.isEmpty ? nil : opened.reason
         stalling = false
         stalls = []
+        wait(forPicture: false)
         streamBitrate = opened.source.bitrate ?? copy.source.bitrate
         reasons = opened.decision.reasons
         listedSubtitle = opened.decision.listedSubtitle
+        session.tookOver(opened.decision.url, in: opened.kind)
+        if method != .transcode {
+            // A limit carried over from the last title has the file to go back to as well.
+            let carried = method == nil && choseQuality && pickedQuality != .original
+            let before = previousQuality ?? (carried ? (nil, false) : nil)
+            let converted = opened.decision.method == .transcode
+            fileQuality = converted ? before.map { ($0.picked, $0.chosen, standardFailed) } : nil
+            if fileQuality != nil { session.forgetStop() }
+        }
+        (previousQuality, asksForFile) = (nil, false)
         hasSteadySample = false
+        roomy.begin()
         movedAt = nil
         openedOn = serverSpeed?.path
         method = opened.decision.method
         limit = opened.limit
-        if !opened.source.mediaStreams.isEmpty { streams = opened.source.mediaStreams }
+        // Not a channel's, which are all numbered -1: there is nothing to pick.
+        if !opened.source.mediaStreams.isEmpty, !isLive { streams = opened.source.mediaStreams }
         session.servedSubtitle = nil
         reporter.begin(
             session: opened.info.playSessionID, decision: opened.decision, engine: opened.kind, streams: streams,
-            position: startTicks, playing: playsOn, bitrate: streamBitrate, limit: limit, choice: engineReason)
+            position: startTicks, playing: playsOn, bitrate: streamBitrate, limit: limit, choice: engineReason,
+            liveStreamID: isLive ? opened.source.liveStreamID : nil)
         // mpv loads its subtitles as files of their own, which carry no such stamps.
         if opened.kind == .avPlayer { subtitles.readServerShift(of: opened.decision, from: client) }
         // AVPlayer's film has no use for the speed test and gets the line to itself: AVPlayer judges it as it opens. Beside a
@@ -1069,6 +1188,8 @@ import VideoToolbox
             let bytes = self?.transferred.bytes ?? 0
             do { try await sleep(KeepUpOffer.stallLimit) } catch { return }
             guard !Task.isCancelled, let self, self.isBuffering else { return }
+            // mpv has a channel's bytes at once or makes nothing of them.
+            if isLive, playsInMPV { return fail() }
             await self.giveUpWhenQuiet(since: bytes)
         }
     }
@@ -1076,6 +1197,152 @@ import VideoToolbox
     private func playOn() {
         engine?.rate = holding ? PlayerGestures.holdRate : speed
         engine?.play()
+    }
+
+    // MARK: A TV channel
+
+    /// The pause off screen that lets it go in a moment (`leaveSoon`).
+    @ObservationIgnored private var leaving: Task<Void, Never>?
+
+    /// Let go, and nothing is on its way: only Play opens it again.
+    private var isLeft: Bool { live?.isLetGo == true && !openingStream && !starting && !brokeDown }
+
+    /// Whoever paused it: the button, a call, the sleep timer or the engine.
+    private func notePlaying(_ live: LivePlayback) {
+        live.playing(isPlaying || opening)
+        if isPlaying || live.isLetGo { return stay() }
+        if live.hidden() { leaveSoon() }
+    }
+
+    /// Paused with the app off screen, a channel is let go: iOS suspends the app soon after, and the server would keep the
+    /// tuner for minutes. Not in the same moment: an engine whose broadcast breaks off pauses before it says so, and that
+    /// is asked for again. And while Picture in Picture shows it, a short pause goes on where it was: another engine
+    /// closes that window.
+    package func leaveSoon() {
+        guard let live, leaving == nil, !live.isLetGo, isPaused else { return }
+        let wait = Duration.seconds(pictureInPicture ? 20 : 1)
+        let sleepAgain = live.staysAwake()
+        leaving = Task { [weak self, sleep] in
+            // After the letting go, which keeps the app awake for itself.
+            defer { sleepAgain() }
+            guard (try? await sleep(wait)) != nil, !Task.isCancelled, let self else { return }
+            leaving = nil
+            if live.hidden(), !live.isLetGo, isPaused { leaveChannel() }
+        }
+    }
+
+    /// By the engine, and as it opens by what was asked for.
+    private var isPaused: Bool { !(opening ? playsOn : isPlaying) }
+
+    private func stay() {
+        leaving?.cancel()
+        leaving = nil
+    }
+
+    /// With each regular report.
+    private func beat() {
+        guard let live else { return }
+        if live.beat() {
+            leaveChannel()
+        } else if pictureRuns {
+            // It has no clock for `countPlayed` to go by.
+            session.onPlayed?()
+            session.onPlayed = nil
+        }
+    }
+
+    /// To the broadcast as it is now, and Play once the channel was let go. A new stream each time: nothing in the one
+    /// playing leads there.
+    public func goLive() {
+        guard live != nil, !stopped, error == nil else { return }
+        session.noteInput()
+        session.wake()
+        if isLeft {
+            intend(true)
+            resumesAfterSwap = true
+            isBuffering = true
+            spin(.now)
+            if interrupted != nil { onNowPlayingChange?(true) }
+            (interrupted, pausedItselfAt) = (nil, nil)
+        } else {
+            if !showsPlaying { setPlaying(true) }
+            // One on its way opens at the broadcast too. Asked for anew, it would only come later.
+            guard !openingStream else { return }
+            // Refused, the one playing goes on, and a notice says so.
+            rememberBeforeReload()
+        }
+        // On its way for the first time: that is at the broadcast.
+        guard hasEngine || !starting else { return }
+        // Until the task below begins too: nothing but `leaveChannel` calls it off.
+        openingStream = true
+        Task { if hasEngine { await reload() } else { await start() } }
+    }
+
+    /// Pauses a channel and gives its tuner back; the last picture stays. nil for a film. The task ends when the server
+    /// has its Close.
+    @discardableResult public func leaveChannel() -> Task<Void, Never>? {
+        guard let live else { return nil }
+        guard !stopped else { return live.letGo(after: nil) }
+        // What is on its way finds out by it, and opens nothing.
+        reloadGeneration += 1
+        (openingStream, isSwitching, starting, brokeDown) = (false, false, false, false)
+        slow?.cancel()
+        // First: the pause below would come back here, off screen.
+        let closing = live.letGo(after: reporter.leave(at: 0))
+        endIntent()
+        engine?.pause()
+        isPlaying = false
+        (resumesAfterSwap, seekLanded, stalling, isBuffering) = (false, false, false, false)
+        // The next Play opens it as if for the first time: one that shows nothing isn't a drop to reconnect from.
+        session.played = false
+        spin(.hidden)
+        onNowPlayingChange?(false)
+        return closing
+    }
+
+    /// Whatever stopped it or kept it from opening: the engine, its end, or a wait given up on.
+    private func channelFailed(_ live: LivePlayback) {
+        guard error == nil, !live.isLetGo else { return }
+        let failure = engine?.failure
+        if engineKind == .mpv, !session.played, !avoidMPV {
+            avoidMPV = true
+            slow?.cancel()
+            // Its picture, should it still come, isn't the one waited for now.
+            engine?.onEvent = nil
+            playerLog.error("\(failure ?? "no picture in mpv", privacy: .public); reopening with AVPlayer")
+            Task { await reload() }
+            return
+        }
+        // A stream asked for takes over either way.
+        guard !openingStream else {
+            brokeDown = true
+            return
+        }
+        guard session.played else { return endChannel(failure) }
+        playerLog.notice("Asking again for the channel: \(failure ?? "no error given", privacy: .public)")
+        brokeDown = true
+        slow?.cancel()
+        live.letGo(after: reporter.leave(at: 0))
+        if !session.reconnect({ [weak self] in await self?.reload() }) { endChannel(failure) }
+    }
+
+    /// 45 seconds after Play, 20 off screen.
+    private func noPictureInTime() {
+        guard !stopped, error == nil else { return }
+        // The picture is there: another quality is what takes so long, or the channel was paused as it opened, when
+        // AVPlayer doesn't say so.
+        let shows = avPlayer.map {
+            $0.currentItem?.status == .readyToPlay && $0.timeControlStatus != .waitingToPlayAtSpecifiedRate
+        }
+        if seekLanded, !brokeDown, shows ?? hasEngine { live?.landed() } else { endChannel("no picture in time") }
+    }
+
+    /// It won't open, or stopped for good. The player closes with the sentence. Let go before that: off screen nobody
+    /// hears of the sentence until iOS has suspended the app.
+    private func endChannel(_ why: String?, saying words: String? = nil) {
+        leaveChannel()
+        reporter.noteFailed(why, limit: limit)
+        error = words ?? PlaybackFailure.channel(item.name, server: copy.serverName)
     }
 
     // MARK: Watching AVPlayer
@@ -1087,8 +1354,13 @@ import VideoToolbox
     }
 
     private func stateChanged(_ state: EngineState) {
-        if state == .playing { (standardStarted, session.played) = (true, true) }
+        if state == .playing {
+            standardStarted = true
+            plays()
+        }
         if state == .playing, seekLanded { resumesAfterSwap = true }
+        // Not as it lands, which AVPlayer does before anything has come.
+        if state == .playing, seekLanded { live?.landed() }
         // Resumed from outside the app (Picture in Picture's own button, the TV's remote): awake again.
         if state == .playing, seekLanded { session.wake() }
         let playing = state != .paused && !session.asleep
@@ -1126,7 +1398,7 @@ import VideoToolbox
 
     /// Asked of AVPlayer as it is now; mpv says when it waits (`mpvStateChanged`).
     private func updateBuffering() {
-        guard let avEngine else { return }
+        guard let avEngine, !isLeft else { return }
         let waiting = avEngine.player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         isBuffering = !seekLanded || waiting || seekingTo != nil
         let at = seekingTo ?? time
@@ -1135,8 +1407,10 @@ import VideoToolbox
     }
 
     private var reportPosition: Int64 {
+        guard !isLive else { return 0 }
         // A stream that stopped before it landed may have been sought since: `time` is where, its start isn't.
-        PlaybackClock.reportTicks(current: PlaybackClock.ticks(time), start: startTicks,
+        return PlaybackClock.reportTicks(
+            current: PlaybackClock.ticks(time), start: startTicks,
             seekLanded: seekLanded || brokeDown, seekingTo: seekingTo)
     }
 
@@ -1154,6 +1428,16 @@ import VideoToolbox
                 self.spinnerDelay = nil
                 if self.isBuffering { self.showsSpinner = true }
             }
+        }
+    }
+
+    private func wait(forPicture isGone: Bool) {
+        pictureWait?.cancel()
+        pictureIsLate = false
+        guard isGone else { return }
+        pictureWait = Task { [weak self, sleep] in
+            do { try await sleep(PlayerSpinner.coveredDelay) } catch { return }
+            if !Task.isCancelled { self?.pictureIsLate = true }
         }
     }
 
@@ -1180,14 +1464,24 @@ import VideoToolbox
     /// AVPlayer can't open.
     private func fail(openingAV: Bool = false, quiet: Bool = false) {
         guard !stopped else { return }
+        if let live { return channelFailed(live) }
         brokeDown = true
         // A stream asked for, or loading beside this one, takes over either way; starting over would throw it away.
         guard !recovering, !openingStream, !swapping else { return }
         let (code, http) = diagnose(avPlayer?.currentItem, why: "failed")
+        if goesBack() { return }
         let mpvIsNext = avPlayer != nil && !airPlayVideo && !avoidMPV && !standardFailed && makeMPV != nil
         let opening = mpvIsNext && (openingAV || !seekLanded && !quiet)
         // AVPlayer lands before anything has come, so its landing alone is no sign that the title opened.
         let midway = (seekLanded || quiet) && (session.played || !openingAV)
+        // Whatever it was, from here on the film plays as it would without another name.
+        if current?.renamed != nil {
+            session.renames = false
+            if !midway {
+                Task { await reload() }
+                return
+            }
+        }
         // A new stream that stops where the last one did is tried again before mpv or another server's copy is: the
         // connection is likelier at fault. A downloaded file has no connection.
         let again = session.played && session.stoppedBefore
@@ -1199,11 +1493,72 @@ import VideoToolbox
             // AV1 that the server copied, too: asked for long enough, and nothing but its subtitle came.
             standardFailed = true
             Task { await reload() }
-        } else if !failOver() {
+        } else if !goesBack(last: true), !failOver() {
             reporter.noteFailed(engine?.failure, limit: limit)
             error = localManifest != nil ? Self.downloadFailed
                 : PlaybackFailure.text(server: copy.serverName, landed: midway || again, code: code, http: http)
         }
+    }
+
+    /// The server's converter doesn't work (`PlaybackSession.brokenConverter`), or is to be left out for once.
+    private var cantConvert: Bool { asksForFile || session.brokenConverter == copy.serverID }
+    /// The file itself is asked for, in place of a stream that didn't come (`goesBack`).
+    @ObservationIgnored private var asksForFile = false
+    /// Whether the server makes lighter streams. Not one that may not for this person, nor one that can't.
+    private var converts: Bool { copy.source.supportsTranscoding && !cantConvert }
+
+    /// There is a picture, and nothing to go back to any more.
+    private func plays() {
+        session.plays(current?.decision.url)
+        fileQuality = nil
+    }
+
+    /// The time a stream has once the server said that it can't make it is over (`refusalWait`).
+    private func streamRefused() {
+        guard !stopped, !swapping, !openingStream, current?.decision.url == session.refused else { return }
+        // mpv doesn't tell its bytes, but lands only once the film is there.
+        if engine?.transferred.map({ $0.bytes > 0 }) ?? seekLanded {
+            session.refused = nil
+        } else if engineKind == .mpv {
+            mpvFailed()
+        } else {
+            // Once the title has played it is asked for again first: a conversion before it may have held the only
+            // converter there is.
+            fail(openingAV: !session.played)
+        }
+    }
+
+    /// The server can't make this stream, asked for in place of the file itself: the file plays on under the quality it
+    /// had. One asked for because the speed test read low gives way to it too. So does a stream that won't open for the
+    /// second time, as mpv doesn't say why, or that nothing else is left to try for (`last`).
+    private func goesBack(last: Bool = false) -> Bool {
+        guard method == .transcode else { return false }
+        let (refused, chosen) = (current?.decision.url == session.refused, choseQuality)
+        // On cellular by now, the file can weigh more than Settings lets it carry there.
+        let mayPlay = fileQuality?.picked != nil || !overCellularLimit
+        if let fileQuality, refused || mayPlay && (last || session.stoppedBefore) {
+            (pickedQuality, choseQuality, standardFailed) = fileQuality
+        } else if !refused || session.played || chosen || cantConvert {
+            return false
+        }
+        // One that nobody picked was said to be lowered.
+        if chosen { showNotice(PlaybackFailure.change, for: .seconds(5)) } else { noticeTimer.hide() }
+        session.drop(current?.decision.url, of: copy.serverID)
+        // It may be mpv that couldn't open the conversion: the file is another matter.
+        avoidMPV = false
+        // Nothing plays now: from another conversion, where the server has no more than that, there is no way back.
+        method = nil
+        Task { await reload(asFile: true) }
+        return true
+    }
+
+    /// Whether the stream loading beside the one playing is still to take over. Not one that the server says it can't
+    /// make, nor a lighter one that mpv couldn't open (`failed`) and gives no reason for: the film was gone 45 s after
+    /// a lower quality was picked on a server whose converter breaks. A conversion makes way as before, as it may hold
+    /// the only converter there is.
+    private func comes(_ opened: Opened, failed: Bool = false) -> Bool {
+        let refused = session.refused == opened.decision.url || failed && opened.decision.method == .transcode
+        return !refused || method == .transcode || brokeDown
     }
 
     /// Logs what the engine knows of the trouble, in numbers (`PlaybackFailure.facts`): the shared report has the log,
@@ -1220,6 +1575,7 @@ import VideoToolbox
 
     /// Short of the file’s length, try to recover the stream before ending.
     private func reachedEnd() {
+        if let live { return channelFailed(live) }
         if PlayerSessionRules.endsEarly(at: time, runtime: duration), !session.stoppedBefore {
             fail()
             return
@@ -1284,6 +1640,7 @@ import VideoToolbox
     }
 
     private func setPlaying(_ play: Bool) {
+        if play, isLeft { return goLive() }
         // The button answers the press at once; the engine's state confirms it a moment later. A stream that broke
         // plays nothing, whatever is pressed.
         intend(play)
@@ -1305,15 +1662,22 @@ import VideoToolbox
     /// The app is in front again. iOS takes the relay's socket while the app is suspended, as it is soon after a pause: it
     /// listens again before a seek asks it for more.
     public func cameBack() {
-        if hasEngine, !airPlaysVideo { Task { await session.route(to: client) } }
+        if hasEngine, comesThroughHere { Task { await routeNow() } }
+    }
+
+    private var comesThroughHere: Bool { !airPlaysVideo || current?.renamed != nil }
+
+    private func routeNow() async -> URL {
+        guard let film = current?.renamed else { return await session.route(to: client) }
+        return await film.listen() ?? client.baseURL
     }
 
     /// Played from the lock screen, the app didn't come to the front. The relay nearly always listens where it was;
     /// anywhere else the stream has to be opened again.
     private func playAgain() {
-        guard !airPlaysVideo, let engine else { return playOn() }
+        guard comesThroughHere, let engine else { return playOn() }
         Task {
-            let now = await session.route(to: client)
+            let now = await routeNow()
             // Paused again meanwhile. Not `isPlaying`: a "paused" from before this press may only now have come.
             guard !stopped, self.engine === engine, resumesAfterSwap else { return }
             if now == route { playOn() } else { fail() }
@@ -1330,7 +1694,9 @@ import VideoToolbox
     /// mpv hears nothing of it: its picture stood still, waiting for the sound, with Pause showing.
     package func interruptionBegan(now: ContinuousClock.Instant = .now) {
         let justPaused = pausedItselfAt.map { now - $0 < .seconds(2) } == true
-        let playing = seekLanded && !brokeDown ? showsPlaying || justPaused : intendsToPlay ?? resumesAfterSwap
+        // AVPlayer's pause for the call has let a channel go already, off screen.
+        let settled = (seekLanded || isLeft) && !brokeDown
+        let playing = settled ? showsPlaying || justPaused : intendsToPlay ?? resumesAfterSwap
         let resumes = interrupted == true || playing
         setPlaying(false)
         interrupted = resumes
@@ -1354,6 +1720,11 @@ import VideoToolbox
     package func mediaServicesReset() {
         guard hasEngine, error == nil else { return }
         setPlaying(false)
+        // A channel that was let go is opened again by Play, and by nothing else.
+        guard !isLeft else {
+            (interrupted, playerLost) = (false, true)
+            return
+        }
         (interrupted, playerLost, brokeDown) = (false, true, true)
         Task { await reload() }
     }
@@ -1390,7 +1761,7 @@ import VideoToolbox
     }
 
     private func seekOnEngine(to seconds: Double, near: Bool = false) {
-        guard let engine else { return }
+        guard let engine, !isLive else { return }
         let target = PlaybackClock.seekTarget(seconds, duration: duration)
         seekedAt = .now
         hasSteadySample = false
@@ -1404,6 +1775,7 @@ import VideoToolbox
 
     /// A skip button or a double tap; a run one way adds up for the hint.
     public func seek(by seconds: Double) {
+        guard !isLive else { return }
         run = SeekRun.adding(seconds, to: run)
         runEnd?.cancel()
         runEnd = Task { [weak self, sleep] in
@@ -1420,7 +1792,7 @@ import VideoToolbox
     /// Touch and hold: 2× until it lifts, then the speed before.
     public func hold(_ on: Bool) {
         // Paused, a hold does nothing: there is nothing to hurry.
-        guard on != holding, !on || isPlaying else { return }
+        guard on != holding, !on || isPlaying && !isLive else { return }
         holding = on
         if on { speedBeforeHold = speed }
         // Paused too: Picture in Picture's and the TV's Play resume at the engine's rate.
@@ -1435,7 +1807,7 @@ import VideoToolbox
     // MARK: Skipping
 
     private func updateDuration(_ length: Double) {
-        guard length.isFinite, length > 0 else { return }
+        guard length.isFinite, length > 0, !isLive else { return }
         duration = length
         session.updateDuration(length)
     }
@@ -1493,6 +1865,7 @@ import VideoToolbox
 
     /// `opening`: the pace of a stream that hasn't played yet. One that comes in slower than it plays is too heavy.
     private func fellBehind(longWait: Bool = false, opening pace: Int? = nil) {
+        guard !isLive else { return }
         // mpv has played what the app handed it to open with, and has had nothing from the server since. FFmpeg finds no
         // way there, as with a certificate only the phone trusts, and asks on in silence: the next stream is AVPlayer's.
         if pace == nil, playsInMPV, !mpvUsesSourceTracks, localManifest == nil, !standardFailed,
@@ -1505,8 +1878,7 @@ import VideoToolbox
         let waits = stalls.count
         stalls = []
         // A server that may not convert has nothing lighter to send.
-        guard stepDown == nil, !openingStream, !stopped, error == nil, hasEngine, copy.source.supportsTranscoding
-        else { return }
+        guard stepDown == nil, !openingStream, !stopped, error == nil, hasEngine, converts else { return }
         guard
             let fit = gauge.stepDown(
                 starvedWaits: waits, longWait: longWait || pace != nil, manual: choseQuality, downloaded: localManifest != nil,
@@ -1522,7 +1894,7 @@ import VideoToolbox
 
     /// Each 10 s tick: what the link carried, remembered for the server, as the Mac remembers it.
     func noteRate() {
-        guard localManifest == nil else { return }
+        guard localManifest == nil, !isLive else { return }
         // Left for good: back on it, mpv's fastest second can still be the other network's.
         if serverSpeed?.path != openedOn { openedOn = nil }
         let active = isPlaying && seekLanded && seekingTo == nil && !isBuffering
@@ -1561,7 +1933,7 @@ import VideoToolbox
         airPlayVideo = active
         pictureMoved()
         guard !localNeedsMPV, hasEngine else { return }
-        if active, engineKind == .mpv || openingStream || drawsSubtitle {
+        if active, engineKind == .mpv || openingStream || drawsSubtitle || current?.renamed != nil {
             airPlayReopenedStream = true
             await reload()
         } else if !active, airPlayReopenedStream {
@@ -1576,6 +1948,8 @@ import VideoToolbox
     @ObservationIgnored private var current: Opened?
     /// The stream loading is the one playing, opened again for another track.
     @ObservationIgnored private var opensAgain = false
+    /// mpv is closing for the stream that takes its place.
+    @ObservationIgnored private var closing = false
     /// mpv failed on this title's stream once; AVPlayer plays the rest of it.
     private var avoidMPV = false
 
@@ -1584,15 +1958,22 @@ import VideoToolbox
     private var standardFailed = false
     private var standardStarted = false
 
-    /// `unlessSame`: not when the server would send what plays already, and nothing else asked for it.
-    /// `again`: the stream playing, for another track in it.
-    private func reload(automaticDrop: Bool = false, unlessSame: Bool = false, again: Opened? = nil) async {
-        guard hasEngine, !stopped else { return }
+    /// `unlessSame`: not when the server would send what plays already, and nothing else asked for it. `again`: the
+    /// stream playing, for another track in it. `asFile`: the file itself, even where a limit asks for less. A stream
+    /// that failed may have failed for the connection, and a film that has to wait still turns lighter after it.
+    private func reload(
+        automaticDrop: Bool = false, unlessSame: Bool = false, again: Opened? = nil, asFile: Bool = false
+    ) async {
+        // Another quality or TV picked for a channel that was let go counts once Play opens it again.
+        guard hasEngine, !stopped, !isLeft else { return }
         var automaticDrop = automaticDrop
         reloadGeneration += 1
         let generation = reloadGeneration
+        // Another pick as mpv closes for the one before: nothing plays on any more. Not told so, the film stood still
+        // for good when the server refused that pick.
+        if closing { (closing, brokeDown) = (false, true) }
         openingStream = true
-        opensAgain = again != nil
+        (opensAgain, asksForFile) = (again != nil, asFile)
         isSwitching = true
         // The one loading, if any, is dropped: the old stream's trouble counts again until the next one loads.
         swapping = false
@@ -1612,6 +1993,8 @@ import VideoToolbox
             if localManifest == nil {
                 guard let now = await session.client(after: client) else { return .failure(JellyfinError.unreachable) }
                 (client, extras.client, reporter.client) = (now, now, now)
+                // A channel that was closed or left while its server was looked for has been let go already.
+                if isLive, stopped || generation != reloadGeneration { return .failure(CancellationError()) }
             }
             // Asked for anew, a film that plays well could come in a lighter form: the speed read since counts there.
             if let again, await session.route(to: client) == again.route { return .success(again) }
@@ -1619,17 +2002,30 @@ import VideoToolbox
             return await open(at: reportPosition)
         }
         guard !stopped, generation == reloadGeneration, !Task.isCancelled else { return }
-        guard case .success(let opened) = result else {
-            let changed = restoreBeforeReload()
-            if brokeDown { showOpenError(result) }
-            else if airPlayVideo { showNotice("Couldn’t start AirPlay video.", for: .seconds(5)) }
-            else if changed, !automaticDrop { showNotice(PlaybackFailure.change, for: .seconds(5)) }
+        guard case .success(let opened) = result else { return stays(result, quietly: automaticDrop) }
+        if unlessSame, !brokeDown, trackChanges.previous == nil, opened.kind == engineKind,
+            opened.decision.method == method, opened.limit == limit
+        {
+            live?.landed()
             return
         }
-        if unlessSame, !brokeDown, trackChanges.previous == nil, opened.kind == engineKind,
-            opened.decision.method == method, opened.limit == limit { return }
         guard clearsHDR(opened) else { return }
         await swap(to: opened, automaticDrop: automaticDrop)
+    }
+
+    /// The stream asked for won't come: the one playing goes on under the choices it had.
+    private func stays(_ result: Result<Opened, any Error>, quietly: Bool) {
+        let changed = restoreBeforeReload()
+        // A channel has nothing to go on with before its picture, nor once it was let go.
+        if isLive, !seekLanded { return showOpenError(result) }
+        if brokeDown {
+            showOpenError(result)
+        } else if airPlayVideo {
+            showNotice("Couldn’t start AirPlay video.", for: .seconds(5))
+        } else if changed, !quietly {
+            showNotice(PlaybackFailure.change, for: .seconds(5))
+        }
+        live?.landed()
     }
 
     private func swap(to opened: Opened, automaticDrop: Bool = false) async {
@@ -1639,7 +2035,8 @@ import VideoToolbox
         // Only a picture that isn't waiting is worth keeping: a starved stream holds the link the new one needs, and a
         // dead one holds "Reconnecting" up. Those are replaced at once.
         // `avoidMPV` with mpv still here: mpv is what failed.
-        let prerolls = !airPlayVideo && !brokeDown && !isBuffering && (!playsInMPV || !avoidMPV)
+        // Not a channel, whose provider may allow one line.
+        let prerolls = !isLive && !airPlayVideo && !brokeDown && !isBuffering && (!playsInMPV || !avoidMPV)
         var preloaded: AVPlayer?
         var warm: (any PlaybackEngine, WarmUp)?
         if prerolls {
@@ -1647,16 +2044,17 @@ import VideoToolbox
             swapping = true
             if opened.kind == .avPlayer {
                 beginStream(opened, at: time)
-                preloaded = await AVPlayerEngine.preroll(makePlayer(opened.decision.url), at: { [self] in time }) { [self] in
-                    generation == reloadGeneration && !stopped
-                }
+                preloaded = await AVPlayerEngine.preroll(
+                    makePlayer(opened.decision.url), at: { time }, plays: { pictureRuns },
+                    while: { [self] in generation == reloadGeneration && !stopped && comes(opened) })
             } else if let engine = makeEngine(opened, warmsUp: true) {
                 onWarmUp?(engine.layer)
                 // Picture in Picture's window belongs to the player it shows (`opensBeside`), also when it opens only now.
                 let state = await engine.warmUp(
                     at: { time },
                     while: {
-                        generation == reloadGeneration && !stopped && !Task.isCancelled && !(again && pictureInPicture)
+                        generation == reloadGeneration && !stopped && !Task.isCancelled && comes(opened)
+                            && !(again && pictureInPicture)
                     }, sleep: sleep)
                 warm = (engine, state)
                 // The film plays here, so it is a second connection that finds no way: this player changes it itself.
@@ -1669,25 +2067,40 @@ import VideoToolbox
                     return await changeTracks(in: old)
                 }
             }
+            if generation == reloadGeneration, !stopped, !comes(opened, failed: warm?.1 == .failed) {
+                warm?.0.close()
+                swapping = false
+                session.drop(opened.decision.url, of: copy.serverID)
+                client.endConversion(of: opened.decision, session: opened.info.playSessionID)
+                // A wait that began meanwhile went unnoted.
+                if stalling { noteStall(AutomaticKeepUp.wait(afterPlaying: true, ahead: buffered - time)) }
+                return stays(.failure(JellyfinError.server(status: 500)), quietly: automaticDrop)
+            }
             // Its last frame stays up meanwhile, until the new picture is in place.
             if !stopped, generation == reloadGeneration, playsInMPV {
                 // Closed under a subtitle still on its way, it would be asked for in yet another stream.
                 session.servedSubtitle = nil
                 // From here on this player is gone: a pick made now opens the next one, and none goes back to it.
-                opensAgain = false
+                (opensAgain, closing) = (false, true)
                 await old?.closeAndWait()
             }
-            if generation == reloadGeneration { swapping = false }
+            if generation == reloadGeneration { (swapping, closing) = (false, false) }
+        }
+        if isLive, !(opened.kind == .avPlayer && old === avEngine && !playerLost) {
+            if !brokeDown { resumesAfterSwap = seekLanded ? showsPlaying : intendsToPlay ?? resumesAfterSwap }
+            // From here on there is nothing to go back to, should another quality picked meanwhile be refused.
+            brokeDown = true
+            await old?.closeAndWait()
+            await reporter.freeLine(of: current?.source)
         }
         guard !stopped, generation == reloadGeneration, engine === old else {
             warm?.0.close()
-            if prerolls { reporter.drop(session: opened.info.playSessionID, method: opened.decision.method) }
+            if prerolls { client.endConversion(of: opened.decision, session: opened.info.playSessionID) }
             return
         }
         let changed = trackChanges.commit(.init(audio: audioIndex, subtitle: subtitleIndex))
         if changed.audio { rememberAudio() }
         if changed.subtitle { rememberSubtitle() }
-        previousQuality = nil
         let ticks = reportPosition
         if warm?.1 == .ready, warm?.0.isNear(time) == false { warm?.1 = .loading }
         if !brokeDown { resumesAfterSwap = seekLanded ? showsPlaying : intendsToPlay ?? resumesAfterSwap }
@@ -1707,8 +2120,10 @@ import VideoToolbox
         spin(openedWarm ? .after(PlayerSpinner.delay) : .now)
         // mpv draws its own. Over Apple's player `loadPGS` says whether the track is another one.
         if opened.kind == .mpv { extras.pgs = [] }
-        // AVPlayer's stream goes into the player it has, unless the new one came loaded in a player of its own.
-        let kept = opened.kind == .avPlayer && preloaded == nil && !playerLost ? avEngine : nil
+        // AVPlayer's stream goes into the player it has, unless the new one came loaded in a player of its own. Nor from or
+        // to a film that comes through this device: AirPlay is watched for beside that player (`PlayerSurfaceHandle`).
+        let sameWay = (current?.renamed == nil) == (opened.renamed == nil)
+        let kept = opened.kind == .avPlayer && preloaded == nil && !playerLost && sameWay ? avEngine : nil
         playerLost = false
         if kept == nil {
             // Ready, the new picture takes this one's place; until then its last frame stays up.
@@ -1754,9 +2169,12 @@ import VideoToolbox
             }
             return
         }
-        tasks.append(Task { [weak session, client, itemID = copy.itemID] in
-            await session?.loadSegments(from: client, itemID: itemID)
-        })
+        if !isLive {
+            tasks.append(
+                Task { [weak session, client, itemID = copy.itemID] in
+                    await session?.loadSegments(from: client, itemID: itemID)
+                })
+        }
         #if os(iOS)
         tasks.append(Task { [weak self] in
             for await path in bitrateNetworkPaths() where path != nil {
@@ -1765,7 +2183,7 @@ import VideoToolbox
         })
         #endif
         if item.seriesID != nil { tasks.append(Task { [weak self] in await self?.loadEpisodes() }) }
-        extras.load(for: session)
+        if !isLive { extras.load(for: session) }
     }
 
     private func isPGS(_ index: Int?) -> Bool {
@@ -1850,19 +2268,30 @@ import VideoToolbox
         extras.stop()
         let position = reportPosition
         if handsOver { await engine?.closeAndWait() } else { engine?.close() }
-        engine = nil
+        (engine, current) = (nil, nil)
         subtitles.stop()
+        // Nobody waits for a channel's Stopped or its Close, and no download keeps its place.
+        if let live {
+            stay()
+            live.letGo(after: reporter.end(at: 0))
+            return
+        }
         // Nothing played (closed at the question about HDR): a download keeps the place it has, as on the Mac.
         guard let report = reporter.end(at: position) else { return }
-        if waits { await report.value }
+        // A download knows its place at once, as on the Mac: a server out of reach held the report for up to eighteen
+        // seconds, and the film opened again meanwhile went back to its old place.
+        if waits, localManifest == nil { await report.value }
         await closed?(position, PlaybackClock.ticks(duration), session.creditsTicks)
+        if waits { await report.value }
     }
 
     public func inherit(quality: Quality?, timer: SleepTimer?, plays: Bool = true) {
         resumesAfterSwap = plays
         pickedQuality = quality
         if quality != nil { choseQuality = true }
-        if let timer { session.setSleepTimer(timer.choice, until: timer.until) }
+        if let timer, SleepTimer.choices(live: isLive).contains(timer.choice) {
+            session.setSleepTimer(timer.choice, until: timer.until)
+        }
     }
     public func showNotice(_ text: String, for duration: Duration) {
         noticeTimer.show(text, for: duration)
@@ -1871,6 +2300,7 @@ import VideoToolbox
     public func pauseForMove() -> Int64 {
         // As a press does, which holds for a title still on its way here: it started as it landed, beside the other's.
         setPlaying(false)
+        guard !isLive else { return 0 }
         let now = brokeDown ? time : seekingTo ?? engine?.currentTime ?? time
         return PlaybackClock.ticks(now.isFinite ? now : time)
     }
@@ -1885,7 +2315,8 @@ import VideoToolbox
     }
     public func downloadSubtitle(_ subtitle: RemoteSubtitle) async throws {
         guard allowsSubtitleSearch else { throw JellyfinError.decoding }
-        let added = try await SubtitleSearch.addedTrack(subtitle, client: client, copy: copy, streams: streams, sleep: sleep)
+        let added = try await SubtitleSearch.addedTrack(
+            subtitle, client: client, copy: copy, streams: streams, sleep: sleep, while: { !stopped })
         guard !stopped else { return }
         audioIndex = SubtitleSearch.moved(audioIndex, from: streams, by: added)
         subtitleIndex = SubtitleSearch.moved(subtitleIndex, from: streams, by: added)
@@ -1971,11 +2402,13 @@ import VideoToolbox
         engine?.setSubtitleStyle(style ?? .system())
     }
     public func setSpeed(_ value: Float) {
+        guard !isLive else { return }
         speed = PlayerSessionRules.speeds.min { abs($0 - value) < abs($1 - value) } ?? 1
         playerMemory.remember(speed, at: \.speed, for: syncKey)
         if !holding { engine?.rate = speed }
     }
     public func select(subtitle: Int?) {
+        guard !isLive else { return }
         // A file played as it is has its text tracks inside for Apple's player to show, and Kinofin draws PGS over it
         // (`PhonePGSLines`): it plays on. Asked for again, the film went from AVPlayer to mpv, or the frame froze.
         // Not on a TV, where nothing is drawn over the picture: reopened, the server draws it in.
@@ -2106,6 +2539,7 @@ import VideoToolbox
     }
 
     public func select(audio: Int) {
+        guard !isLive else { return }
         audioChange?.cancel()
         // While another stream is loading, a pick is asked for again with the new track, not made in place on the one
         // about to go: the answer on its way was asked for with the old one.
@@ -2215,7 +2649,7 @@ import VideoToolbox
     }
 
     private func clearsHDR(_ opened: Opened) -> Bool {
-        guard !acceptedSDR else { return true }
+        guard !acceptedSDR, !isLive else { return true }
         // A download is the same file every time: asked once.
         if localManifest != nil, playerMemory.changes(for: syncKey).playsHDRInMPV == true { return true }
         if forcedQualityLimit != nil { return true }

@@ -163,6 +163,20 @@ private func ratingsClient(_ asked: @escaping @Sendable (String) -> Void = { _ i
     #expect(home.hero == nil)
 }
 
+/// Trakt and Seerr are asked for the scores the spotlight shows. With Show Spotlight off, each start asked for five and showed none.
+@Test func onlyASpotlightOnScreenAsksForScores() {
+    let titles = [
+        MergedItem(id: "m", copies: [copy("a", tmdb: "603")]), MergedItem(id: "c", copies: [copy("b", critics: 64)]),
+    ]
+    let home = HomePresentation(
+        snapshot: HomeSnapshot(
+            hero: titles, continueWatching: [], nextUp: [], recentMovies: [], recentShows: [], savedAt: .distantPast),
+        watchlist: [], servers: [], allServersDown: false, targets: [])
+    #expect(home.hero?.count == 2)
+    #expect(home.unscored(spotlight: true).map(\.id) == ["m"])
+    #expect(home.unscored(spotlight: false).isEmpty)
+}
+
 private final class Paths: @unchecked Sendable {
     private let lock = NSLock()
     private var paths: [String] = []

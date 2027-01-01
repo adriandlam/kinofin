@@ -333,6 +333,7 @@ extension View {
 struct ProgressBar: View {
     let fraction: Double
     var fill = Palette.progressFill
+    var height: CGFloat = 4
     /// What VoiceOver says the share is of: "42 percent watched", or "downloaded".
     var spoken = "watched"
 
@@ -343,7 +344,7 @@ struct ProgressBar: View {
                     Capsule().fill(fill).frame(width: proxy.size.width * fraction)
                 }
             }
-            .frame(height: 4)
+            .frame(height: height)
             .accessibilityLabel("\(Int(fraction * 100)) percent \(spoken)")
     }
 }

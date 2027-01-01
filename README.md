@@ -22,6 +22,7 @@ You need a Jellyfin server running 10.10 or later. The automatic tests run again
 
 - One library from several Jellyfin servers. A title on more than one server is listed once. Kinofin picks the copy to play, and you can pick another, for a film or an episode.
 - Every library with video in it: movies, TV shows, home videos and music videos.
+- Live TV from your server's tuner or channel list, with what's on now and next.
 - A Home you arrange: choose its rows and their order, add a library, collection, genre or Trakt list, and hide the libraries you don't want to see.
 - Two players: AVPlayer for HDR and AirPlay, and mpv for files the server would otherwise convert. Kinofin picks one for each title, and on the Mac you can choose.
 - Downloads, with a set number of unwatched episodes kept per show. iPhone, iPad and Mac play them offline, and iPhone and iPad can wait for Wi-Fi to fetch them.
@@ -32,7 +33,7 @@ You need a Jellyfin server running 10.10 or later. The automatic tests run again
 
 ## What it doesn't do
 
-Kinofin has no live TV, music, audiobooks, SyncPlay or Chromecast, and it doesn't connect to Plex or Emby. Live TV is planned, the rest isn't. There is no TV app to download yet; one for Android TV and Fire TV is being built in [`android`](android). For now the app is in English only and dark only. The [roadmap](docs/roadmap.md) has the full list and what is planned.
+Kinofin doesn't record live TV. It has no music, audiobooks, SyncPlay or Chromecast, and it doesn't connect to Plex or Emby; none of these are planned. There is no TV app to download yet; one for Android TV and Fire TV is being built in [`android`](android). For now the app is in English only and dark only. The [roadmap](docs/roadmap.md) has the full list and what is planned.
 
 ## Build from source
 

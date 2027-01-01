@@ -99,6 +99,7 @@ public enum EmptyStateWords {
     public static func missing(_ reason: String) -> String { "\(reason), so some titles may be missing." }
     public static let playlists = "Add a movie or episode to a playlist from its menu, and it appears here."
     public static let playlist = "Add a movie or episode to this playlist from its menu."
+    public static let noChannels = String(localized: "Channels show here once your server has found them.")
     /// Play on a playlist or a collection that has none.
     static func nothingToPlay(in list: String) -> String { String(localized: "There’s nothing in “\(list)” to play.") }
     /// A home video library or an album with only pictures in it.

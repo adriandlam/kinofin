@@ -43,6 +43,9 @@ public struct DownloadManifest: Codable, Hashable, Sendable {
     public var headerCount: Int?
     /// The phone's: the app carried it last, not the system (`VPNRule`). Its part can be older than its partial file.
     public var byApp: Bool?
+    /// Download Now: it may use any network until all of it is here. Forgotten, what came in over cellular waited for Wi-Fi
+    /// again once iOS had closed the app.
+    public var anyNetwork: Bool?
     /// What is kept beside the file didn't all come, or came more than a day ago: asked for at launch and when a server
     /// returns.
     public var wantsDetails: Bool { detailsAt.map { abs($0.timeIntervalSinceNow) < 86_400 } != true }
@@ -406,19 +409,16 @@ public struct DownloadStore: Sendable {
         // Subtitles already here are named by their track's number. The server numbers all of them anew once it gains a
         // subtitle file, so the list saved with them stays.
         let savedSubs = keepSaved ? (try? fm.contentsOfDirectory(atPath: folder.appending(path: "subs").path)) ?? [] : []
-        func tracks(_ item: BaseItem?) -> [MediaStream] {
-            (item?.mediaSources?.first { $0.id == m.sourceID } ?? item?.mediaSources?.first)?.mediaStreams ?? []
+        func file(_ item: BaseItem?) -> MediaSource? {
+            item?.mediaSources?.first { $0.id == m.sourceID } ?? item?.mediaSources?.first
         }
-        /// The tracks inside a film, whatever the server's numbers for them are by now.
-        func inside(_ tracks: [MediaStream]) -> [String?] {
-            tracks.filter { $0.isExternal != true }.flatMap { [$0.type.rawValue, $0.codec, $0.language] }
-        }
-        var (served, keepsList) = ([MediaStream](), false)
+        // Renewed without the server's list, nothing says which track a number means by now.
+        var (served, keepsList) = ([MediaStream](), keepSaved)
         if var full = await inTurn({ try await client.item(id: m.itemID) }) {
-            served = tracks(full)
-            // So does the list of a film the server has replaced since: what is here is still the old file.
-            let before = keepSaved ? tracks(item(for: m)) : []
-            keepsList = !savedSubs.isEmpty || !before.isEmpty && inside(before) != inside(served)
+            served = file(full)?.mediaStreams ?? []
+            // So does the list of a film the server has replaced since (another size): what is here is the old file.
+            let size = keepSaved ? file(item(for: m))?.size : nil
+            keepsList = !savedSubs.isEmpty || size != nil && size != file(full)?.size
             if keepsList { full.mediaSources = item(for: m)?.mediaSources ?? full.mediaSources }
             if preserveUserData { full.userData = item(for: m)?.userData ?? full.userData }
             if let data = try? JellyfinJSON.encoder.encode(full) { write(data, "item.json") }
@@ -444,7 +444,8 @@ public struct DownloadStore: Sendable {
             write(data, "images/\(ref.cacheName)")
         }
         let isForMPV = m.convertedBitrate == nil && !DeviceProfile.containers.contains(m.container.lowercased())
-        for track in tracks(item) where track.type == .subtitle && (track.isExternal == true || includeEmbeddedSubtitles) {
+        let tracks = file(item)?.mediaStreams ?? []
+        for track in tracks where track.type == .subtitle && (track.isExternal == true || includeEmbeddedSubtitles) {
             // Nor a subtitle the server already extracted for it, nor one by a number that means another track by now.
             if savedSubs.contains(where: { $0.hasPrefix("\(track.index).") }) { continue }
             if keepsList, !served.contains(track) { continue }

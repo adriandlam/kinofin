@@ -22,6 +22,18 @@ private let defaultSidebar: [SidebarItem] = [
     #expect(library.sidebarRows == defaultSidebar)
 }
 
+/// `defaultSidebar` is what a server without live TV gives.
+@MainActor @Test func liveTVHasARowWhereAServerHasIt() async throws {
+    let folder = try scratchFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let (_, library) = try await signedIn(folder, server: tvServer())
+    let rows: [SidebarItem] = [
+        .home, .explore, .movies, .shows, .liveTV, .collections, .genres, .favorites, .playlists, .downloads,
+    ]
+    #expect(library.sidebarRows == rows)
+    #expect(SidebarItem.liveTV.key == LibraryLink.Kind.liveTV.rawValue && SidebarItem.liveTV.title == "Live TV")
+}
+
 private let serverA = Account(
     serverID: "s1", serverName: "home", baseURL: URL(string: "https://a.example.com")!, userID: "u1",
     userName: "alex", primaryImageTag: nil)

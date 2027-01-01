@@ -27,7 +27,8 @@ struct MetadataLineView: View {
                 // The lines they need, up to three: all three held left a hole over the ratings.
                 ZStack(alignment: .topLeading) {
                     Text(" ").hidden().accessibilityHidden(true)
-                    facts.lineLimit(3)
+                    // On an iPad's page the lines after the first were given no room: "Adventure, 2026, 2 hr 5…".
+                    facts.lineLimit(3).fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else if reservesRows {

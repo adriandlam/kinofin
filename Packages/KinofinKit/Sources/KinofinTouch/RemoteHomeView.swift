@@ -14,6 +14,7 @@ struct RemoteHomeView: View {
     @Environment(SeerrModel.self) private var seerr: SeerrModel?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(TouchBrowsePreferences.self) private var preferences
+    @AppStorage(Preferences.Key.showSpotlight.rawValue) private var showSpotlight = Preferences.Default.showSpotlight
     @State private var pinned: [HomePin.Source: [MergedItem]] = [:]
     @State private var pinnedFor: HomePinLoad?
     /// What every server, or Trakt, has answered for: back from a page, Home asks nothing again, as on the Mac.
@@ -49,6 +50,7 @@ struct RemoteHomeView: View {
         let values = home.presentation(targets: remote.devices.map(\.target), preferences: preferences.values,
                 visibility: preferences.visibility, pinned: pinnedFor?.person == accounts.currentPerson && pinnedFor?.accounts == GridRules.accountIDs(home.servers) ? pinned : [:],
                 traktLists: traktShelves, trakt: { trakt.scores($0) }, critics: { item in seerr?.critics.score(for: item) }, saved: downloads.savedIDs)
+        let unscored = values.unscored(spotlight: showSpotlight)
         return PhoneHomeView(
             values: values,
             refresh: {
@@ -59,20 +61,21 @@ struct RemoteHomeView: View {
             play: { item, target in Task { await play(item, on: target) } },
             playsOn: { remote.playNotice(for: $0) },
             startOver: { item in Task { await remote.playFromLibrary(item, startPositionTicks: 0) } },
-            replacement: replacement ?? (values.isEmpty ? AnyView(HomeEmptyView(detail: home.emptyDetail) { await home.refresh() }) : nil),
-            editHome: AnyView(RemoteBrowseSettings(editingHome: true, title: "Edit Home")))
-            .modifier(FirstCardAhead(first: values.shelves.first { $0.row == .builtIn(.upNext) }?.tiles?.first?.item))
-            // The hero's titles only, never every tile: one no copy has a Tomatometer for asks Trakt, then Seerr,
-            // once a session, and its badge shows once known, the same one its page shows.
-            .task(id: values.hero?.map(\.item.id)) {
-                let needing = (values.hero ?? []).map(\.item).filter { CriticsRules.jellyfin($0) == nil }
-                guard !needing.isEmpty else { return }
-                let client = await seerr?.client()
-                for item in needing {
-                    let scores = await trakt.loadScores(item)
-                    await seerr?.critics.load(for: item, trakt: scores, client: client)
-                }
+            replacement: replacement
+                ?? (values.isEmpty ? AnyView(HomeEmptyView(detail: home.emptyDetail) { await home.refresh() }) : nil),
+            editHome: AnyView(RemoteBrowseSettings(editingHome: true, title: "Edit Home"))
+        )
+        .modifier(FirstCardAhead(first: values.shelves.first { $0.row == .builtIn(.upNext) }?.tiles?.first?.item))
+        // The hero's titles only, never every tile: one no copy has a Tomatometer for asks Trakt, then Seerr,
+        // once a session, and its badge shows once known, the same one its page shows.
+        .task(id: unscored.map(\.id)) {
+            guard !unscored.isEmpty else { return }
+            let client = await seerr?.client()
+            for item in unscored where !Task.isCancelled {
+                let scores = await trakt.loadScores(item)
+                await seerr?.critics.load(for: item, trakt: scores, client: client)
             }
+        }
     }
 
     private var pinnedTraktLists: [TraktList] { trakt.lists(in: preferences.values.home) }

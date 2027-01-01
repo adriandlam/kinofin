@@ -209,7 +209,6 @@ public final class Downloader {
     /// Failed attempts in a row, for the wait before the next.
     @ObservationIgnored private var attempts: [Download.ID: Int] = [:]
     @ObservationIgnored private var log = DownloadLog()
-    @ObservationIgnored private var allowedAnyNetwork: Set<Download.ID> = []
     @ObservationIgnored private var endedShort: Set<Download.ID> = []
     /// Servers that say who they are before they are asked for a file nothing has come of yet: it was added while they
     /// were away, or it is from before this launch.
@@ -262,8 +261,6 @@ public final class Downloader {
         let needed = fresh.map(\.total).sizeSum()
         let room = room(reserved: Download.reservedBytes(downloads.lazy.filter { !self.rests($0) }))
         for m in fresh {
-            // Download Now was for this title's last download, which is gone.
-            allowedAnyNetwork.remove(Download.id(m))
             do {
                 try store.create(m)
                 // `pump` weighs it, after what waits already.
@@ -308,10 +305,11 @@ public final class Downloader {
 
     /// Download Now: this one may use a hotspot or Low Data Mode.
     public func downloadNow(_ id: Download.ID) {
-        guard let i = index(id) else { return }
-        allowedAnyNetwork.insert(id)
-        if downloads[i].state == .waiting(.wifi) { downloads[i].state = .queued }
         take(id)
+        guard let i = index(id) else { return }
+        downloads[i].manifest.anyNetwork = true
+        try? store.save(downloads[i].manifest)
+        if downloads[i].state == .waiting(.wifi) { downloads[i].state = .queued }
         pump()
     }
 
@@ -393,9 +391,11 @@ public final class Downloader {
     }
 
     /// Whoever uses Kinofin now asks for one that rests: it comes for them, and goes with the other's kept show no longer.
+    /// Nor with the other's Download Now, which let it use their hotspot.
     private func take(_ id: Download.ID, for owner: String? = nil, rule: String? = nil) {
         guard let i = index(id), rests(downloads[i]) else { return }
         (downloads[i].manifest.ownerUserID, downloads[i].manifest.ruleID) = (owner, rule)
+        downloads[i].manifest.anyNetwork = nil
         try? store.save(downloads[i].manifest)
         downloads.sortQueue()
     }
@@ -460,7 +460,7 @@ public final class Downloader {
         if m.convertedBitrate == nil, DownloadResponse.isWholeFile(bytes: onDisk, expected: m.total) {
             return finish(i, bytes: onDisk)
         }
-        let anyNetwork = allowedAnyNetwork.contains(id)
+        let anyNetwork = m.anyNetwork == true
         guard anyNetwork || !isMeteredUnderVPN else { return downloads[i].state = .waiting(.wifi) }
         // Without the server's Last-Modified, a changed file can't be told apart: the part is thrown away instead.
         let offset = m.convertedBitrate != nil || m.lastModified == nil || onDisk > m.total ? 0 : onDisk
@@ -605,6 +605,10 @@ public final class Downloader {
         if whole, (try? store.finish(m)) != nil {
             downloads[i].bytes = bytes
             downloads[i].state = .done
+            if m.anyNetwork != nil {
+                downloads[i].manifest.anyNetwork = nil
+                try? store.save(downloads[i].manifest)
+            }
             return
         }
         if let part = try? store.partURL(m) { try? FileManager.default.removeItem(at: part) }
@@ -660,7 +664,7 @@ public final class Downloader {
 
     private func meteredChanged() {
         guard isMeteredUnderVPN else { return retryWaiting() }
-        for id in transfers.values.map(\.id) where !allowedAnyNetwork.contains(id) {
+        for id in transfers.values.map(\.id) where download(id)?.manifest.anyNetwork != true {
             cancelTransfer(of: id)
             // `start` has it wait for Wi-Fi.
             if let i = index(id) { downloads[i].state = .queued }

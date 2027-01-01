@@ -55,7 +55,7 @@ Seerr behind a login proxy doesn't work yet.
 
 Kinofin opens `kinofin://` links from Shortcuts, Home Assistant and other apps.
 
-- `kinofin://item/<serverID>/<itemID>` opens the title's page (an episode opens its show).
+- `kinofin://item/<serverID>/<itemID>` opens the title's page (an episode opens its show, a channel opens Live TV).
 - `kinofin://play/<serverID>/<itemID>` opens the title's page too, so that a web page can't start playback. To play it,
   use the Play action in Shortcuts.
 
@@ -92,6 +92,19 @@ titles, faded, until you open it again or refresh it. With only one of several s
 To see the other titles, turn off Downloaded Only in the page's sort menu. The page of a movie or show you have opened
 before is there to read, with its cast, its pictures and every episode. Only what is downloaded plays. Clear, beside the
 artwork cache's size in Settings, removes these pages too. Signing out of a server removes those you opened there.
+
+## Live TV
+
+Library (the sidebar on the Mac) has a Live TV row once a server has a tuner and your account may watch it. It lists the
+channels with what is on now and next, and a click or tap plays one. Tuners, channels and the guide are set up in
+Jellyfin, under Dashboard › Live TV. Without a guide there, Kinofin shows the channels' names alone.
+
+Channels keep the server's order. The groups of an M3U list aren't shown, so add the channels you watch to your favorites:
+they stand at the top. Hold a channel or swipe it to the left on iPhone and iPad. On the Mac, click the heart in its row.
+
+A paused channel goes on where it was, and Go to Live returns to the broadcast. The channel is closed, so that its tuner
+is free, after 30 minutes paused, when you leave Kinofin on iPhone or iPad with it paused, and when the Mac goes to
+sleep. Play opens it again, live.
 
 ## A title's page
 

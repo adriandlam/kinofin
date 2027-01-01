@@ -10,10 +10,15 @@ public struct RemoteNowPlayingItem: Decodable, Equatable, Sendable {
     public var runTimeTicks: Int64?
     public var mediaStreams: [MediaStream]?
     public var userData: UserData?
+    /// "TV" or "Radio": only a TV channel says so.
+    public var channelType: String?
+    /// Nil where the server doesn't know it, also when it says 0: every skip went to the start.
+    package var length: Int64? { runTimeTicks.flatMap { $0 > 0 ? $0 : nil } }
 
     public init(
         id: String, name: String, seriesName: String? = nil, parentIndexNumber: Int? = nil,
-        indexNumber: Int? = nil, runTimeTicks: Int64? = nil, mediaStreams: [MediaStream]? = nil, userData: UserData? = nil
+        indexNumber: Int? = nil, runTimeTicks: Int64? = nil, mediaStreams: [MediaStream]? = nil,
+        userData: UserData? = nil, channelType: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -23,11 +28,13 @@ public struct RemoteNowPlayingItem: Decodable, Equatable, Sendable {
         self.runTimeTicks = runTimeTicks
         self.mediaStreams = mediaStreams
         self.userData = userData
+        self.channelType = channelType
     }
 
     enum CodingKeys: String, CodingKey {
         case id = "Id", name = "Name", seriesName = "SeriesName", parentIndexNumber = "ParentIndexNumber"
         case indexNumber = "IndexNumber", runTimeTicks = "RunTimeTicks", mediaStreams = "MediaStreams", userData = "UserData"
+        case channelType = "ChannelType"
     }
 }
 
@@ -149,12 +156,13 @@ extension JellyfinClient {
         }
     }
 
+    /// The devices whose connection is open, so that a Play gets there. Without `activeWithinSeconds`: the server
+    /// counts from a device's last request, and a TV that stands at its Home sends none. After sixteen minutes it was
+    /// missing from Play On.
     public func sessions() async throws -> [RemoteSessionInfo] {
         guard let userID else { throw JellyfinError.unauthorized }
-        let list: SessionList = try await send("GET", "/Sessions", query: [
-            URLQueryItem(name: "controllableByUserId", value: userID),
-            URLQueryItem(name: "activeWithinSeconds", value: "960"),
-        ])
+        let list: SessionList = try await send(
+            "GET", "/Sessions", query: [URLQueryItem(name: "controllableByUserId", value: userID)])
         return list.sessions
     }
 

@@ -62,6 +62,39 @@ import UniformTypeIdentifiers
         #expect(cache.image(for: other) == nil)
     }
 
+    /// A quick scrub through the whole film before the server has said where its pictures are: one sheet, where the finger
+    /// is by then, and none once it let go.
+    @Test(arguments: [true, false]) func aScrubBeforeTheInfoLoadsOnlyWhereItEnds(letsGo: Bool) async throws {
+        let sheetData = try sheet()
+        let info =
+            #"{"Trickplay":{"source":{"320":{"Width":320,"Height":180,"TileWidth":2,"TileHeight":1,"#
+            + #""ThumbnailCount":16,"Interval":10000}}}}"#
+        let transport = FakeTransport { request in
+            (200, request.url?.path.contains("/Trickplay/") == true ? sheetData : Data(info.utf8))
+        }
+        let gate = GatedTransport(transport)
+        let client = JellyfinClient(
+            baseURL: URL(string: "https://serving.example.com")!,
+            identity: ClientIdentity(deviceID: "phone", deviceName: "Phone"),
+            token: "t", userID: "user", transport: gate)
+        let source = NowPlayingPreviewSource(serverID: "s", itemID: "item", sourceID: "source", client: client)
+        let cache = NowPlayingPreviewCache()
+        gate.hold { _ in true }
+        let opening = Task { await cache.prepare(source) }
+        await gate.untilHeld()
+        let dragID = cache.beginDrag()
+        let passed = (0..<8).map { sheet in
+            Task { await cache.show(at: Int64(sheet) * 20 * 10_000_000, source: source, dragID: dragID) }
+        }
+        for _ in 0..<50 { await Task.yield() }
+        if letsGo { cache.endDrag() }
+        gate.open()
+        await opening.value
+        for show in passed { await show.value }
+        #expect(transport.requests.dropFirst().compactMap(\.url?.lastPathComponent) == (letsGo ? [] : ["7.jpg"]))
+        #expect((cache.image(for: source) != nil) == !letsGo)
+    }
+
     /// A film scrubbed from end to end kept every sheet. The twelve nearest to the finger stay, also when a far one
     /// comes in late; one that was let go is asked for again once the finger is back on it.
     @Test func twelveSheetsStayAndOneLetGoComesBack() async throws {

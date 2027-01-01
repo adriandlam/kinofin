@@ -123,6 +123,8 @@ private let header = ServerHeader(name: "CF-Access-Client-Id", value: "9f2c-a-lo
         let url = try address(model)
         let gone = await relay.listener
         gone?.cancel()
+        // It lets go a moment later. Until then it still hears the relay's knock, and nothing would listen again.
+        while let gone, gone.state != .cancelled { await Task.yield() }
         server.stop()
         try await server.start()
         if inFront { model.cameBack() } else { model.togglePlayback() }

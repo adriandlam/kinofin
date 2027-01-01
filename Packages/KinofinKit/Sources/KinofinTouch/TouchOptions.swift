@@ -35,6 +35,8 @@ extension EnvironmentValues {
 private struct TouchOptions<Options: View>: ViewModifier {
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.inInspector) private var inInspector
+    /// Both sizes are counted at the usual text size. The system keeps a popover's height on the screen.
+    @ScaledMetric private var textScale: CGFloat = 1
     let isPresented: Binding<Bool>
     let idealWidth: CGFloat
     let idealHeight: CGFloat?
@@ -48,7 +50,10 @@ private struct TouchOptions<Options: View>: ViewModifier {
                     // A popover closes with a tap outside: no Close in it (HIG popovers). Read from the presenter's
                     // width, since a popover's own content is always compact.
                     .environment(\.touchOptionsIsPopover, wide)
-                    .frame(idealWidth: wide ? idealWidth : nil, idealHeight: wide ? idealHeight : nil)
+                    .frame(
+                        idealWidth: wide ? max(idealWidth, min(540, idealWidth * textScale)) : nil,
+                        idealHeight: wide ? idealHeight.map { $0 * max(1, textScale) } : nil
+                    )
                     .presentationCompactAdaptation(.sheet)
                     // Solid, as Settings' grouped lists are: clear glass over bright artwork took the grey text below
                     // 3:1 and tinted the rows (accessibility: contrast).

@@ -45,8 +45,8 @@ public enum SampleBufferReadiness {
     func start(at seconds: Double)
     /// A new stream for the same title (track change, recovery, a lower limit) at `seconds`, paused (the phone's
     /// AVPlayer goes on as it was). Returns once it has taken over: landed already when `currentTime` says where it is,
-    /// else `.landed` follows.
-    func replace(with url: URL, at seconds: Double) async
+    /// else `.landed` follows. `wanted` turns false when it isn't to: the stream playing then stays.
+    func replace(with url: URL, at seconds: Double, while wanted: @escaping @MainActor () -> Bool) async
     func play()
     func pause()
     func seek(to seconds: Double)
@@ -237,6 +237,8 @@ public enum EngineEvent: Equatable, Sendable {
     case loading
     /// AVPlayer, until a new stream first plays: how fast it comes in, bits per second (`OpeningPace`).
     case arriving(Int)
+    /// mpv, back from the background: whether the picture dropped there is up again. The sound plays on without it.
+    case picture(Bool)
 }
 
 /// What mpv is made with.
@@ -262,15 +264,36 @@ public struct MPVMedia: Sendable {
     public var segments: (@Sendable (_ stream: URL, _ seconds: Double, _ folder: URL) async -> Data?)?
     /// Opens on the keyframe before its place, not at the very frame (`PlaybackClock.opensOnKeyframe`).
     public var onKeyframe = false
+    /// A TV channel. A dropped line is given up on soon, and the model asks for the channel again: what mpv would redial
+    /// is a stream the server has ended.
+    public var isLive = false
 
     public init(url: URL, sidecars: [Int: URL] = [:], itemID: String? = nil, isMP4: Bool = false) {
         (self.url, self.sidecars, self.itemID, self.isMP4) = (url, sidecars, itemID, isMP4)
     }
 
-    /// `segments` for `source`'s streams, unless it has no end.
-    package mutating func takeSegments(from client: JellyfinClient, of source: MediaSource) {
+    /// For a title nobody has asked for yet. Six seconds of film: enough to play on from, and little to have fetched for
+    /// somebody who stops at the credits. Closed again beside the film that plays, it would take that one's sound along.
+    package mutating func opensAhead(of source: MediaSource) {
+        loadsAhead = min(max((source.bitrate ?? 0) / 8 * 6, 4 << 20), 32 << 20)
+        opensSilently = true
+    }
+
+    /// `segments` for `source`'s streams, unless it has no end. `refused`: the server says that it can't make them. mpv
+    /// then asks by itself, but wouldn't say why they don't come, and Jellyfin 12.4 gives a second question no answer.
+    package mutating func takeSegments(
+        from client: JellyfinClient, of source: MediaSource, refused: @escaping @MainActor (URL) -> Void
+    ) {
         guard let ticks = source.runTimeTicks else { return }
-        segments = { try? await client.segments(of: $0, lasting: ticks, from: $1, in: $2) }
+        segments = { stream, seconds, folder in
+            do {
+                return try await client.segments(of: stream, lasting: ticks, from: seconds, in: folder)
+            } catch {
+                // Given up on, its conversion may have been ended: no word that the server can't.
+                if case JellyfinError.server(status: 500) = error, !Task.isCancelled { await refused(stream) }
+                return nil
+            }
+        }
     }
 }
 

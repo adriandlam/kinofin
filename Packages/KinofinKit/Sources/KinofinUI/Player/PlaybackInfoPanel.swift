@@ -16,7 +16,9 @@ struct PlaybackInfoPanel: View {
                 row("Player", Self.engine(model.engineKind, reason: model.mpvReason))
                 row("Playback", Self.method(model.method))
                 if !why.isEmpty { row("Why", why.joined(separator: ", ")) }
-                row("Copy", "\(model.copy.quality) from \(model.copy.serverName)")
+                // The server says of a channel's tracks only what it guesses, and none of them can be picked.
+                let copy = model.isLive ? "" : "\(model.copy.quality) from "
+                row("Copy", copy + model.copy.serverName)
                 if model.saved != nil {
                     row("Source", "Playing the downloaded file.")
                 } else {
@@ -26,7 +28,10 @@ struct PlaybackInfoPanel: View {
                 if let stream = audio.first(where: { $0.index == model.audioIndex }) {
                     row("Audio", TrackLabels.label(stream, among: audio))
                 }
-                row("Subtitles", subtitles.first { $0.index == model.subtitleIndex }.map { TrackLabels.label($0, among: subtitles) } ?? "Off")
+                if !model.isLive {
+                    let shown = subtitles.first { $0.index == model.subtitleIndex }
+                    row("Subtitles", shown.map { TrackLabels.label($0, among: subtitles) } ?? "Off")
+                }
             }
             if model.engineKind == .mpv || !model.airPlaysVideo {
                 Text(model.engineKind == .mpv ? PlayerModel.mpvLimits : ServerAccessWords.airPlay)

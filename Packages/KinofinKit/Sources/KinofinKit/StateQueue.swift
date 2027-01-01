@@ -217,7 +217,7 @@ public actor StateQueue {
     }
 
     /// Where a session got to, waiting for a server that didn't take the report; it replaces the copy's earlier one.
-    /// nil: a report landed (or too little was watched to keep), and nothing waits for the copy.
+    /// nil: a report landed, and nothing waits for the copy.
     public func wait(_ kind: StateChange.Kind?, itemID: String, serverID: String) {
         let before = pending
         pending.removeAll { $0.itemID == itemID && $0.serverID == serverID && $0.kind.sort == 2 }

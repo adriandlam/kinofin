@@ -1014,6 +1014,44 @@ private final class TestClock: @unchecked Sendable {
     #expect(model.items.count == limit * 5 && model.partial)
 }
 
+/// A server that fails in the middle of a refresh keeps the titles on screen, so the rest of its pages is no use to anybody.
+@MainActor @Test func aRefreshAsksAFailingServerForNoMore() async throws {
+    let folder = try scratchFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let failing = Locked(false)
+    let transport = FakeTransport { request in
+        let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let start = query.first { $0.name == "startIndex" }?.value.flatMap(Int.init) ?? 0
+        let count = query.first { $0.name == "limit" }?.value.flatMap(Int.init) ?? 0
+        guard failing.value else { return (200, try page([gridItem("Old Film")])) }
+        guard start == 0 else { return (503, Data()) }
+        let films = try page((0..<count).map { gridItem("Film \($0)") })
+        var json = try #require(JSONSerialization.jsonObject(with: films) as? [String: Any])
+        json["TotalRecordCount"] = 20_000
+        return (200, try JSONSerialization.data(withJSONObject: json))
+    }
+    let client = JellyfinClient(
+        baseURL: URL(string: "https://s1.example.com")!,
+        identity: ClientIdentity(deviceID: "phone", deviceName: "Phone"), token: "t", userID: "alex",
+        transport: transport)
+    let servers = [SignedInServer(id: "s1", name: "s1", client: client)]
+    let cache = HomeCache(file: folder.appending(path: "home.json"))
+    let model = LibraryGridModel(kind: .movies, defaults: gridDefaults(), cache: cache)
+    await model.load(servers: servers, failing: [])
+    #expect(model.all.map(\.title) == ["Old Film"])
+
+    failing.value = true
+    let before = transport.requests.count
+    await model.load(servers: servers, failing: [], force: true)
+    // The pages on the way as the first small one fails: 113 before.
+    #expect(transport.requests.count - before <= 18)
+    #expect(model.all.map(\.title) == ["Old Film"] && model.partial && !model.failed)
+
+    failing.value = false
+    await model.load(servers: servers, failing: [])
+    #expect(!model.partial)
+}
+
 /// With one question in a hundred lost, a list of 20,000 titles was whole in three loads of eight, and none of it was kept.
 @MainActor @Test func aPageLostOnTheWayIsAskedForOnceMore() async throws {
     let folder = try scratchFolder()

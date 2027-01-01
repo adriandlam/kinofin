@@ -241,6 +241,36 @@ private func address(_ path: String = "") -> URL {
         for request in signedIn { #expect(try await transport.send(request).1.statusCode == 200) }
     }
 
+    /// A Close of a channel may be sent again only when the server never saw it: it counts every copy.
+    @Test func whatNeverLeftIsToldApart() async throws {
+        let isAsked = Locked(false)
+        let hold = DispatchSemaphore(value: 0)
+        let server = try await SecureStubServer { request in
+            if request.path == "/slow" {
+                isAsked.value = true
+                hold.wait()
+            }
+            return .status("200 OK", body: "{}")
+        }
+        let url = server.url
+        let transport = URLSessionTransport()
+        await #expect(throws: JellyfinError.untrustedCertificate) { try await transport.sendOnce(URLRequest(url: url)) }
+        ServerAccess.trust(SecureStubServer.Identity.one.fingerprint, at: url)
+        #expect(try await transport.sendOnce(URLRequest(url: url)).1.statusCode == 200)
+
+        let slow = Task { try await transport.sendOnce(URLRequest(url: url.appending(path: "slow"))) }
+        await waitUntil { isAsked.value }
+        slow.cancel()
+        await #expect(throws: JellyfinError.unreachable) { try await slow.value }
+        hold.signal()
+
+        server.stop()
+        await #expect(throws: NotSent.self) { try await URLSessionTransport().sendOnce(URLRequest(url: url)) }
+        await #expect(throws: JellyfinError.unreachable) {
+            try await URLSessionTransport().sendPatiently(URLRequest(url: url))
+        }
+    }
+
     /// Whoever wrote the certificate wrote its name, and the question shows it.
     @Test func aCertificatesNameIsOneShortLine() {
         let name = ServerCertificate(

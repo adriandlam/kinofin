@@ -33,6 +33,14 @@ enum PlayerAction: Equatable {
         let action: PlayerAction
     }
 
+    /// What a TV channel has nothing for: it has no length to move in, and mpv plays it unless it can't.
+    var needsLength: Bool {
+        switch self {
+        case .seek, .to, .chapter, .speed, .normalSpeed, .switchEngine: true
+        default: false
+        }
+    }
+
     /// The Playback menu, in order; the one table both the keys and the menu read.
     static func menu(
         step: Double, bigStep: Double, playing: Bool, muted: Bool = false, subtitles: Bool = false, pictureInPicture: Bool = false
@@ -151,11 +159,14 @@ struct PlayerFocus {
     var nextTitle = "Next Episode"
     var playNextEpisode: (@MainActor () -> Void)?
     var playPreviousEpisode: (@MainActor () -> Void)?
+    /// A TV channel plays.
+    var live = false
     let perform: (PlayerAction) -> Void
 
     /// Whether there is anything for the action to act on.
     func allows(_ action: PlayerAction) -> Bool {
-        switch action {
+        if live, action.needsLength { return false }
+        return switch action {
         case .chapter: chapters
         case .toggleSubtitles, .cycleSubtitles: hasSubtitles
         case .cycleAudio: hasOtherAudio
@@ -265,7 +276,7 @@ extension PlaybackCommands {
         ) {
             Text("Off").tag(SleepTimer.Choice?.none)
             Divider()
-            ForEach(SleepTimer.choices, id: \.self) { choice in
+            ForEach(SleepTimer.choices(live: player?.live == true), id: \.self) { choice in
                 if choice == .endOfTitle { Divider() }
                 Text(choice.title(movie: player?.movie ?? false)).tag(Optional(choice))
             }

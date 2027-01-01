@@ -28,6 +28,11 @@ private func item(_ type: String) -> BaseItem {
         #expect(NowPlayingExtras.picture(for: episode, hideSpoilers: true) == nil)
     }
 
+    @Test func aChannelsPictureIsItsLogo() {
+        let logo = NowPlayingExtras.picture(for: item("TvChannel"), hideSpoilers: true)
+        #expect(logo?.itemID == "item" && logo?.kind == .primary && logo?.tag == "still")
+    }
+
     @Test func titlesWithNoPicturesKeepThePlaceholder() {
         #expect(NowPlayingExtras.picture(for: BaseItem(id: "film", name: "Film", serverID: "s", type: "Movie"), hideSpoilers: false) == nil)
         #expect(NowPlayingExtras.picture(for: nil, hideSpoilers: false) == nil)
