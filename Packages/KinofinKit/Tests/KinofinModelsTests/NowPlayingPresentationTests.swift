@@ -1,7 +1,9 @@
 import Foundation
-import KinofinKit
 import KinofinModels
+import KinofinTestSupport
 import Testing
+
+@testable import KinofinKit
 
 private let second: Int64 = 10_000_000
 private let episode = RemoteNowPlayingItem(
@@ -33,6 +35,23 @@ private func presentation(item: RemoteNowPlayingItem?, playing: Bool = true) -> 
         let value = presentation(item: RemoteNowPlayingItem(id: "film", name: "Arrival"))
         #expect(value.title == "Arrival")
         #expect(value.episodeNumber == nil && value.episodeName == nil)
+    }
+
+    /// Its place starts over with every report, its file is a placeholder without streams, and nobody has watched it.
+    @Test func aChannelHasNoTimesVersionOrWatchedMark() throws {
+        let sessions = try JellyfinJSON.decoder.decode(
+            [RemoteSessionInfo].self, from: Fixture.data("livetv-sessions-playing.json"))
+        let session = TargetSession(serverID: "server", session: try #require(sessions.first))
+        let target = RemoteTarget(name: "Den", deviceID: "mac", kind: .mac, sessions: [session])
+        let value = NowPlayingPresentation(
+            target: target, targets: [], position: 7 * second, paused: false, playing: true, volume: nil,
+            controls: [.playPause, .stop, .displayContent, .audio, .subtitle], step: 10, issue: nil,
+            version: CaptionFacts(["SD", "Open Films"]), menuHeader: "SD, Direct Play, Open Films")
+        #expect(value.isLive && value.title == "Harbour News" && value.playing)
+        #expect(value.position == nil && value.duration == nil)
+        #expect(value.version == nil && value.menuHeader == nil && !value.allTracks.available)
+        #expect(value.menu == [.showOn("Den"), .stop] && !value.watched)
+        #expect(!presentation(item: episode).isLive && presentation(item: episode).menu.contains(.watched(false)))
     }
 
     @Test func missingEpisodeNumbersDoNotInventThem() {

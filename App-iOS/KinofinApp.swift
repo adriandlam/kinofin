@@ -99,6 +99,7 @@ struct KinofinApp: App {
             return browsePreferences.visibility.items(items).map { home?.projectWatched($0) ?? $0 }
         }
         (playback.shown, remote.shown) = (shown, shown)
+        remote.channelServers = { [weak playback] in playback?.channelServers ?? [] }
         _remote = State(initialValue: remote)
         _away = State(initialValue: away)
         let settings = SettingsModel(accounts: signedIn, remote: remote, defaults: .standard)
@@ -184,12 +185,18 @@ struct KinofinApp: App {
             .phonePlayer(playback) {
                 home.titlePages.expire()
                 async let lists: Void = library.played()
+                // One asked as the title went into Picture in Picture doesn't have where it was left.
+                await home.settled()
                 await home.refresh()
                 await lists
             }
             .environment(away)
             .onChange(of: signedInAccounts.phase) { _, _ in Task { await away.sync() } }
             .modifier(DeviceReports(remote: remote, changed: targetsChanged))
+            .modifier(
+                RemoteListening(
+                    remote: remote, playback: playback, inFront: inFront, inBackground: scenePhase == .background)
+            )
             .onChange(of: remote.playingItems) { _, _ in Task { await away.sync() } }
             // The issue is the title: it says what happened (alerts.md › Content), where the app's name said nothing.
             .alert(away.issue ?? "", isPresented: Binding(get: { away.issue != nil }, set: { if !$0 { away.issue = nil } })) { Button("OK", role: .cancel) { away.issue = nil } }
@@ -280,6 +287,7 @@ struct KinofinApp: App {
                 guard signedInAccounts.serversRevision > 0 else { return }
                 library.replaceServers(signedInAccounts.servers)
                 downloads.servers = signedInAccounts.servers
+                playback.follow(signedInAccounts.servers)
                 async let remoteUpdate: Void = remote.replaceServers(signedInAccounts.servers)
                 await home.replaceServers(signedInAccounts.servers)
                 await downloads.update(servers: signedInAccounts.servers)
@@ -319,10 +327,7 @@ struct KinofinApp: App {
                     await home.health.check()
                 }
             }
-            // By the background too: a Play from Siri that gets through only after the app was left connects the remote
-            // there. That connection is closed on the way back in, for it may be dead, and once active there is a new one.
             .task(id: [scenePhase != .background, inFront]) {
-                async let remoteUpdate: Void = remote.setActive(inFront)
                 await home.setActive(inFront)
                 if inFront {
                     await downloads.update(servers: signedInAccounts.servers)
@@ -330,8 +335,23 @@ struct KinofinApp: App {
                     // a title added on another device joins Home's shelf then, not at every return to the app.
                     await trakt.start()
                 }
-                await remoteUpdate
             }
+    }
+}
+
+/// The remote's connections, while the app is in front. And for as long as a TV channel is held or closing: the server
+/// closes one by itself when this device's last connection ends, and counts one viewer too many out. And until a Sign
+/// Out is through: one that ends beside it can end Jellyfin itself.
+private struct RemoteListening: ViewModifier {
+    let remote: RemoteModel
+    let playback: TouchPlayback
+    let inFront, inBackground: Bool
+
+    func body(content: Content) -> some View {
+        let listens = inFront || !playback.channelServers.isEmpty || remote.signingOut > 0
+        // By the background too: a Play from Siri that gets through only after the app was left connects the remote
+        // there. That connection is closed on the way back in, for it may be dead, and once active there is a new one.
+        content.task(id: [!inBackground, listens]) { await remote.setActive(listens) }
     }
 }
 

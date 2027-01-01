@@ -1,6 +1,9 @@
 import AVFoundation
 import KinofinKit
 import Observation
+#if os(iOS)
+import UIKit
+#endif
 
 /// AVPlayer as a `PlaybackEngine`, for the Mac, the iPhone and the iPad; `Rules` says where they differ. Observable for
 /// `player`, which a new stream replaces on the Mac and AirPlay's button follows.
@@ -15,12 +18,12 @@ import Observation
         /// Playing follow. Otherwise it loads in a player of its own and takes over once it is ready. The phone does
         /// that too while a picture is up, but there the model loads it (`preroll`) and gives it an engine of its own:
         /// the stream before may be mpv's.
-        let keepsPlayer: Bool
+        package var keepsPlayer: Bool
         /// The engine's own layer shows the picture. The phone's surface has one, which lets go of the player in the
         /// background so the sound plays on: a second layer holding it would pause it there.
         let showsPicture: Bool
         /// AirPlay may take the picture.
-        let externalPlayback: Bool
+        package var externalPlayback: Bool
         /// The opening seek is asked for at once, not when the item has loaded, so loading begins where it goes.
         let seeksBeforeLoading: Bool
         /// The opening seek's timescale. The phone's is the one `preroll` seeks by, as in build 21: a stream handed
@@ -55,7 +58,7 @@ import Observation
     package var layer: CALayer { video }
     @ObservationIgnored package var onEvent: (@MainActor (EngineEvent) -> Void)?
 
-    @ObservationIgnored private let rules: Rules
+    @ObservationIgnored package var rules: Rules
     @ObservationIgnored private let subtitles: TextSubtitles
     @ObservationIgnored private let make: @MainActor (URL) -> AVPlayer
     /// Where the opening seek goes.
@@ -85,6 +88,9 @@ import Observation
     @ObservationIgnored private var picks: [StreamKind: Int] = [:]
     /// The current item has failed. It can say so twice, by its status and by not playing to its end.
     @ObservationIgnored private var failed = false
+    /// Since when on its clock a renamed film plays without its first picture, and what one would come out of
+    /// (`missesPicture`).
+    @ObservationIgnored private var unseen: (since: Double, output: AVPlayerItemVideoOutput?)?
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var itemObservations: [NSKeyValueObservation] = []
@@ -271,21 +277,23 @@ import Observation
     /// it stands at the same moment: the picture never goes black between them. One that hasn't loaded within
     /// `KeepUpOffer.stallLimit` takes over as it is, and lands (`.landed`) once it can. Returns once it has taken over.
     /// With `Rules.keepsPlayer` the item is swapped in the player instead, which plays or waits as it did, and lands.
-    package func replace(with url: URL, at seconds: Double) async {
+    package func replace(
+        with url: URL, at seconds: Double, while wanted: @escaping @MainActor () -> Bool = { true }
+    ) async {
+        replaces += 1
         if rules.keepsPlayer {
             unwatch()
-            (landed, seekingTo) = (false, nil)
+            (seeked, landed, seekingTo) = (false, false, nil)
             seeks += 1
             player.replaceCurrentItem(with: AVPlayerItem(opening: url))
             allowExternalPlayback()
             start(at: seconds)
             return
         }
-        replaces += 1
         let turn = replaces, old = player
         let next = make(url)
         Self.leaveTracks(to: next)
-        func current() -> Bool { turn == replaces && !closed && !Task.isCancelled }
+        func current() -> Bool { turn == replaces && !closed && !Task.isCancelled && wanted() }
         let at = CMTime(seconds: seconds, preferredTimescale: 10_000_000)
         let before = seeks
         // Mid-seek the old clock still says where it was: the new one goes where the seek went. A failed stream's clock
@@ -295,25 +303,9 @@ import Observation
             if failed || !landed { return seeks == before ? at : CMTime(seconds: sought, preferredTimescale: 600) }
             return seekingTo.map { CMTime(seconds: $0, preferredTimescale: 600) } ?? old.currentTime()
         }
-        var ready = false
-        if let item = next.currentItem {
-            item.preferredForwardBufferDuration = rules.forwardBuffer
-            Self.load(next, at: here())
-            let deadline = ContinuousClock.now + KeepUpOffer.stallLimit
-            func waits() -> Bool { ContinuousClock.now < deadline && current() }
-            // ponytail: polled, not observed; 50 ms is under a frame's notice next to the server's start.
-            while item.status == .unknown, waits() { try? await Task.sleep(for: .milliseconds(50)) }
-            if item.status == .readyToPlay, waits() {
-                let limit = Self.endSeeks(of: item, once: waits)
-                ready = await next.seek(to: at, toleranceBefore: .zero, toleranceAfter: .zero)
-                // The old one played on, or was sought, while this one sought: catch up, a short seek inside what
-                // just loaded.
-                if ready, old.timeControlStatus != .paused || here() != at {
-                    ready = waits() ? await next.seek(to: here(), toleranceBefore: .zero, toleranceAfter: .zero) : false
-                }
-                limit.cancel()
-            }
-        }
+        next.currentItem?.preferredForwardBufferDuration = rules.forwardBuffer
+        let ready = await Self.loadBeside(
+            next, at: here, plays: { self.landed && !self.failed && old.timeControlStatus == .playing }, while: current)
         guard current() else {
             next.replaceCurrentItem(with: nil)
             return
@@ -350,63 +342,80 @@ import Observation
         }
     }
 
-    /// The phone's new stream in a player of its own, loaded and sought to where playback is (`here`) while the old
-    /// stream plays on, as `replace` does on the Mac. Handed over ready, the picture changes within a frame; handed over
-    /// at once, the last frame stood still while the server started converting (TestFlight build 7, 2026-12-17:
-    /// "switching subtitles freezes the frame"). It is handed over once `handoverAhead` seconds are loaded past `here`,
-    /// so its engine can play at once (`prerolled`): the pick shows that much later, with the old stream still playing,
-    /// for a shorter silence at the cut. One whose seek hasn't landed within `stallLimit`, or that hasn't loaded that
-    /// far `handoverAhead` seconds after it did, is handed over as it is and opens like a
-    /// first stream. The whole player takes over, as on the Mac: its item handed to the one playing ended the
-    /// app ("An AVPlayerItem cannot be associated with more than one instance of AVPlayer", 2026-12-19), as AVPlayer
-    /// lets go of an item a moment after it is told to. `wanted` turns false when a later pick replaces this one.
-    package static func preroll(
-        _ scratch: AVPlayer, at here: @escaping @MainActor () -> Double, while wanted: @escaping @MainActor () -> Bool
-    ) async -> AVPlayer? {
-        guard let item = scratch.currentItem else { return nil }
-        scratch.allowsExternalPlayback = false
-        leaveTracks(to: scratch)
-        load(scratch, at: CMTime(seconds: here(), preferredTimescale: 600))
+    /// Loads `next` where the old stream is (`here`), and returns whether it stands there. While the old one `plays` on,
+    /// this one is sent after it only once `handoverAhead` seconds have come past that place, or `limit` is over: the pick
+    /// shows that much later, for a shorter silence at the cut. Sent sooner, to where nothing had come yet, AVPlayer began
+    /// anew 15 s before, and a converting server's converter with it: from one twice as fast as the film a lighter stream
+    /// needed 11 to 15 s, or wasn't there in time and stood still for 8 s more (macOS 27.0, 2026-12-31).
+    ///
+    /// One that isn't there within `stallLimit` takes over as it is, and opens as a first stream does. `wanted` turns
+    /// false when a later pick replaces this one.
+    private static func loadBeside(
+        _ next: AVPlayer, at here: @MainActor () -> CMTime, plays: @MainActor () -> Bool,
+        for limit: Duration = KeepUpOffer.stallLimit, while wanted: @escaping @MainActor () -> Bool
+    ) async -> Bool {
+        guard let item = next.currentItem else { return false }
+        var at = here()
+        load(next, at: at)
         let deadline = ContinuousClock.now + KeepUpOffer.stallLimit
         // ponytail: polled, not observed; 50 ms is under a frame's notice next to the server's start.
         func waits() -> Bool { ContinuousClock.now < deadline && wanted() && !Task.isCancelled }
         while item.status == .unknown, waits() { try? await Task.sleep(for: .milliseconds(50)) }
-        if item.status == .readyToPlay, waits() {
-            let limit = endSeeks(of: item, once: waits)
-            func seek(_ seconds: Double) async {
-                let time = CMTime(seconds: seconds, preferredTimescale: 600)
-                _ = await scratch.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
-            }
-            var at = here()
-            await seek(at)
-            // Measured from where the old stream is now, which moves on: AVPlayer's own "likely to keep up" speaks for
-            // the paused scratch player's position, which the old stream is leaving behind.
-            // A limit of its own, short of the seek's: a stream that loads no faster than the old one plays never gets
-            // that far ahead, and waited out `stallLimit` only to be handed over cold. Not measured on a device.
-            let enough = ContinuousClock.now + .seconds(handoverAhead)
-            while waits(), ContinuousClock.now < enough {
+        guard item.status == .readyToPlay else { return false }
+        let end = endSeeks(of: item, once: waits)
+        defer { end.cancel() }
+        let opened = ContinuousClock.now
+        while waits() {
+            // A channel's clocks don't compare.
+            while waits(), item.duration.isNumeric, ContinuousClock.now - opened < limit {
+                // Measured from where the old stream is now, which moves on: AVPlayer's own "likely to keep up" speaks
+                // for the paused player's position, which the old stream is leaving behind.
                 let now = here()
-                let left = item.duration.isNumeric ? item.duration.seconds - now : .infinity
+                let runs = plays()
+                // Paused, it stands where this one loads. One that ran out of film is saved by any that has come.
+                if !runs, now == at { break }
+                let loaded = loaded(item)
                 // Near the end there is less than that left to load.
-                if ahead(loaded(item), at: now) >= min(handoverAhead, left - 1) { break }
-                // The old stream was sought away, or played past what loaded here: load from where it is. Not while
-                // it stands inside what has loaded, where a seek could only restart the loading.
-                if abs(now - at) > handoverAhead, !loaded(item).contains(where: { $0.contains(now) }) {
+                let enough = runs ? min(handoverAhead, (item.duration - now).seconds - 1) : 0
+                let come = loaded.first { $0.contains(now.seconds) }
+                if let come, come.upperBound - now.seconds >= enough { break }
+                // The old stream was sought away: load from where it is. Not when it has only played past what has come:
+                // this one gets there too, and sooner than anew.
+                let comes = loaded.contains { $0.lowerBound...($0.upperBound + 15) ~= now.seconds }
+                if abs((now - at).seconds) > handoverAhead, !comes {
                     at = now
-                    await seek(at)
-                } else {
-                    try? await Task.sleep(for: .milliseconds(50))
+                    load(next, at: at)
                 }
+                try? await Task.sleep(for: .milliseconds(50))
             }
-            // The old stream played on meanwhile: a short seek inside what just loaded.
-            if waits(), abs(here() - at) > 0.2 { await seek(here()) }
-            limit.cancel()
+            let place = here()
+            guard waits(), await next.seek(to: place, toleranceBefore: .zero, toleranceAfter: .zero) else { break }
+            // Unless the old one was sought in that moment.
+            if abs((here() - place).seconds) < 1 { return true }
         }
+        return false
+    }
+
+    /// The phone's new stream in a player of its own, loaded beside the old one as `replace` does on the Mac. Handed over
+    /// ready, the picture changes within a frame, and its engine can play at once (`prerolled`); handed over at once, the
+    /// last frame stood still while the server started converting (TestFlight build 7, 2026-12-17: "switching subtitles
+    /// freezes the frame"). The whole player takes over, as on the Mac: its item handed to the one playing ended the
+    /// app ("An AVPlayerItem cannot be associated with more than one instance of AVPlayer", 2026-12-19), as AVPlayer
+    /// lets go of an item a moment after it is told to.
+    package static func preroll(
+        _ scratch: AVPlayer, at here: @MainActor () -> Double, plays: @MainActor () -> Bool = { true },
+        for limit: Duration = KeepUpOffer.stallLimit, while wanted: @escaping @MainActor () -> Bool
+    ) async -> AVPlayer? {
+        guard let item = scratch.currentItem else { return nil }
+        scratch.allowsExternalPlayback = false
+        leaveTracks(to: scratch)
+        _ = await loadBeside(
+            scratch, at: { CMTime(seconds: here(), preferredTimescale: 600) }, plays: plays, for: limit, while: wanted)
         // One that already failed is made anew, so the engine's status watch (new values only) sees it fail.
         return item.status == .failed ? nil : scratch
     }
 
-    /// Seconds loaded past the old stream's position before a prerolled stream takes over. Twice what a wait needs
+    /// Seconds loaded past the old stream's position before the next one takes over. Twice what a wait needs
     /// under the playhead not to count as starved (`AutomaticKeepUp.wait`), as the last seeks and the handover use
     /// some up. Not measured on a device: lower it if picks feel late, raise it if the new stream waits after the cut.
     nonisolated static let handoverAhead: Double = 4
@@ -468,6 +477,10 @@ import Observation
     /// already showing hands its lines over once, so for that one they are kept.
     private func show(_ option: AVMediaSelectionOption?, in group: AVMediaSelectionGroup, of item: AVPlayerItem) {
         let changes = item.currentMediaSelection.selectedMediaOption(in: group) != option
+        // Told Off where nothing is on, with little loaded ahead as after a change of quality, AVPlayer began anew 15 s
+        // back, and a converting server's converter with it: 1.2 to 2.9 s of a picture that stood still (macOS 27.0,
+        // 2026-12-31). What an item says before it is ready may be wrong for a moment, so there it is told.
+        guard changes || option != nil || item.status != .readyToPlay else { return }
         item.select(option, in: group)
         // A downloaded title's own lines are the app's to look up again: paused, no tick would bring them back.
         if changes {
@@ -534,6 +547,7 @@ import Observation
                 // Before the landing is known: a download that lands paused gets no later tick to show its line by.
                 self.subtitles.clockMoved()
                 guard self.landed else { return }
+                if self.missesPicture(at: time.seconds) { return self.itemFailed() }
                 let duration = self.player.currentItem.map(\.duration).flatMap { $0.isNumeric && $0.seconds > 0 ? $0.seconds : nil }
                 self.send(.time(time.seconds, duration: duration, buffered: time.seconds + self.ahead))
             }
@@ -557,6 +571,7 @@ import Observation
         servedSubtitles = []
         guard let item = player.currentItem else { return }
         (failed, picks) = (false, [:])
+        unseen = (item.asset as? AVURLAsset).flatMap { RenamedFilm.at($0.url) }.map { _ in (-.infinity, nil) }
         item.preferredForwardBufferDuration = rules.forwardBuffer
         itemObservations.append(
             item.observe(\.status, options: [.new]) { @Sendable [weak self] _, _ in
@@ -618,6 +633,35 @@ import Observation
         default: break
         }
         if rules.actsOnWaits { statusChanged() }
+    }
+
+    /// Three seconds of a renamed film (`RenamedFilm`) and not one picture. Apple's player says nothing of a picture it
+    /// can't decode, and plays its sound alone (macOS 27).
+    private func missesPicture(at time: Double) -> Bool {
+        guard let (since, output) = unseen, let item = player.currentItem else { return false }
+        let rate = item.tracks.first { $0.assetTrack?.mediaType == .video }?.currentVideoFrameRate ?? 0
+        guard rate == 0, output?.hasNewPixelBuffer(forItemTime: player.currentTime()) != true else {
+            if let output { item.remove(output) }
+            unseen = nil
+            return false
+        }
+        var waits = player.timeControlStatus == .playing
+        #if os(iOS)
+        // None is decoded there.
+        if UIApplication.shared.applicationState == .background { waits = false }
+        #endif
+        // A jump starts the count anew.
+        guard waits, (since...since + 3.5).contains(time) else {
+            unseen?.since = time
+            return false
+        }
+        // The rate is 0 as well while nobody sees the window, and there one still comes out of this.
+        if output == nil, time - since > 1.5 {
+            let output = AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
+            item.add(output)
+            unseen?.output = output
+        }
+        return time - since > 3
     }
 
     /// Told once for an item: a model that has begun to recover from it took the second for another break.

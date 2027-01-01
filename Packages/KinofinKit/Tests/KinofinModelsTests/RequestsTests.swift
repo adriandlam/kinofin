@@ -128,6 +128,16 @@ private func server(_ name: String, profiles: [String] = ["HD-1080p"]) -> SeerrQ
             uhd: server("Edinburgh"), choosesProfile: false), profiles: [:]).filter(\.open), last: .hd) == .uhd)
     }
 
+    /// Seerr without Radarr takes requests too, and a person who may not ask hears it from Seerr.
+    @Test func withNothingToChooseRequestStillAsksSeerr() {
+        let none = SeerrRequestOptions(hd: nil, uhd: nil, choosesProfile: false)
+        #expect(rows(title("Far Shore"), none).count == 1)
+        #expect(RequestRules.oneClick(title("Far Shore"), options: none) == .hd)
+        var asked = title("Far Shore", status: .requested)
+        asked.hdStatus = .requested
+        #expect(RequestRules.oneClick(asked, options: none) == nil)
+    }
+
     @Test func withoutSeerrsAnswerTheThreeThereAlwaysWere() {
         #expect(rows(title("Far Shore"), nil).map(\.title) == ["1080p", "4K", "1080p and 4K"])
     }
@@ -156,9 +166,19 @@ private func server(_ name: String, profiles: [String] = ["HD-1080p"]) -> SeerrQ
         #expect(page.directedBy == "Directed by Tomas Okoro")
         #expect(page.length == "2 hr 37 min" && page.score == "7.9" && page.status == nil)
         #expect(page.accessibilityLabel == "Request Far Shore")
-        let downloading = RequestPagePresentation(title: upcoming.with(status: .downloading,
-            download: SeerrDownload(finishes: now.addingTimeInterval(720), fraction: 0.72)), choices: [], options: nil, canRequest: false, now: now)
-        #expect(downloading.status?.headline == "Downloading" && downloading.status?.detail == "Ready in 12 min" && downloading.status?.bar == 0.72)
+        func downloading(until finishes: TimeInterval) -> (headline: String, detail: String?, bar: Double?)? {
+            let download = SeerrDownload(finishes: now.addingTimeInterval(finishes), fraction: 0.72)
+            return RequestPagePresentation(
+                title: upcoming.with(status: .downloading, download: download), choices: [], options: nil,
+                canRequest: false, now: now
+            ).status
+        }
+        let soon = downloading(until: 720)
+        #expect(soon?.headline == "Downloading" && soon?.detail == "12 min left" && soon?.bar == 0.72)
+        #expect(downloading(until: 432 * 60)?.detail == "7 hr 12 min left")
+        // Overdue: the word alone.
+        let late = downloading(until: -60)
+        #expect(late?.headline == "Downloading" && late?.detail == nil && late?.bar == 0.72)
         // The approval wait has the Requests tile's name.
         let waiting = RequestPagePresentation(title: upcoming.with(status: .needsApproval), choices: [], options: nil, canRequest: false, now: now)
         #expect(waiting.status?.headline == "Requested" && waiting.status?.detail == "Needs Approval")

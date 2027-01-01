@@ -60,12 +60,27 @@ import Observation
         playLocally(self, item, copy, start, picks, playFrom)
     }
 
-    /// Only a fresh push for this device and one of this title's copies confirms a move.
+    /// Whether a device reports this title. It plays the copy that suits it best: another server's, or the better file
+    /// of an episode whose show one server holds twice. Known only by the copies here, what was moved there "didn't
+    /// respond", and played in both places. So an episode counts by its show and numbers too, and a film by its name on
+    /// a server whose copy isn't known here.
+    // ponytail: by name. By the IDs the server sends along, should two that name a film differently ever matter.
+    static func reports(_ playing: RemoteNowPlayingItem, on server: String, _ title: MergedItem) -> Bool {
+        let copies = title.copies.filter { $0.serverID == server }
+        let item = title.representative
+        if copies.contains(where: { $0.item.id == playing.id }) { return true }
+        guard playing.seriesName == item.seriesName else { return false }
+        if item.seriesName != nil, let number = item.indexNumber {
+            return playing.indexNumber == number && playing.parentIndexNumber == item.parentIndexNumber
+        }
+        return copies.isEmpty && playing.name == item.name
+    }
+
+    /// Only a fresh push for this device and this title confirms a move.
     public func confirmedPlayback(deviceID: String, item: MergedItem, since: Date, paused: Bool) -> RemoteSessionInfo? {
         guard let target = targets.first(where: { $0.id == deviceID })?.target else { return nil }
         for session in target.sessions {
-            guard let playing = session.session.nowPlayingItem,
-                item.copies.contains(where: { $0.serverID == session.serverID && $0.item.id == playing.id }),
+            guard let playing = session.session.nowPlayingItem, Self.reports(playing, on: session.serverID, item),
                 session.session.playState?.isPaused == paused,
                 let checkIn = session.session.lastPlaybackCheckIn, let offset = offsets[session.serverID],
                 checkIn.addingTimeInterval(-offset) >= since else { continue }
@@ -95,15 +110,15 @@ import Observation
             offsets[server] = await Self.clockOffset(of: client, now: now)
         }
         while isCurrent(), !Task.isCancelled {
-            if isActive {
+            if isActive, asked[server] == nil {
                 let session = await PlaybackConfirmation.wait(
-                    until: deadline, while: { isActive && isCurrent() }, for: confirmed)
+                    until: deadline, while: { isActive && isCurrent() && asked[server] == nil }, for: confirmed)
                 if let session { return session }
                 if isActive, Date.now >= deadline { return nil }
             } else {
-                // Behind the lock screen or Control Center no device is heard: its server is asked. No other, as one
-                // that is asleep held each look up for ten seconds. Past the deadline too, once, as iOS may have held
-                // the app still until then.
+                // Behind the lock screen or Control Center no device is heard, nor on a server that brings no lists: it
+                // is asked. No other, as one that is asleep held each look up for ten seconds. Past the deadline too,
+                // once, as iOS may have held the app still until then.
                 let last = Date.now >= deadline
                 await refreshSessions(of: server)
                 if let session = confirmed() { return session }
@@ -123,8 +138,8 @@ import Observation
         // A minute never passes: a server has ten seconds, and the device ten more.
         let playing = Task {
             await PlaybackConfirmation.wait(until: .now.addingTimeInterval(60), while: isCurrent) {
-                guard let playing = targets.first(where: { $0.id == deviceID })?.target.servingSession,
-                    item.copies.contains(where: { $0.serverID == playing.serverID && $0.item.id == playing.session.nowPlayingItem?.id })
+                guard let session = targets.first(where: { $0.id == deviceID })?.target.servingSession,
+                    let playing = session.session.nowPlayingItem, Self.reports(playing, on: session.serverID, item)
                 else { return nil }
                 return true
             } ?? false
@@ -137,12 +152,16 @@ import Observation
         return await playing.value
     }
 
+    /// Jellyfin's web player tells of its volume and mute no sooner than three seconds after its last report (measured:
+    /// 3.0). Given only three, it "didn't respond" at times.
+    fileprivate nonisolated static let soundPatience: TimeInterval = 4
+
     public struct State: Equatable, Sendable {
         public fileprivate(set) var playing = OptimisticValue(false)
         public fileprivate(set) var paused = OptimisticValue<Bool?>(nil)
         public fileprivate(set) var position = OptimisticValue<Int64?>(nil)
-        public fileprivate(set) var volume = OptimisticValue<Int?>(nil)
-        public fileprivate(set) var muted = OptimisticValue<Bool?>(nil)
+        public fileprivate(set) var volume = OptimisticValue<Int?>(nil, patience: RemoteModel.soundPatience)
+        public fileprivate(set) var muted = OptimisticValue<Bool?>(nil, patience: RemoteModel.soundPatience)
         public fileprivate(set) var audio = OptimisticValue<Int?>(nil)
         public fileprivate(set) var subtitle = OptimisticValue<Int?>(nil)
 
@@ -161,7 +180,7 @@ import Observation
         }
 
         fileprivate mutating func receive(
-            _ push: RemotePlayState?, playing: Bool, reportedAt: Date?, now: Date
+            _ push: RemotePlayState?, playing: Bool, reportedAt: Date?, now: Date, volumeWaits: Bool
         ) -> (reverted: Bool, confirmed: Bool) {
             var results: [(TargetControl, Bool?)] = [
                 (.stop, self.playing.receive(playing, reportedAt: reportedAt, now: now).map { $0 == .confirmed }),
@@ -171,7 +190,13 @@ import Observation
                 heldPosition = nil
                 results.append((.seek, position.receive(value, reportedAt: reportedAt, now: now, agrees: Self.positionsAgree).map { $0 == .confirmed }))
             }
-            if let value = push?.volumeLevel { results.append((.volume, volume.receive(value, reportedAt: reportedAt, now: now).map { $0 == .confirmed })) }
+            // Not sent yet, a volume can't be contradicted. Nor confirmed: turned up and back down at once, the level
+            // the device still reports is the one from before both.
+            if let value = push?.volumeLevel {
+                let result = volume.receive(
+                    value, reportedAt: volumeWaits ? nil : reportedAt, now: now, agrees: { !volumeWaits && $0 == $1 })
+                results.append((.volume, result.map { $0 == .confirmed }))
+            }
             if let value = push?.isMuted { results.append((.toggleMute, muted.receive(value, reportedAt: reportedAt, now: now).map { $0 == .confirmed })) }
             if let value = push?.audioStreamIndex { results.append((.audio, audio.receive(value, reportedAt: reportedAt, now: now).map { $0 == .confirmed })) }
             if let push { results.append((.subtitle, subtitle.receive(push.subtitleStreamIndex.flatMap { $0 < 0 ? nil : $0 }, reportedAt: reportedAt, now: now).map { $0 == .confirmed })) }
@@ -261,8 +286,9 @@ import Observation
     public private(set) var devices: [RememberedTargetEntry] = []
     public private(set) var destination: Destination
     public private(set) var queuedPlay = QueuedPlay()
-    /// What a device that played nothing was sent, until it reports a title.
+    /// What a device was sent, until it reports a title, another than it had on (`hadOn`).
     private var startingPlay: QueuedPlay.Request? { didSet { if startingPlay == nil { startingDeadline = nil } } }
+    @ObservationIgnored private var hadOn: PlayingKey?
     /// Until then it stands in for what the device plays. After that the device "didn’t respond".
     private var startingDeadline: Date?
     static let startingWait: TimeInterval = 30
@@ -287,13 +313,17 @@ import Observation
     private var retryAction: RetryAction?
     private var retriesPlay: Bool { if case .play = retryAction { true } else { false } }
     @ObservationIgnored private var lastControl: [String: SentControl] = [:]
+    /// The volume on its way to each device and the newest that waits behind it, each with the end of its wait.
+    @ObservationIgnored private var volumes:
+        [String: (id: UUID, until: Date, next: (SentControl, until: Date)?)] = [:]
     @ObservationIgnored private var playAttempts: [String: (id: UUID, play: QueuedPlay.Request)] = [:]
-    /// The Play that `startingPlay` was sent after, before its device had reported a title: its report may still come.
-    @ObservationIgnored private var overtakenPlay: QueuedPlay.Request?
+    /// The Plays that `startingPlay` was sent after, before a device had reported a title: the report of any may still come.
+    @ObservationIgnored private var overtakenPlays: [QueuedPlay.Request] = []
     /// The Play last pressed for each device, until its Stop (`playFromLibrary`).
     @ObservationIgnored var playTickets: [String: UUID] = [:]
     public private(set) var directResponseFailures = 0
-    private var lastCommanded: String?
+    private var lastCommanded: String? { didSet { commanded = now() } }
+    @ObservationIgnored private var commanded = Date.distantPast
 
     @ObservationIgnored private let open: SocketOpener
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
@@ -302,12 +332,17 @@ import Observation
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var snapshots: [String: [RemoteSessionInfo]] = [:]
     @ObservationIgnored private var revisions: [String: Int] = [:]
+    /// Counts the questions for devices, and by server the latest one that was answered.
+    @ObservationIgnored private var questions = 0
+    @ObservationIgnored private var answered: [String: Int] = [:]
     @ObservationIgnored private var stateSources: [String: String] = [:]
     /// Where each device was in the first list with its last report, and when that list came.
     @ObservationIgnored private var places: [String: (ticks: Int64?, arrival: Date, report: Date?)] = [:]
     @ObservationIgnored private var targetNames: [String: String] = [:]
     @ObservationIgnored private var failedPlays: [String: (copies: [ItemCopy], position: Int64?)] = [:]
     @ObservationIgnored private var sockets: [String: RemoteSession] = [:]
+    /// The servers that bring no lists (`RemoteSession.longestList`): when each was last asked for one, and who asks.
+    private var asked: [String: (last: Date, by: Task<Void, Never>)] = [:]
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var connections: [String: UUID] = [:]
     @ObservationIgnored private var clocks: [String: Task<Void, Never>] = [:]
@@ -329,6 +364,11 @@ import Observation
     /// says nothing (an iPhone). On an iPad others may control, this one connection does for both: with a second one the
     /// two closed together as the app was left, which can end Jellyfin itself (10.10 to 12.4, jellyfin#18053).
     @ObservationIgnored public var capabilities: @MainActor () -> SessionCapabilities? = { nil }
+    /// The servers a TV channel is held on, also while it closes (`TouchPlayback.channelServers`). Such a server closes
+    /// it when this device's last connection ends, so there a new one comes before the old one goes.
+    @ObservationIgnored public var channelServers: @MainActor () -> Set<String> = { [] }
+    /// How many Sign Outs are under way. No connection may end beside one (`SignedInAccounts.signOut`).
+    public internal(set) var signingOut = 0
     /// A playlist's or a collection's titles as its page shows them (`PageBuilder.titles`).
     @ObservationIgnored public var shown: @MainActor ([MergedItem]) -> [MergedItem] = { $0 }
     /// What was watched or marked here and the servers don't know yet (`TitleStateLog.pending`).
@@ -374,7 +414,7 @@ import Observation
         moveTask?.cancel()
         for task in titleTasks.values { task.cancel() }
         for task in segmentTasks.values { task.cancel() }
-        for task in Array(clocks.values) + introductions.values { task.cancel() }
+        for task in Array(clocks.values) + introductions.values + asked.values.map({ $0.by }) { task.cancel() }
         for socket in sockets.values { Task { await socket.stop() } }
     }
 
@@ -386,10 +426,16 @@ import Observation
     /// What plays on the device chosen in Play On, which the bar offers to play here. Not while another title is on its
     /// way there: the bar has that one.
     public var handoff: (device: RemoteTarget, item: MergedItem)? {
-        guard let device = destinationTarget, device.nowPlayingItem != nil, let item = playingItems[device.id],
-            startingDeadline == nil || startingPlay?.deviceID != device.id
-        else { return nil }
+        guard let device = movable(destinationTarget), let item = playingItems[device.id] else { return nil }
         return (device, item)
+    }
+
+    /// The device, if what it plays can go on elsewhere: not while another title is on its way to it.
+    private func movable(_ device: RemoteTarget?) -> RemoteTarget? {
+        guard let device, isPlaying(device), startingDeadline == nil || startingPlay?.deviceID != device.id else {
+            return nil
+        }
+        return device
     }
 
     /// The same out of `devices`, for a page that only says which it is.
@@ -398,7 +444,12 @@ import Observation
     public var state: State? { destinationTarget.flatMap { states[$0.deviceID] } }
     public func state(for target: RemoteTarget) -> State? { states[target.deviceID] }
 
-    public var hasMiniPlayer: Bool { miniPlayerPresentation(at: now()) != nil }
+    /// The device the bar at the foot names. `handoff` goes before the mini player there, which may have a title on its
+    /// way to another device.
+    public var barDeviceID: RemoteTarget.ID? { handoff?.device.id ?? miniPlayerDeviceID }
+    public var hasMiniPlayer: Bool { miniPlayerDeviceID != nil }
+    /// The device the mini player names: one that plays, or one a Play is on its way to.
+    public var miniPlayerDeviceID: RemoteTarget.ID? { miniPlayerPresentation(at: now())?.deviceID }
 
     public func miniPlayerPresentation(at date: Date) -> NowPlayingPresentation? {
         NowPlayingPresentation.miniPlayer(playing: miniPlayerTarget.map { presentation(for: $0, at: date) },
@@ -480,9 +531,14 @@ import Observation
         await start(generation: generation)
     }
 
-    /// The network changed: new connections at once. The old ones may hang for half a minute before they end.
+    /// The network changed, or what others may do on this iPad: new connections at once. The old ones may hang for half
+    /// a minute before they end. One that keeps a TV channel open is left to its keepalive, which finds out when it is
+    /// dead, and its server told anew what this device takes.
     public func reconnect() {
-        for socket in sockets.values { Task { await socket.reconnect() } }
+        let held = channelServers()
+        for (server, socket) in sockets {
+            if held.contains(server) { introduce(to: server) } else { Task { await socket.reconnect() } }
+        }
     }
 
     public func replaceServers(_ servers: [SignedInServer]) async {
@@ -497,6 +553,7 @@ import Observation
         // Somebody else: a Play of the last person's that still asks what to start went out with this one's sign-in.
         if GridRules.accountIDs(self.servers) != GridRules.accountIDs(servers) { playTickets = [:] }
         self.servers = Self.unique(servers)
+        let held = channelServers()
         let old = resetConnections()
         let generation = self.generation
         snapshots = [:]
@@ -508,6 +565,7 @@ import Observation
         targetNames = [:]
         failedPlays = [:]
         lastControl = [:]
+        volumes = [:]
         playAttempts = [:]
         queuedPlay.cancel()
         startingPlay = nil
@@ -515,7 +573,22 @@ import Observation
         unreachable = []
         reconnecting = []
         rebuild()
-        await stop(old)
+        // Where a TV channel is held the server closes it with this device's last connection: the old one goes once the
+        // new one stands, or the channel is given back. Until then there may be no new one: its server is away for now,
+        // or the person here isn't on it.
+        for socket in old where held.contains(socket.serverID) {
+            Task { [weak self, sleep] in
+                while let self, self.channelServers().contains(socket.serverID),
+                    await self.sockets[socket.serverID]?.replaces(socket) != true
+                {
+                    try? await sleep(.seconds(1))
+                }
+                // Signing out waits for the Close, which frees this one in the same moment.
+                while let self, self.signingOut > 0 { try? await sleep(.seconds(1)) }
+                await socket.stop()
+            }
+        }
+        await stop(old.filter { !held.contains($0.serverID) })
         guard isActive, self.generation == generation else { return }
         await start(generation: generation)
     }
@@ -529,8 +602,8 @@ import Observation
         generation = UUID()
         refresh?.cancel()
         refresh = nil
-        for task in Array(clocks.values) + introductions.values { task.cancel() }
-        (clocks, introductions) = ([:], [:])
+        for task in Array(clocks.values) + introductions.values + asked.values.map({ $0.by }) { task.cancel() }
+        (clocks, introductions, asked) = ([:], [:], [:])
         connections = [:]
         let old = Array(sockets.values)
         sockets = [:]
@@ -569,12 +642,32 @@ import Observation
         await askSessions(of: server, generation: generation, clearUnreachableWhileReconnecting: true)
     }
 
+    /// While Play On is open. A player can be controlled once its connection is open, and Jellyfin tells nobody when that
+    /// happens: a TV whose app was opened after Kinofin was in no list until something else changed on the server (its web
+    /// client, measured: not in 40 seconds). Each server by itself: one that is asleep held up the others' by ten seconds.
+    public func followDevices() async {
+        await withTaskGroup(of: Void.self) { group in
+            for server in servers { group.addTask { await self.followDevices(of: server.id) } }
+        }
+    }
+
+    private func followDevices(of server: String) async {
+        while !Task.isCancelled {
+            // Not while the remote rests: Picture in Picture keeps the app running with the sheet still open.
+            if isActive { await refreshSessions(of: server) }
+            do { try await sleep(.seconds(5)) } catch { return }
+        }
+    }
+
     /// Every server for its devices, beside each other: asked in turn, one that is asleep held up those after it for ten
-    /// seconds. Each answer is applied as it lands, unless its server has sent a newer list since.
+    /// seconds. Each answer is applied as it lands, unless its server has sent a newer list since, or answered a later
+    /// question.
     private func askSessions(
         of only: String? = nil, generation: UUID, clearUnreachableWhileReconnecting: Bool
     ) async {
         let revisions = self.revisions
+        questions += 1
+        let question = questions
         await withTaskGroup(of: (String, Result<[RemoteSessionInfo], any Error>).self) { group in
             for server in servers where only == nil || server.id == only {
                 group.addTask {
@@ -585,8 +678,12 @@ import Observation
                 }
             }
             for await (id, result) in group {
-                guard self.generation == generation, self.revisions[id, default: 0] == revisions[id, default: 0]
+                // Called off with its sheet, a question comes back as from a server out of reach: the TV just chosen
+                // "can't play" the next title then.
+                guard !Task.isCancelled, self.generation == generation, answered[id, default: 0] < question,
+                    self.revisions[id, default: 0] == revisions[id, default: 0]
                 else { continue }
+                if case .success = result { answered[id] = question }
                 applySessionRefresh(
                     result, from: id, clearUnreachableWhileReconnecting: clearUnreachableWhileReconnecting)
             }
@@ -601,6 +698,7 @@ import Observation
             snapshots[server] = sessions
             if clearUnreachableWhileReconnecting || !reconnecting.contains(server) { unreachable.remove(server) }
             rebuild(from: server)
+            receiveMovePush(server: server, sessions: sessions)
         case .failure(let error):
             if Self.isTransportFailure(error) { unreachable.insert(server) }
         }
@@ -610,7 +708,8 @@ import Observation
         switch event {
         case .sessions(let server, let generation, let sessions):
             guard isActive, self.generation == generation else { return }
-            revisions[server, default: 0] += 1
+            // Asked for, it has its turn among the questions already.
+            if asked[server] == nil { revisions[server, default: 0] += 1 }
             snapshots[server] = sessions
             // Asked first: taking nothing out of an observed set still makes the pages that read it anew.
             if unreachable.contains(server) { unreachable.remove(server) }
@@ -618,8 +717,11 @@ import Observation
             receiveMovePush(server: server, sessions: sessions)
         case .connection(let server, let generation, let connection):
             guard isActive, self.generation == generation else { return }
-            clocks[server]?.cancel()
-            connections[server] = nil
+            if connection != .crowded {
+                asked.removeValue(forKey: server)?.by.cancel()
+                clocks[server]?.cancel()
+                connections[server] = nil
+            }
             switch connection {
             case .disconnected:
                 unreachable.insert(server)
@@ -629,10 +731,54 @@ import Observation
                 reconnecting.remove(server)
                 measureClock(server: server, generation: generation)
                 introduce(to: server)
+            case .crowded: ask(server)
             }
         case .command(let server, let generation, let command):
-            if isActive, self.generation == generation { self.command(command, server) }
+            guard isActive, self.generation == generation else { return }
+            // Also said as a title of this person's starts or stops somewhere: a list would have come then.
+            if case .titlesChanged = command { asked[server]?.last = .distantPast }
+            self.command(command, server)
         }
+    }
+
+    /// Asks a server that brings no lists: every three seconds while a device of its own is on screen, at each step
+    /// while a press on one waits for its answer or a title moves, and twice a minute otherwise.
+    private func ask(_ id: String) {
+        guard let client = servers.first(where: { $0.id == id })?.client else { return }
+        let generation = generation
+        let by = Task { [weak self, sleep, now] in
+            while (try? await sleep(.milliseconds(500))) != nil {
+                guard let self, self.generation == generation, let last = self.asked[id]?.last else { return }
+                let time = now()
+                let since = time.timeIntervalSince(last)
+                let moving = [self.move?.source.id, self.move?.destination.id]
+                // Longer for a volume or a mute without an answer.
+                let press =
+                    time < self.commanded.addingTimeInterval(3)
+                    || self.lastCommanded.flatMap { self.states[$0] }?.deadlines.isEmpty == false
+                let waits =
+                    moving.contains { self.mayHave($0, id) } || press && self.mayHave(self.lastCommanded, id)
+                // The bar last: what it shows takes most of a millisecond to put together.
+                guard waits || since >= 30 || since >= 3 && self.mayHave(self.onScreen ?? self.barDeviceID, id)
+                else { continue }
+                self.asked[id]?.last = time
+                self.questions += 1
+                let question = self.questions
+                guard let list = try? await client.sessions(), !Task.isCancelled,
+                    self.answered[id, default: 0] < question
+                else { continue }
+                self.answered[id] = question
+                self.handle(.sessions(id, generation, list))
+            }
+        }
+        asked[id] = (now(), by)
+    }
+
+    /// A device that is on no server now may come back on any.
+    private func mayHave(_ device: String?, _ server: String) -> Bool {
+        guard let device else { return false }
+        let sessions = targets.first { $0.id == device }?.target.sessions ?? []
+        return sessions.isEmpty || sessions.contains { $0.serverID == server }
     }
 
     private func measureClock(server id: String, generation: UUID) {
@@ -683,13 +829,14 @@ import Observation
         // Whatever their order: a server lists the last to report first, so two that play change places at each push.
         if steady.count != devices.count || !steady.allSatisfy(devices.contains) { devices = steady }
         for target in live { targetNames[target.deviceID] = target.name }
-        // The device played nothing, so whatever it reports next is that Play's doing: a show sent as itself reports an
-        // episode, not its own ID. Only the title of a Play sent just before it isn't.
+        // Whatever the device reports next, if not the title it had on, is that Play's doing. Only the title of a Play
+        // sent before it isn't.
         if let starting = startingPlay,
             let serving = live.first(where: { $0.id == starting.deviceID })?.servingSession,
             let playing = serving.session.nowPlayingItem,
             starting.holds(playing, on: serving.serverID)
-                || overtakenPlay?.holds(playing, on: serving.serverID) != true
+                || serving.playingKey != hadOn
+                    && !overtakenPlays.contains(where: { $0.holds(playing, on: serving.serverID) })
         {
             startingPlay = nil
             // It arrived: should its answer still get lost, nothing failed.
@@ -713,7 +860,7 @@ import Observation
             let reportedAt = offsets[source.serverID].flatMap { offset in
                 source.session.lastPlaybackCheckIn?.addingTimeInterval(-offset)
             }
-            let key = source.session.nowPlayingItem.map { PlayingKey(serverID: source.serverID, itemID: $0.id) }
+            let key = source.playingKey
             if skipKeys[target.id] != key {
                 skipStates[target.id] = RemoteSkipState()
                 skipKeys[target.id] = key
@@ -730,7 +877,11 @@ import Observation
             let report = source.session.lastPlaybackCheckIn
             if place?.ticks == nil || report == nil || report != place?.report {
                 let position = source.session.playState?.positionTicks
-                places[target.id] = (position, time, report)
+                // Asked for, a list comes any time after the report, with the place moved on by whole seconds. What had
+                // gone of the next one isn't in it.
+                let since = reportedAt.map { max(0, time.timeIntervalSince($0)) } ?? 0
+                let part = asked[source.serverID] == nil ? 0 : since.truncatingRemainder(dividingBy: 1)
+                places[target.id] = (position, time - part, report)
                 if let position {
                     skipStates[target.id, default: RemoteSkipState()].receive(
                         position: position, segments: segments(for: target), now: time, reportedAt: reportedAt)
@@ -738,7 +889,8 @@ import Observation
             }
             var state = states[target.deviceID] ?? State()
             let result = state.receive(
-                source.session.playState, playing: source.session.nowPlayingItem != nil, reportedAt: reportedAt, now: time)
+                source.session.playState, playing: source.session.nowPlayingItem != nil, reportedAt: reportedAt,
+                now: time, volumeWaits: volumes[target.id]?.next != nil)
             if result.reverted {
                 didNotRespond(target.deviceID, direct: true, retry: controlRetry(for: target.deviceID, failures: state.failures))
             } else if let play = failedPlays[target.deviceID], let item = source.session.nowPlayingItem,
@@ -818,12 +970,15 @@ import Observation
         switch command {
         case .playPause: state.paused.set(!(state.paused.value ?? false), now: time)
         case .seek(let ticks):
-            let ticks = min(max(0, ticks), target.nowPlayingItem?.runTimeTicks ?? .max)
+            let ticks = min(max(0, ticks), target.nowPlayingItem?.length ?? .max)
             command = .seek(ticks: ticks)
             state.position.set(ticks, now: time)
             skipStates[target.id, default: RemoteSkipState()].sentSeek(now: time)
         case .setVolume(let volume):
             let volume = min(max(volume, 0), 100)
+            // The slider says where it stands with every touch, and again as the finger leaves. A player has nothing to
+            // report about the level it has already, and "didn't respond". Muted, it is heard again.
+            guard volume != state.volume.value || state.muted.value == true else { return }
             command = .setVolume(volume)
             state.volume.set(volume, now: time)
         case .toggleMute: state.muted.set(!(state.muted.value ?? false), now: time)
@@ -848,12 +1003,38 @@ import Observation
     }
 
     private func send(_ sent: SentControl, route: TargetSession, deviceID: String) {
+        // A finger on the volume brings a step with every move, sixty a second. Sent side by side they overtook each other,
+        // and on a slow line the last arrived seconds after the finger had left. So one at a time, and then the newest. One
+        // that hangs holds up the next for as long as a press waits for its answer. What waited longer is dropped: by then
+        // the app has said that the device didn't respond, and its volume would jump by itself.
+        if sent.control == .volume {
+            let until = now().addingTimeInterval(Self.soundPatience)
+            if let ahead = volumes[deviceID], now() < ahead.until {
+                volumes[deviceID]?.next = (sent, until)
+                return
+            }
+            volumes[deviceID] = (sent.id, until, nil)
+        }
         let generation = self.generation
         let waitsForState = ![.nextTrack, .previousTrack, .displayContent].contains(sent.control)
         Task { [weak self] in
+            defer {
+                if let self, self.volumes[deviceID]?.id == sent.id,
+                    let (newest, until) = self.volumes.removeValue(forKey: deviceID)?.next, self.now() < until,
+                    let target = self.targets.first(where: { $0.id == deviceID })?.target,
+                    let route = SessionClient.commandRoute(to: target, control: .volume, unreachable: self.unreachable)
+                {
+                    // The device's time to answer starts here.
+                    if let volume = self.states[deviceID]?.volume.pending?.value {
+                        self.states[deviceID]?.volume.set(volume, now: self.now())
+                    }
+                    self.send(newest, route: route, deviceID: deviceID)
+                }
+            }
             var route: TargetSession? = route
             while let destination = route {
-                guard let self, self.isActive, self.generation == generation,
+                // The volume that waited goes out though the app was left meanwhile: the finger had set it before.
+                guard let self, self.isActive || sent.control == .volume, self.generation == generation,
                     let server = self.servers.first(where: { $0.id == destination.serverID })
                 else { return }
                 do {
@@ -950,7 +1131,8 @@ import Observation
         moveResult = nil
         queuedPlay.cancel()
         failedPlays = [:]
-        (overtakenPlay, startingPlay) = (startingPlay, nil)
+        overtakenPlays = startingPlay.map { overtakenPlays + [$0] } ?? []
+        startingPlay = nil
         commandIssue = nil
         defer { scheduleDeadline() }
         guard let target = target ?? destinationTarget else { return destination == .phone ? .phone : .unavailable }
@@ -1015,15 +1197,25 @@ import Observation
         }
     }
 
+    /// Whether a report will tell what was sent from what the device has on: not a show or a list, whose first title
+    /// may be that one, nor the same title over again.
+    private static func tells(_ sent: QueuedPlay.Request, from had: TargetSession?) -> Bool {
+        guard let had, let on = had.session.nowPlayingItem else { return true }
+        let type = sent.item.representative.type
+        return (ItemKind.playable.contains(type) || type == .channel) && !sent.holds(on, on: had.serverID)
+    }
+
     private func sendPlay(_ route: RemotePlayRoute, request: QueuedPlay.Request, direct: Bool) {
         let (deviceID, item) = (request.deviceID, request.item)
         lastCommanded = deviceID
         let generation = self.generation
         guard let server = servers.first(where: { $0.id == route.destination.serverID }) else { return }
-        // A device that plays nothing shows what it was sent until it reports a title. It may never: a server takes a
-        // Play for a TV that was just switched off, or for a browser that waits for a click.
-        if targets.first(where: { $0.id == deviceID })?.target.nowPlayingItem == nil {
-            startingPlay = request
+        // A device shows what it was sent until it reports a title. It may never: a server takes a Play for a TV that
+        // was just switched off, or for a browser that waits for a click. One that has a title on goes on reporting
+        // that meanwhile, and with nothing said of the new one the tap seemed lost.
+        let had = targets.first { $0.id == deviceID }?.target.servingSession
+        if Self.tells(request, from: had) {
+            (startingPlay, hadOn) = (request, had?.playingKey)
             startingDeadline = now().addingTimeInterval(Self.startingWait)
         }
         let attempt = UUID()
@@ -1067,7 +1259,7 @@ import Observation
     public func deviceRows(source: RemoteTarget?, idiom: DeviceIdiom) -> [DeviceSheetRow] {
         DeviceSheetPresentation.rows(
             targets: devices, destination: destination, idiom: idiom,
-            source: source.flatMap { isPlaying($0) ? $0 : nil }, item: source.flatMap { playingItems[$0.id] },
+            source: movable(source), item: source.flatMap { playingItems[$0.id] },
             servingServerName: source?.servingServerID.flatMap { id in servers.first { $0.id == id }?.name },
             unreachable: unreachable)
     }
@@ -1075,7 +1267,11 @@ import Observation
     /// Both sheets use their own source; selecting a device does not infer one from unrelated playback.
     public func choose(_ choice: Destination, from source: RemoteTarget?) {
         guard move == nil else { return }
-        if choice == .phone, let source, isPlaying(source) { moveToPhone(self, source); return }
+        let source = movable(source)
+        if choice == .phone, let source {
+            moveToPhone(self, source)
+            return
+        }
         guard isActive, let source = source.flatMap({ candidate in targets.first { $0.id == candidate.id }?.target }),
             isPlaying(source), case .target(let id) = choice
         else {
@@ -1180,21 +1376,21 @@ import Observation
 
     private func receiveMovePush(server id: String, sessions: [RemoteSessionInfo]) {
         guard var move, let user = servers.first(where: { $0.id == id })?.client.userID else { return }
-        let copies = playingItems[move.source.id]?.copies ?? move.plan.item.copies
         for session in sessions where session.userID == user {
-            guard let item = session.nowPlayingItem,
-                copies.contains(where: { $0.serverID == id && $0.item.id == item.id })
-            else { continue }
+            // The title that moves, whatever the source has on by now.
+            guard let item = session.nowPlayingItem, Self.reports(item, on: id, move.plan.item) else { continue }
             if let started = move.requestStarted, let offset = offsets[id], let checkIn = session.lastPlaybackCheckIn,
                 checkIn.addingTimeInterval(-offset) < started
             { continue }
+            // Noted later too: `finishMove` asks whether the source has said that it paused.
+            if session.deviceID == move.source.id, session.playState?.isPaused == true,
+                let position = session.playState?.positionTicks
+            {
+                move.sourcePosition = position
+            }
+            guard session.deviceID == move.destination.id, session.playState?.isPaused == false else { continue }
             switch move.plan.step {
-            case .pauseSource, .waitForSource:
-                if session.deviceID == move.source.id, session.playState?.isPaused == true,
-                    let position = session.playState?.positionTicks
-                { move.sourcePosition = position }
-            case .playDestination, .waitForDestination:
-                if session.deviceID == move.destination.id, session.playState?.isPaused == false { move.destinationConfirmed = true }
+            case .playDestination, .waitForDestination: move.destinationConfirmed = true
             default: break
             }
         }
@@ -1230,9 +1426,14 @@ import Observation
             move.plan.item = item
         }
         self.move = move
+        // Once it plays over there: closed on the source, or somebody has put another title on, which plays on.
+        let isGone = playingKeys[move.source.id] != move.titleKey
         switch move.plan.step {
         case .waitForSource, .waitForDestination: scheduleDeadline()
-        case .finished: finishMove()
+        case .finished,
+            .messageSource where isGone,
+            .stopSource where isGone:
+            finishMove()
         case .failed(let reason): finishMove(failure: reason)
         default:
             self.move?.performing = true
@@ -1300,7 +1501,13 @@ import Observation
         moveTask = nil
         let destinationPlaying = failure == nil || failure == .sourceStopFailed
         let selected = destinationPlaying ? move.destination.id : move.source.id
-        if !destinationPlaying, move.pauseSucceeded {
+        let source = targets.first(where: { $0.id == move.source.id })?.target
+        let isSame = (playingKeys[move.source.id] ?? move.titleKey) == move.titleKey
+        // Still paused by the move. Once the source has said that it paused, its word counts: somebody may have pressed
+        // Play there since, or put another title on. One that shows no title may only be back with a new connection.
+        let isPaused = source?.playState?.isPaused ?? true
+        let isHeld = move.pauseSucceeded && (isPaused || move.sourcePosition == nil && isSame)
+        if !destinationPlaying, isHeld, isSame {
             states[move.source.id]?.paused = OptimisticValue(true)
             states[move.source.id]?.position = OptimisticValue(move.positionTicks)
             states[move.source.id]?.heldPosition = move.positionTicks
@@ -1315,8 +1522,7 @@ import Observation
             // The move didn't happen: what the source was playing plays on there, as before it paused. Sent as a
             // control, not through `command`, which would clear the move's result and the issue it shows. One that was
             // paused before the move stays so.
-            if !destinationPlaying, move.pauseSucceeded, move.source.playState?.isPaused != true,
-                let source = targets.first(where: { $0.id == move.source.id })?.target,
+            if !destinationPlaying, isHeld, move.source.playState?.isPaused != true, let source,
                 let route = SessionClient.commandRoute(to: source, control: .playPause, unreachable: unreachable) {
                 states[source.id]?.paused.set(false, now: now())
                 let sent = SentControl(command: .playPause, control: .playPause, itemID: source.nowPlayingItem?.id)
@@ -1481,6 +1687,12 @@ import Observation
         let on = targets.first { $0.id == request.deviceID }?.target.sessions.map(\.serverID) ?? []
         if !on.isEmpty, unreachable.isSuperset(of: on) { return }
         didNotRespond(request.deviceID, direct: false, retry: .play(request))
+    }
+}
+
+extension TargetSession {
+    fileprivate var playingKey: RemoteModel.PlayingKey? {
+        session.nowPlayingItem.map { .init(serverID: serverID, itemID: $0.id) }
     }
 }
 

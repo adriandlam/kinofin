@@ -98,12 +98,17 @@ import UIKit
             observeSampleForeground()
         }
 
-        // A paused video lets AVPlayer report external video independently of the audio session’s route.
-        if model.airPlaysVideo, let url = Bundle.main.url(forResource: "AirPlayRouteProbe", withExtension: "mp4") {
-            let probe = AVPlayer(url: url)
-            routeProbe = probe
-            observeVideoRoute(probe)
-        }
+        if model.airPlaysVideo { probeVideoRoute() }
+    }
+
+    /// Hears that a TV was picked where the player showing the picture can't: beside mpv, and beside a film that comes
+    /// through this device, which a TV can't reach. The model then asks the server for one that can go there.
+    /// A paused video lets AVPlayer report external video independently of the audio session’s route.
+    private func probeVideoRoute() {
+        guard let url = Bundle.main.url(forResource: "AirPlayRouteProbe", withExtension: "mp4") else { return }
+        let probe = AVPlayer(url: url)
+        routeProbe = probe
+        observeVideoRoute(probe)
     }
 
     @ObservationIgnored private var pip: AVPictureInPictureController?
@@ -117,6 +122,8 @@ import UIKit
     var externalName: String? { physicalDisplay ? "External Display" : routeLabel }
     /// Pinch out: the picture fills the screen, cropped; pinch in fits it again.
     var fills = false { didSet { avLayer.videoGravity = fills ? .resizeAspectFill : .resizeAspect; mpvEngine?.setFills(fills) } }
+    /// A TV channel, set before its picture comes: Picture in Picture has no skips for one.
+    @ObservationIgnored var isLive = false
     /// Picture in Picture began: the player's screen closes and the title plays on.
     @ObservationIgnored var onPictureInPicture: ((Bool) -> Void)?
     /// Back from Picture in Picture to the app: the screen opens again; the system waits for it.
@@ -131,11 +138,13 @@ import UIKit
         avLayer.videoGravity = .resizeAspect
     }
 
-    /// The player's AVPlayer, once it has opened the title.
-    func attach(_ player: AVPlayer) {
+    /// The player's AVPlayer, once it has opened the title. `airPlays`: the title's server can be reached by a TV.
+    func attach(_ player: AVPlayer, airPlays: Bool) {
         guard attachedPlayer !== player else { return }
-        if pip != nil, sampleLayer == nil, mpvLayer == nil, inPictureInPicture || avLayer.player == nil { return takeOver(player) }
-        replacePlayer { $0.installPlayer(player) }
+        if pip != nil, sampleLayer == nil, mpvLayer == nil, inPictureInPicture || avLayer.player == nil {
+            return takeOver(player, airPlays: airPlays)
+        }
+        replacePlayer { $0.installPlayer(player, airPlays: airPlays) }
     }
 
     /// Another player's picture closes Picture in Picture: the player's screen comes back first, or the title would
@@ -158,12 +167,14 @@ import UIKit
     }
 
     /// A new stream's AVPlayer in the same avLayer: Picture in Picture stays up, and in the background nothing is drawn.
-    private func takeOver(_ player: AVPlayer) {
+    private func takeOver(_ player: AVPlayer, airPlays: Bool) {
         attachedPlayer = player
         player.usesExternalPlaybackWhileExternalScreenIsActive = true
         // Let go of in the background (`installPlayer`), the avLayer takes this one on return.
         if avLayer.player != nil { avLayer.player = player }
+        routeProbe = nil
         observeVideoRoute(player)
+        if airPlays, !player.airPlaysVideo { probeVideoRoute() }
     }
 
     /// The old stream's layer, held until the avLayer has drawn the new one.
@@ -208,7 +219,7 @@ import UIKit
         (next.contentsScale, next.frame) = (layer.contentsScale, layer.frame)
     }
 
-    private func installPlayer(_ player: AVPlayer) {
+    private func installPlayer(_ player: AVPlayer, airPlays: Bool) {
         // An avLayer of its own, as one given another player goes black until that has drawn.
         if let mpvLayer {
             letGo(mpvLayer)
@@ -227,6 +238,7 @@ import UIKit
             installPiP(pip)
         }
         observeVideoRoute(player)
+        if airPlays, !player.airPlaysVideo { probeVideoRoute() }
         // In the background without Picture in Picture, a picture on screen pauses the title: the avLayer lets go of the
         // player so the sound plays on, and takes it back on return.
         let center = NotificationCenter.default
@@ -246,6 +258,7 @@ import UIKit
 
     private func installPiP(_ pip: AVPictureInPictureController) {
         pip.delegate = self
+        pip.requiresLinearPlayback = isLive
         self.pip = pip
         refreshPictureInPictureState()
         watches.append(pip.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { @Sendable [weak self] pip, _ in
@@ -323,7 +336,9 @@ import UIKit
         restoring = false
         routeWatch?.invalidate()
         let arbiter = AVRoutingPlaybackArbiter.shared()
-        if let participant = attachedPlayer ?? routeProbe, arbiter.preferredParticipantForExternalPlayback === participant {
+        if let participant = routeProbe ?? attachedPlayer,
+            arbiter.preferredParticipantForExternalPlayback === participant
+        {
             arbiter.preferredParticipantForExternalPlayback = nil
         }
         routeWatch = nil; routeProbe = nil
@@ -433,7 +448,7 @@ import UIKit
         let identity = ObjectIdentifier(controller)
         return MainActor.assumeIsolated {
             guard ownsPiPController(identity), let model = sampleModel else { return .invalid }
-            return PictureInPicturePlayback.timeRange(duration: model.duration)
+            return PictureInPicturePlayback.timeRange(duration: model.duration, live: model.isLive)
         }
     }
 

@@ -37,6 +37,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -56,11 +57,13 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
@@ -205,15 +208,26 @@ class Loaded<T>(private val last: suspend () -> T? = { null }, private val ask: 
     }
 }
 
-/** Asks again every few seconds until the server answers: these pages have nothing to press for another try. */
-private suspend fun <T> Loaded<T>.insist(tell: (Failure?) -> Unit): T {
+/**
+ * Asks again every few seconds until the server answers: these pages have nothing to press for another try. `seen` returns once the page is in
+ * front: the next try waits for that.
+ */
+suspend fun <T> Loaded<T>.insist(seen: suspend () -> Unit, pause: Long = 3_000, tell: (Failure?) -> Unit): T {
     while (true) {
         load()
         tell(failure)
         value?.let { return it }
         if (failure is Failure.SignedOut) awaitCancellation()
-        delay(3_000)
+        delay(pause)
+        seen()
     }
+}
+
+/** No title's page or film over the tabs, and Kinofin not left. */
+@Composable
+private fun inFront(app: App): suspend () -> Unit {
+    val state by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    return { snapshotFlow { app.places.isEmpty() && state.isAtLeast(Lifecycle.State.STARTED) }.first { it } }
 }
 
 @Composable
@@ -340,11 +354,12 @@ private fun Library(app: App, client: Jellyfin, onTop: Boolean, tabs: FocusReque
     val state = rememberLazyGridState()
     val kind = if (shows) "Series" else "Movie"
     val work = rememberCoroutineScope()
+    val inFront = inFront(app)
     // Far down, the tabs aren't there to go to until the page is at its top again.
     BackHandler(!onTop) { work.launch { state.scrollToItem(0); tabs.requestFocus() } }
     LaunchedEffect(shows, sort, filter, app.changes) {
         // As many as are on the page already: what was marked changes in its place.
-        val page = Loaded { client.items(kind, sort, filter, 0, maxOf(Jellyfin.PAGE, found.orEmpty().size)) }.insist { failure = it }
+        val page = Loaded { client.items(kind, sort, filter, 0, maxOf(Jellyfin.PAGE, found.orEmpty().size)) }.insist(inFront) { failure = it }
         found = page.items
         total = page.totalRecordCount
     }
@@ -353,7 +368,7 @@ private fun Library(app: App, client: Jellyfin, onTop: Boolean, tabs: FocusReque
     val near by remember(items) { derivedStateOf { items != null && (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) > items.size - 12 } }
     LaunchedEffect(items, near) {
         if (items == null || !near || items.size >= total) return@LaunchedEffect
-        val next = Loaded { client.items(kind, sort, filter, items.size) }.insist { failure = it }
+        val next = Loaded { client.items(kind, sort, filter, items.size) }.insist(inFront) { failure = it }
         // One the server added since would come twice.
         found = (items + next.items).distinctBy(Item::id)
     }
@@ -413,13 +428,14 @@ private fun Search(app: App, client: Jellyfin, onTop: Boolean, tabs: FocusReques
     var found by remember { mutableStateOf<List<Item>?>(null) }
     var failure by remember { mutableStateOf<Failure?>(null) }
     var inside by remember { mutableStateOf(false) }
+    val inFront = inFront(app)
     BackHandler(!onTop) { tabs.requestFocus() }
     LaunchedEffect(typed, app.changes) {
         val words = typed.trim()
         if (words.isEmpty()) { found = null; return@LaunchedEffect }
         // Until the next letter would have come.
         delay(300)
-        found = ranked(Loaded { client.search(words) }.insist { failure = it }, words)
+        found = ranked(Loaded { client.search(words) }.insist(inFront) { failure = it }, words)
     }
     Box(Modifier.fillMaxSize()) {
         Row(Modifier.offset(Edge.SIDE.px, 155.px).height(80.px), Arrangement.spacedBy(24.px), Alignment.CenterVertically) {

@@ -15,7 +15,8 @@ struct PlayerGalleryView: View {
         "player-info", "player-quality", "player-chapters", "player-sleep", "player-up-next", "player-upnext", "player-still-watching", "player-stillwatching",
         "handoff", "player-hold", "player-drag", "player-fill", "player-pip", "player-pip-waiting", "player-airplay", "open-player",
         "cant-play", "cant-play-again",
-    ]).union(engineGalleries)
+    ]).union(engineGalleries).union(liveGalleries)
+    private static let liveGalleries: Set<String> = ["player-live", "player-live-behind", "player-live-no-guide"]
 
     let name: String
     private let controlsShown: Bool
@@ -28,6 +29,7 @@ struct PlayerGalleryView: View {
             ["player", "player-airplay", "player-tracks", "player-tracks-offline", "player-more", "player-more-offline",
              "player-info", "player-quality", "player-chapters", "player-sleep", "player-loading", "player-pip-waiting", "player-subtitle-layout",
              "player-episodes"].contains(name)
+            || Self.liveGalleries.contains(name)
         _model = State(initialValue: Self.model(name))
     }
 
@@ -96,6 +98,7 @@ struct PlayerGalleryView: View {
     }
 
     static func model(_ name: String) -> TouchPlayerModel {
+        if liveGalleries.contains(name) { return channel(name) }
         var item = BaseItem(id: "s4e7", name: "Don’t Do Anything Rash", serverID: "bristol", type: "Episode")
         (item.seriesName, item.seriesID, item.parentIndexNumber, item.indexNumber) = ("Harbour Lights", "show", 4, 7)
         item.runTimeTicks = 3_180 * PlaybackClock.tick
@@ -109,6 +112,23 @@ struct PlayerGalleryView: View {
         if name.hasSuffix("-offline") {
             model.localManifest = DownloadManifest(itemID: item.id, serverID: "bristol", sourceID: item.id, container: "mp4", total: 1)
         }
+        return model
+    }
+
+    /// About twenty minutes into the news, whatever the time is: the times under the line are the real ones around now.
+    private static func channel(_ name: String) -> TouchPlayerModel {
+        let item = BaseItem(id: "c1", name: "Harbour News", serverID: "bristol", type: .channel)
+        let client = JellyfinClient(
+            baseURL: URL(string: "https://bristol.invalid")!,
+            identity: ClientIdentity(deviceID: "gallery", deviceName: "iPhone"), transport: GalleryOfflineTransport())
+        let model = TouchPlayerModel(
+            copy: .channel(ItemCopy(serverID: "bristol", item: item), serverName: "Bristol"), item: item,
+            client: client, start: .exact(0))
+        model.freeze(time: 0, duration: 0, buffered: 0, chapters: [], playing: true)
+        let now = (Date.now.timeIntervalSinceReferenceDate / 300).rounded() * 300
+        let start = Date(timeIntervalSinceReferenceDate: now - 1_200)
+        let news = LiveProgram(channelID: "c1", name: "News at Eight", start: start, end: start + 1_800)
+        model.live?.freeze(name == "player-live-no-guide" ? nil : news, isBehind: name == "player-live-behind")
         return model
     }
 }
@@ -365,13 +385,14 @@ struct PlayerGalleryScreen: View {
 }
 
 private struct PlayerGalleryDisplay: PhonePlaybackReading {
+    let isLive: Bool
     let time: Double
     let duration: Double = 3_180
     let buffered: Double = 2_268
     static let chapters: [(Double, String)] = [
         (0, "Low Tide"), (610, "The Keeper"), (1_058, "The Harbour at Night"), (1_500, "Fog"), (1_850, "The Crossing"), (2_735, "Morning"),
     ]
-    var chapterStarts: [Double] { Self.chapters.map(\.0).filter { $0 > 1 } }
+    var chapterStarts: [Double] { isLive ? [] : Self.chapters.map(\.0).filter { $0 > 1 } }
     func chapterName(at seconds: Double) -> String? { Self.chapters.last { $0.0 <= seconds }?.1 }
     let showsPlaying = true
     let showsSpinner: Bool
@@ -398,6 +419,7 @@ private struct PlayerGalleryDisplay: PhonePlaybackReading {
     let countdownDeadline: Date? = nil
 
     init(name: String, item: BaseItem, countdownSeconds: Int) {
+        isLive = item.type == .channel
         let line = SubtitleCue(text: AttributedString("Keep the lamp lit until I’m back."))
         let episodes = (5...10).map { number -> BaseItem in
             let titles = [5: "Give Us a Moment", 6: "The Keeper’s Log", 7: "Don’t Do Anything Rash", 8: "Night Crossing", 9: "The Lamp", 10: "Morning"]
@@ -423,7 +445,7 @@ private struct PlayerGalleryDisplay: PhonePlaybackReading {
             .enumerated().map { MediaStream(type: "Subtitle", index: $0.offset + 14, codec: "srt", language: $0.element) }
         time = name == "player-scrub" ? 1_481 : 1_940
         showsSpinner = name == "player-loading"
-        cues = name == "player-scrub" || name == "player-airplay" ? [] : [line]
+        cues = name == "player-scrub" || name == "player-airplay" || isLive ? [] : [line]
         offer = name == "player-skip-intro" ? .offer(to: 90, kind: .intro)
             : name == "player-skip-recap" ? .offer(to: 75, kind: .recap) : nil
         skipLeft = name == "player-skip-recap" ? 3.2 : nil
@@ -432,7 +454,7 @@ private struct PlayerGalleryDisplay: PhonePlaybackReading {
         run = name == "player-double-tap" ? SeekRun(seconds: 10, presses: 1) : nil
         holding = name == "player-hold"
         self.episodes = allEpisodes
-        nextEpisode = PlayerPolicy.episode(item, in: allEpisodes)
+        nextEpisode = isLive ? nil : PlayerPolicy.episode(item, in: allEpisodes)
         self.streams = streams
         engineKind = ["player-mpv", "player-info-engine"].contains(name) ? .mpv : .avPlayer
         upNext = name.contains("next") || name.contains("watching") ? episodes[3] : nil

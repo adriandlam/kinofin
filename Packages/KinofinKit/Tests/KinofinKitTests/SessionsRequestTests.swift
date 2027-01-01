@@ -60,7 +60,8 @@ private func sessionFixture(_ name: String) -> Data { Fixture.data(name) }
         #expect(sessions[1].nowPlayingItem == nil && sessions[1].playState == nil)
         let request = try #require(server.requests.first)
         #expect(request.httpMethod == "GET" && request.url?.path == "/jellyfin/Sessions")
-        #expect(query(request) == ["controllableByUserId": "u1", "activeWithinSeconds": "960"])
+        // With a limit in seconds a TV that stood at its Home for longer is left out, though a Play still reaches it.
+        #expect(query(request) == ["controllableByUserId": "u1"])
         #expect(request.httpBody == nil)
         #expect(request.value(forHTTPHeaderField: "Authorization") == client(server).identity.authorization(token: "token"))
     }

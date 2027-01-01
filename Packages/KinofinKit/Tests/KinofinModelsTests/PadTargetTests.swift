@@ -103,7 +103,9 @@ import Testing
     let client = JellyfinClient(baseURL: URL(string: "https://example.com")!, identity: ClientIdentity(deviceID: "pad", deviceName: "Hotel"), token: "token", userID: "user", transport: transport)
     let sockets = FakeSockets()
     var received: [RemoteCommand] = []
-    let target = TargetSessions(open: sockets.open, sleep: { _ in try await Task.sleep(for: .seconds(3_600)) }) { _, command in received.append(command) }
+    let target = TargetSessions(
+        open: sockets.open, sleep: { _ in try await Task.sleep(for: .seconds(3_600)) },
+        received: { _, _, command in received.append(command) })
     target.sync([("server", client)])
     await waitUntil { sockets.opened.count == 1 }
     let socket = try #require(sockets.opened.first)
@@ -117,6 +119,98 @@ import Testing
     target.sync([])
     await waitUntil { socket.isClosed }
     #expect(!target.isRunning)
+}
+
+/// Jellyfin closes a channel when this Mac's last socket there ends, and counts one viewer too many out: a new one is
+/// there before the old one goes, and a new network leaves it alone.
+@MainActor @Test func aHeldServerKeepsASocket() async throws {
+    let transport = FakeTransport { _ in (204, Data()) }
+    func client(
+        _ server: String, at host: String, user: String = "user"
+    ) -> (serverID: String, client: JellyfinClient) {
+        let client = JellyfinClient(
+            baseURL: URL(string: "https://\(host).example.com")!,
+            identity: ClientIdentity(deviceID: "mac", deviceName: "Den"), token: "token", userID: user,
+            transport: transport)
+        return (server, client)
+    }
+    let sockets = FakeSockets()
+    let clock = ManualClock()
+    var received: [(user: String?, command: RemoteCommand)] = []
+    let target = TargetSessions(open: sockets.open, sleep: clock.sleep) { _, user, command in
+        if command != .connected { received.append((user, command)) }
+    }
+    target.sync([client("held", at: "a"), client("other", at: "b")], held: ["held"])
+    await waitUntil { sockets.opened.count == 2 }
+    @MainActor func last(_ host: String) -> FakeSocket? {
+        sockets.opened.last { $0.request.url?.host() == "\(host).example.com" }
+    }
+    let (first, other) = (try #require(last("a")), try #require(last("b")))
+    /// Time passes, for whoever looks each second whether the new one stands.
+    @MainActor func pass(_ seconds: Int) async {
+        for _ in 0..<seconds {
+            await waitUntil { clock.sleeps(for: .seconds(1)) }
+            clock.advance(.seconds(1))
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+    /// However often that is until it closes.
+    @MainActor func closes(_ socket: FakeSocket) async {
+        await waitUntil {
+            clock.advance(.seconds(1))
+            return socket.isClosed
+        }
+    }
+
+    target.reconnect(except: ["held"])
+    await waitUntil { sockets.opened.count == 3 }
+    #expect(other.isClosed && !first.isClosed && last("a") === first)
+
+    // Control turned off: the held one stays without it, the other goes at once.
+    let second = try #require(last("b"))
+    target.sync([client("held", at: "a")], capabilities: .controller, held: ["held"])
+    await waitUntil { second.isClosed && sockets.opened.count == 4 }
+    let quiet = try #require(last("a"))
+    await pass(10)
+    #expect(quiet !== first && !first.isClosed, "its server knows this Mac by nothing else yet")
+    quiet.push(#"{"MessageType":"ForceKeepAlive","Data":60}"#)
+    @MainActor func capabilities() -> [Bool] {
+        transport.requests.filter { $0.url?.path == "/Sessions/Capabilities/Full" }.compactMap {
+            let body = try? JSONSerialization.jsonObject(with: $0.httpBody ?? Data()) as? [String: Any]
+            return body?["SupportsMediaControl"] as? Bool
+        }
+    }
+    await waitUntil { capabilities() == [false] }
+    await closes(first)
+    #expect(!quiet.isClosed)
+
+    // Its server is found at another address, where somebody else signs in: that is another session.
+    target.sync([client("held", at: "c", user: "another")], capabilities: .controller, held: ["held"])
+    await waitUntil { last("c") != nil }
+    last("c")?.push(#"{"MessageType":"ForceKeepAlive","Data":60}"#)
+    await waitUntil { capabilities() == [false, false] }
+    await pass(10)
+    #expect(!quiet.isClosed)
+    // Whose remotes they are is told with each command.
+    quiet.push(#"{"MessageType":"Playstate","Data":{"Command":"Stop"}}"#)
+    await waitUntil { received.count == 1 }
+    last("c")?.push(#"{"MessageType":"Playstate","Data":{"Command":"Pause"}}"#)
+    await waitUntil { received.count == 2 }
+    #expect(received.map(\.user) == ["user", "another"] && received.map(\.command) == [.stop, .pause])
+
+    // Nobody's here any more, or away for now: it stays until the channel is given back.
+    let moved = try #require(last("c"))
+    target.sync([], held: ["held"])
+    moved.push(#"{"MessageType":"Playstate","Data":{"Command":"Stop"}}"#)
+    await waitUntil { received.count == 3 }
+    #expect(!moved.isClosed && target.isRunning && received.last?.user == "another")
+
+    // Given back, its socket is as any other.
+    target.sync([client("held", at: "a")])
+    await waitUntil { moved.isClosed }
+    await closes(quiet)
+    target.sync([])
+    await waitUntil { sockets.opened.allSatisfy(\.isClosed) }
 }
 
 @Test func disabledPadCapabilitiesWithdrawControlAndVolume() throws {

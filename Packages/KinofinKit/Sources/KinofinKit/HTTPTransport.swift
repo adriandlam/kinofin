@@ -8,6 +8,8 @@ public protocol HTTPTransport: Sendable {
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
     /// `send`, for what the server may work on for a minute: nothing else waits behind it.
     func sendPatiently(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
+    /// `sendPatiently`, for what must not be done twice. Throws `NotSent` when it surely never left.
+    func sendOnce(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
     /// `send`, for an answer whose beginning may say all that is wanted: `whole` gets its first 8 KB and its size, then
     /// 16, 32 and so on, and what it makes of the two is the answer, with the rest left where it is.
     func send(_ request: URLRequest, whole: @Sendable (Data, Int64) -> Data?) async throws -> (Data, HTTPURLResponse)
@@ -18,10 +20,18 @@ public protocol HTTPTransport: Sendable {
 
 extension HTTPTransport {
     public func sendPatiently(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) { try await send(request) }
+    public func sendOnce(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        try await sendPatiently(request)
+    }
     public func send(
         _ request: URLRequest, whole: @Sendable (Data, Int64) -> Data?
     ) async throws -> (Data, HTTPURLResponse) { try await send(request) }
     public func whyUnreachable(_ url: URL) async -> Unreachable? { .noAnswer }
+}
+
+/// No server has seen the request (`HTTPTransport.sendOnce`), so sending it again does nothing twice.
+package struct NotSent: Error {
+    package init() {}
 }
 
 /// What `JellyfinError.unreachable` leaves out.
@@ -165,6 +175,22 @@ extension JellyfinClient {
     }
 }
 
+/// How far away a server is, as its answers tell.
+package enum ServerDistance {
+    private static let answers = Mutex<[String: [Duration]]>([:])
+
+    package static func note(_ took: Duration, from url: URL?) {
+        guard let origin = url.flatMap(RedirectPolicy.origin) else { return }
+        answers.withLock { $0[origin] = ($0[origin] ?? []).suffix(7) + [took] }
+    }
+
+    /// How long the quickest of its last eight took: one that was hard to give, or came over a new connection, says
+    /// nothing of the way. nil before the first.
+    package static func quickestAnswer(from url: URL) -> Duration? {
+        RedirectPolicy.origin(url).flatMap { origin in answers.withLock { $0[origin]?.min() } }
+    }
+}
+
 public final class URLSessionTransport: BitrateTestTransport {
     private let session: URLSession
     /// Connections of its own: an iPhone opens four to a server, and four slow pages on them kept a title, Play and the
@@ -201,6 +227,15 @@ public final class URLSessionTransport: BitrateTestTransport {
         try await send(request, patiently: true)
     }
 
+    public func sendOnce(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let watch = SentWatch()
+        do {
+            return try await send(request, patiently: true, watch: watch)
+        } catch JellyfinError.unreachable where !watch.wasSent {
+            throw NotSent()
+        }
+    }
+
     public func send(
         _ request: URLRequest, whole: @Sendable (Data, Int64) -> Data?
     ) async throws -> (Data, HTTPURLResponse) {
@@ -235,21 +270,26 @@ public final class URLSessionTransport: BitrateTestTransport {
         }
     }
 
-    private func send(_ request: URLRequest, patiently: Bool) async throws -> (Data, HTTPURLResponse) {
+    private func send(
+        _ request: URLRequest, patiently: Bool, watch: SentWatch? = nil
+    ) async throws -> (Data, HTTPURLResponse) {
         // Here for the pictures: they have the sign-in and ask nobody first (`JellyfinClient.isThere`).
         guard !ServerAccess.holdsBack(request) else { throw JellyfinError.unreachable }
         let trust = ServerAccess.trustDelegate(for: request)
         let (session, patient) = sessions(for: request.url, taking: trust?.fingerprint)
+        watch?.trust.withLock { $0 = trust }
+        let asked = ContinuousClock.now
         do {
             let (data, response) = try await (patiently ? patient : session).data(
-                for: ServerAccess.prepared(request), delegate: trust)
+                for: ServerAccess.prepared(request), delegate: watch ?? trust)
             guard let http = response as? HTTPURLResponse else { throw JellyfinError.decoding }
+            ServerDistance.note(ContinuousClock.now - asked, from: request.url)
             return (data, http)
         } catch let error as URLError {
             let said = Self.error(for: error)
             if said == .untrustedCertificate, let refused = error.failureURLPeerTrust.flatMap(ServerCertificate.init) {
                 if ServerAccess.endTrial(refused, at: request.url) {
-                    return try await send(request, patiently: patiently)
+                    return try await send(request, patiently: patiently, watch: watch)
                 }
                 ServerAccess.note(.certificate(refused), at: request.url)
             }
@@ -351,6 +391,33 @@ public final class URLSessionTransport: BitrateTestTransport {
             return .untrustedCertificate
         }
         return .unreachable
+    }
+}
+
+/// Whether a request left. The error alone doesn't say: a server that is off and one that is only slow both time out.
+private final class SentWatch: NSObject, URLSessionTaskDelegate {
+    /// What would have been the task's delegate, as it has only one.
+    let trust = Mutex<TrustedCertificate?>(nil)
+    private let sent = Mutex(false)
+    var wasSent: Bool { sent.withLock { $0 } }
+
+    /// Until the measurements say otherwise.
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) { sent.withLock { $0 = true } }
+
+    /// These come before the error does (measured).
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics
+    ) {
+        let left = metrics.transactionMetrics.contains { $0.requestStartDate != nil }
+        sent.withLock { $0 = left }
+    }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        guard let trust = trust.withLock({ $0 }) else { return completionHandler(.performDefaultHandling, nil) }
+        trust.urlSession(session, task: task, didReceive: challenge, completionHandler: completionHandler)
     }
 }
 

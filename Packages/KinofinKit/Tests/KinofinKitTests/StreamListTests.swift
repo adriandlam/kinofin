@@ -108,14 +108,15 @@ import Testing
         #expect(number(3, in: list[..<end]) == "0" && number(5, in: list[..<end]) == nil)
     }
 
-    /// The film's start in the app's own folder, its place asked for first. A server that can't make it leaves the list.
-    @Test(arguments: [true, false]) func whatAPlayerOpensIsHere(made: Bool) async throws {
+    /// The film's start in the app's own folder, its place asked for first. When that isn't to be had the list is left,
+    /// but not from a server that says it can't make it.
+    @Test(arguments: [200, 404, 500]) func whatAPlayerOpensIsHere(status: Int) async throws {
         let short = list([3 * second, 3 * second, second])
         let transport = FakeTransport { request in
             switch request.url?.lastPathComponent {
             case "master.m3u8": (200, Data("#EXTM3U\nmain.m3u8?ApiKey=T1\n".utf8))
             case "main.m3u8": (200, short)
-            case let name?: (made ? 200 : 500, Data(name.utf8))
+            case let name?: (status, Data(name.utf8))
             case nil: (404, Data())
             }
         }
@@ -131,8 +132,12 @@ import Testing
         }
         let whole = try await String(decoding: client.segments(of: stream, lasting: 7 * second), as: UTF8.self)
             .split(separator: "\n").map(String.init)
-        guard made else {
-            #expect(try await lines(from: 4) == whole)
+        guard status == 200 else {
+            if status == 500 {
+                await #expect(throws: JellyfinError.server(status: 500)) { try await lines(from: 4) }
+            } else {
+                #expect(try await lines(from: 4) == whole)
+            }
             return
         }
         let files = StreamList.Files(in: folder)
@@ -241,6 +246,29 @@ import Testing
         // Past its end, or with nothing there to begin, it asks for no segment.
         await client.begin(stream, at: 8, lasting: 7 * second)
         #expect(transport.requests.count == 5)
+    }
+
+    /// Only the server's own word says that it can't make a stream. A proxy that gave up on it, a segment that was let
+    /// go for a later one, or no answer at all: it may still come.
+    @Test(arguments: [(500, false), (502, true), (504, true), (404, true), (206, true), (nil, true)])
+    func aConverterThatBreaksSaysSo(status: Int?, comes: Bool) async throws {
+        let short = list([3 * second, 3 * second, second])
+        for breaks in ["mp4", "m3u8", "main.m3u8"] {
+            let transport = FakeTransport { request in
+                let name = try #require(request.url?.lastPathComponent)
+                if name.hasSuffix(breaks) {
+                    guard let status else { throw URLError(.timedOut) }
+                    if status != 206 { return (status, Data("Error processing request.".utf8)) }
+                }
+                return name == "master.m3u8" ? (200, Data("#EXTM3U\nmain.m3u8\n".utf8)) : (200, short)
+            }
+            let client = JellyfinClient(
+                baseURL: URL(string: "https://bristol.example")!,
+                identity: ClientIdentity(deviceID: "D", deviceName: "Mac"), token: "T1", userID: "U1",
+                transport: transport)
+            let stream = try #require(URL(string: "https://bristol.example/videos/i1/master.m3u8"))
+            #expect(await client.begin(stream, at: 5, lasting: 7 * second) == comes, "\(breaks)")
+        }
     }
 
     /// Over a real connection: 2.7 MB of list, of which the first lines are taken.

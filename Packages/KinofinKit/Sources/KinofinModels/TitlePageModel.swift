@@ -97,6 +97,11 @@ import Observation
     public func answersForPlay(down: Set<String>) -> [ItemCopy]? {
         defer { plays += 1 }
         guard loaded, isFresh, askedAtPlay == plays, away.isSubset(of: down) else { return nil }
+        return answers(down: down)
+    }
+
+    /// The same for somebody who only looks: no Play of it.
+    package func answers(down: Set<String>) -> [ItemCopy]? {
         let copies = merged.copies.filter { answeringServers.contains($0.serverID) && !down.contains($0.serverID) }
         return copies.isEmpty ? nil : copies
     }

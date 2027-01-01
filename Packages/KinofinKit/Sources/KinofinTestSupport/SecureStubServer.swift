@@ -25,6 +25,7 @@ public final class SecureStubServer: @unchecked Sendable {
         public let lines: [String]
         /// What the server showed on that connection.
         public let certificate: Identity
+        public fileprivate(set) var body = Data()
 
         public func value(_ name: String) -> String? {
             lines.first { $0.lowercased().hasPrefix(name.lowercased() + ":") }
@@ -106,6 +107,7 @@ public final class SecureStubServer: @unchecked Sendable {
     private var listening: NWParameters
     private var shown: Identity
     private let isProxied: Bool
+    private let isSecure: Bool
     private let answer: @Sendable (Request) -> Answer
     private let queue = DispatchQueue(label: "secure-stub")
     private var listener: NWListener?
@@ -115,7 +117,7 @@ public final class SecureStubServer: @unchecked Sendable {
     private var written = 0
 
     public var url: URL { queue.sync { address } }
-    private var address: URL { URL(string: "https://127.0.0.1:\(port.rawValue)")! }
+    private var address: URL { URL(string: "http\(isSecure ? "s" : "")://127.0.0.1:\(port.rawValue)")! }
     public var requests: [Request] { queue.sync { seen } }
     /// Bytes of bodies handed to the network so far.
     public var sent: Int { queue.sync { written } }
@@ -126,12 +128,13 @@ public final class SecureStubServer: @unchecked Sendable {
 
     /// `needs`: a login proxy stands in front. Without this header, or with another value, it sends every request to its
     /// login page on another host, and with it every answer gets a cookie, as Cloudflare Access does.
+    /// `secure`: false for plain http, as most servers at home speak.
     public init(
-        _ identity: Identity = .one, needs header: ServerHeader? = nil,
+        _ identity: Identity = .one, needs header: ServerHeader? = nil, secure: Bool = true,
         answer: @escaping @Sendable (Request) -> Answer = { _ in .status("200 OK", body: "{}") }
     ) async throws {
-        (listening, shown) = (Self.showing(identity), identity)
-        isProxied = header != nil
+        (listening, shown) = (secure ? Self.showing(identity) : .tcp, identity)
+        (isProxied, isSecure) = (header != nil, secure)
         self.answer = { request in
             guard let header, request.value(header.name) != header.value else { return answer(request) }
             return .status("302 Found", headers: ["Location": "https://login.example/"])
@@ -246,11 +249,12 @@ public final class SecureStubServer: @unchecked Sendable {
         if let end = waiting.range(of: Data("\r\n\r\n".utf8)) {
             let lines = String(decoding: waiting[..<end.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
             let words = lines[0].split(separator: " ").map(String.init)
-            let request = Request(
+            var request = Request(
                 method: words[0], path: words[1], lines: Array(lines.dropFirst()), certificate: certificate)
             // Past its body, once that is here.
             let next = end.upperBound + (request.value("Content-Length").flatMap { Int($0) } ?? 0)
             if waiting.endIndex >= next {
+                request.body = Data(waiting[end.upperBound..<next])
                 seen.append(request)
                 return reply(to: request, on: connection, then: Data(waiting[next...]))
             }

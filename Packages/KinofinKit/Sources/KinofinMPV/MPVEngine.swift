@@ -80,6 +80,8 @@ import QuartzCore
     private var adding: [Int: (url: URL, waiters: [CheckedContinuation<Bool, Never>])] = [:]
     /// Replies to `sub-add` carry this plus the index; Picture in Picture numbers its own commands from 1.
     private static let subtitleReply: UInt64 = 1 << 32
+    /// The one property watched for a while only, and so the one with a number: the frame on screen.
+    private static let frame: UInt64 = 1
     /// Playback waited for the cache since the cache was last seen filling.
     private var afresh = false
     private var state: EngineState?
@@ -104,6 +106,14 @@ import QuartzCore
         let (wide, high) = (screen.width / film.width, screen.height / film.height)
         return scale < 2 || (fills ? max(wide, high) : min(wide, high)) > 1.5 ? "lanczos" : "bilinear"
     }
+
+    /// On iPhone and iPad the sound is decoded on a thread of its own: a tenth of a second ahead, and ten seconds while the
+    /// picture is gone (`setPictureShown`). Those take 4 MB in stereo, 15 with eight channels. With a piece at a time, as
+    /// mpv does without the thread, TrueHD took twice the processor's time: it has 1,200 a second.
+    nonisolated static let soundAhead = [
+        ("ad-queue-enable", "yes"), ("ad-queue-max-samples", "4800"), ("ad-queue-max-secs", "10"),
+        ("ad-queue-max-bytes", "32MiB"),
+    ]
 
     private let isMetered: () -> Bool
     /// What is held of a stream ahead of the picture; `init` says why by size. On a phone's hotspot it is paid for, and lost
@@ -195,7 +205,7 @@ import QuartzCore
         for (name, value) in [("sws-allow-zimg", "no"), ("sws-scaler", "fast-bilinear"), ("sws-fast", "yes")] {
             mpv_set_option_string(handle.mpv, name, value)
         }
-        for (name, value) in Self.filters(phone: UIDevice.current.userInterfaceIdiom == .phone) {
+        for (name, value) in Self.soundAhead + Self.filters(phone: UIDevice.current.userInterfaceIdiom == .phone) {
             mpv_set_option_string(handle.mpv, name, value)
         }
         // Try GPU interop first, then VideoToolbox with copy-back, then mpv’s software fallback.
@@ -233,7 +243,7 @@ import QuartzCore
 
     public func start(at seconds: Double) { load(media.url, at: seconds) }
 
-    public func replace(with url: URL, at seconds: Double) {
+    public func replace(with url: URL, at seconds: Double, while wanted: @escaping @MainActor () -> Bool = { true }) {
         (media.url, media.onKeyframe) = (url, false)
         observedBitrate = nil
         load(url, at: seconds)
@@ -244,6 +254,7 @@ import QuartzCore
         // clock ran on over a still picture.
         currentTime = nil
         early = nil
+        soundLasts = nil
         // From the beginning none, not 0: told a place mpv jumps there once the file is open, reading an MKV's index at its
         // end and the beginning a second time. On a line of 60 ms the picture took 1.2 s that way, 0.5 this way.
         set("start", seconds > 0 ? "\(seconds)" : "none")
@@ -271,12 +282,14 @@ import QuartzCore
         // ponytail: fixed sizes, size by bitrate if memory matters.
         set("stream-buffer-size", !streamed || converted ? "128KiB" : media.isMP4 ? mp4Buffer : "2MiB")
         // A phone changes networks mid-film, and a Mac's drops. A dropped connection redials from where it stopped, for
-        // up to ten minutes, instead of ending the file early; a conversion's segment that never answers is given up on
-        // after 20 s and asked for again, not waited on forever. Written on every load: one file's values never carry.
+        // up to ten minutes (a channel's for a second), instead of ending the file early; a conversion's segment that
+        // never answers is given up on after 20 s and asked for again, not waited on forever. Written on every load: one
+        // file's values never carry.
         // Not reconnect_on_network_error or reconnect_on_http_error: FFmpeg applies those to the first connection
         // too, so a server that could not be reached, or failed its certificate check, was retried in silence
         // for 17 minutes behind a spinner. A drop mid-file redials without them (http.c's read loop, n9.1).
-        set("stream-lavf-o", streamed ? "reconnect=1,reconnect_streamed=1,reconnect_delay_max=600" : "")
+        let patience = media.isLive ? 1 : 600
+        set("stream-lavf-o", streamed ? "reconnect=1,reconnect_streamed=1,reconnect_delay_max=\(patience)" : "")
         set("network-timeout", streamed && converted ? "20" : "60")
         // http_multiple asks for a segment while the one before it is still coming. FFmpeg did so by itself until mpv 0.42
         // took over opening the list; without it 40 s of a stream from 150 ms away took 25 s to fetch, with it 19.
@@ -329,6 +342,7 @@ import QuartzCore
         // The first two thousandths of a second are only what mpv opens the film with (`StreamList.placed`).
         let seconds = handsSegments ? max(seconds, 0.003) : seconds
         sought = true
+        soundLasts = nil
         #if os(iOS)
         if !closed { pictureInPicture?.synchronize(time: seconds, duration: duration, rate: 0, discontinuity: true) }
         #endif
@@ -342,6 +356,7 @@ import QuartzCore
         if changed.contains(.audio) { media.picked?.audio = audio }
         if changed.contains(.subtitle) { media.picked?.subtitle = subtitle }
         if changed.contains(.audio) {
+            soundLasts = nil
             if let audio {
                 selectedAudio = MPVTrack.audioID(for: audio, streams: streams, in: tracks)
                     .map { set("aid", String($0)) } ?? false
@@ -488,6 +503,22 @@ import QuartzCore
     }
 
     private var pictureShown = true
+    private var decodesAhead = false {
+        didSet { if decodesAhead != oldValue { set("ad-queue-max-samples", decodesAhead ? "100000000" : "4800") } }
+    }
+    /// The picture came back, and the sound was decoded up to here: it plays on, and mpv doesn't stop for its cache.
+    private var soundLasts: Double? {
+        didSet { if soundLasts != oldValue { set("cache-pause", soundLasts == nil ? "yes" : "no") } }
+    }
+
+    /// Up to where the sound has left mpv's buffer for its decoder. mpv forgets it as the picture comes back, until the
+    /// decoder asks for more: until then `soundLasts` has it.
+    var soundDecoded: Double? {
+        let json = property("demuxer-cache-state").map { Data($0.utf8) } ?? Data()
+        let state = try? JSONSerialization.jsonObject(with: json) as? [String: Any]
+        let kinds = state?["ts-per-stream"] as? [[String: Any]]
+        return kinds?.first { $0["type"] as? String == "audio" }?["reader-pts"] as? Double
+    }
 
     /// The sound on, the picture off. Notification Center pulled all the way down backgrounds the app on iOS 27
     /// (Apple's forums, thread 845964), and iOS refuses GPU work from the background: mpv drawing into its Metal layer
@@ -508,7 +539,18 @@ import QuartzCore
         set("demuxer-hysteresis-secs", shown ? "0" : "60")
         // Under this many bytes mpv never rests, whatever the time says, and three minutes of sound are 14 MB.
         set("demuxer-hysteresis-bytes", shown ? held.rest : "0")
+        // For the picture mpv throws away all it has loaded and reads the film again from before its place. Sound and picture
+        // stood still for it: 2 s with a server 60 ms away, 5 on a line not quite twice as fast as the film. What was decoded
+        // ahead stays: it plays on, and the picture joins it.
+        let decoded = shown && !media.isLive ? soundDecoded ?? 0 : 0
+        soundLasts = decoded - (currentTime ?? decoded) > Double(rate) ? decoded : nil
+        decodesAhead = false
         set("vid", shown ? "auto" : "no")
+        // A stream that can't be sought, a channel's, has its picture back only once all it had loaded has played and
+        // the next whole one comes.
+        guard landed, !closed, property("vid") != "no" else { return }
+        send(.picture(false))
+        mpv_observe_property(handle.mpv, Self.frame, "video-frame-info/interlaced", MPV_FORMAT_FLAG)
     }
 
     /// "aid" reads "auto" until the file has landed, when its tracks may already be listed.
@@ -535,7 +577,12 @@ import QuartzCore
     /// The compression a Dolby Digital (Plus) mix carries. MPVKit's FFmpeg is built without dynaudnorm, loudnorm or
     /// acompressor, so other codecs have nothing to use. mpv restarts the audio decoder when this changes, so it is
     /// heard at once.
-    public func setReduceLoudSounds(_ on: Bool) { set("ad-lavc-ac3drc", on ? "1" : "0") }
+    public func setReduceLoudSounds(_ on: Bool) {
+        let ahead = max(soundLasts ?? 0, soundDecoded ?? 0) - (currentTime ?? .infinity)
+        set("ad-lavc-ac3drc", on ? "1" : "0")
+        // What was decoded ahead for the picture's return went with the decoder.
+        if ahead > 1, let time = currentTime { seek(to: time) }
+    }
 
     private var nightAudio: Bool?
 
@@ -688,6 +735,16 @@ import QuartzCore
         switch String(cString: property.name) {
         case "time-pos":
             currentTime = double()
+            // Not for a channel, nor with less than mpv waits for once it has run out (`cache-pause-wait`): it would have to
+            // fill both.
+            decodesAhead = !pictureShown && !media.isLive && buffered - (currentTime ?? buffered) > 5
+            if let decoded = soundLasts, let time = currentTime, decoded - time < Double(rate) {
+                // That sound is over in a second. With the film loaded again all is as ever. With nothing loaded mpv must
+                // stop: only its stop says that the film waits for a line that is gone, and it is made as the sound runs
+                // out or never.
+                let loaded = (self.property("demuxer-cache-time").flatMap(Double.init) ?? 0) - time
+                if loaded < Double(rate) || loaded > 5 { soundLasts = nil }
+            }
             // time-pos changes with every frame; ten a second is what the model's periodic work expects.
             if landed, let time = currentTime, abs(time - (sentTime ?? -1)) >= 0.1 {
                 sentTime = time
@@ -716,6 +773,10 @@ import QuartzCore
             updateFilter()
         case "video-dec-params/aspect": set("file-local-options/video-aspect-override", "no")
         case "sub-text/ass": updateCues()
+        case "video-frame-info/interlaced" where value != nil:
+            // Up. mpv looks this up again with every frame.
+            mpv_unobserve_property(handle.mpv, Self.frame)
+            send(.picture(true))
         default: break
         }
         #if os(iOS)

@@ -70,7 +70,8 @@ import Testing
     private func onFakeEngine(
         _ transport: any HTTPTransport, copy: PlayableCopy? = nil, start: PlaybackStart = .resume(nil), scrobbles: Scrobbles? = nil,
         answers: Bool = false, holdsLanding: Bool = false, tracks: (audio: Int?, subtitle: Int?) = (nil, nil),
-        item: BaseItem? = nil, queue: [BaseItem]? = nil, sleep: (@Sendable (Duration) async throws -> Void)? = nil
+        item: BaseItem? = nil, queue: [BaseItem]? = nil, sleep: (@Sendable (Duration) async throws -> Void)? = nil,
+        media: @escaping (MPVMedia) -> Void = { _ in }
     ) throws -> (PlayerModel, () -> FakeEngine?) {
         let prefs = try prefs()
         prefs.engineSetting = .mpv
@@ -79,7 +80,8 @@ import Testing
             copy: copy ?? self.copy(), client: client(transport), start: start, item: item, prefs: prefs, queue: queue,
             tracks: tracks, scrobble: { action, percent in scrobbles?.note(action, percent) }, sleep: sleep ?? parked,
             makePlayer: noMedia,
-            mpv: { _ in
+            mpv: {
+                media($0)
                 let engine = FakeEngine(answers: answers)
                 engine.holdsLanding = holdsLanding
                 made = engine
@@ -310,25 +312,19 @@ import Testing
         await model.stop()
     }
 
-    /// The Mac only: on the phone AVPlayer takes over. A film plays in mpv, and the lighter stream picked for it doesn't
-    /// open, as when the connection drops just then. It is asked for again like any that stops: the player closed, saying
-    /// that the server couldn't send the film. `waits`: the picture had stopped, so the next stream takes its place at
-    /// once. Otherwise it loads beside it first.
-    @Test(arguments: [true, false]) func aLighterStreamThatDoesntOpenIsAskedForAgain(waits: Bool) async throws {
+    /// The Mac only: on the phone AVPlayer takes over. A film waits for its line in mpv, and the lighter stream picked
+    /// for it, which takes its place at once, doesn't open, as when the connection drops just then. It is asked for
+    /// again like any that stops: the player closed, saying that the server couldn't send the film.
+    @Test func aLighterStreamThatDoesntOpenIsAskedForAgain() async throws {
         let (model, made) = try onFakeEngine(Fixture.playbackServer(.limited))
         await model.start()
         let first = try #require(made())
         first.send(.landed)
         first.send(.time(700, duration: 3_000, buffered: 700))
-        first.send(.state(waits ? .waiting(nil) : .playing))
-        let picking = Task { await model.choose(.limit(8_000_000)) }
-        if !waits {
-            await waitUntil { made() !== first && made()?.started == 700 }
-            made()?.send(.failed)
-        }
-        await picking.value
-        #expect(model.limit == 8_000_000 && (made() === first) == waits)
-        made()?.send(.failed)
+        first.send(.state(.waiting(nil)))
+        await model.choose(.limit(8_000_000))
+        #expect(model.limit == 8_000_000 && made() === first)
+        first.send(.failed)
         #expect(model.notice == NowPlayingPresentation.reconnecting && model.error == nil)
         await model.stop()
     }
@@ -374,11 +370,12 @@ import Testing
         engine.send(.landed)
         engine.send(.state(.waiting(nil)))
         await waitUntil { limits.withLock { $0 } > 4 }
-        #expect(limits.withLock { $0 } > 4 && !model.session.recovering && made() === engine)
+        var asked: Int { transport.requests.count(where: Fixture.isPlaybackInfo) }
+        #expect(limits.withLock { $0 } > 4 && !model.session.recovering && asked == 1)
 
         away.withLock { $0 = true }
-        await waitUntil { model.session.recovering }
-        #expect(model.session.recovering)
+        await waitUntil { asked == 2 }
+        #expect(asked == 2)
         await model.stop()
     }
 
@@ -409,6 +406,510 @@ import Testing
         await waitUntil { next.played }
         next.send(.time(1_000, duration: 3_000, buffered: 1_010))
         #expect(model.time == 1_000)
+        await model.stop()
+    }
+
+    /// Whether the film still asks for a lighter stream by itself after two starved waits.
+    private func turnsLighter(_ model: PlayerModel, _ engine: FakeEngine, _ transport: FakeTransport) async -> Bool {
+        let asked = transport.requests.count(where: Fixture.isPlaybackInfo)
+        engine.send(.time(700, duration: 3_000, buffered: 700))
+        for state in [EngineState.waiting(nil), .playing, .waiting(nil), .playing] { engine.send(.state(state)) }
+        for _ in 0..<50 { await Task.yield() }
+        return transport.requests.count(where: Fixture.isPlaybackInfo) > asked
+    }
+
+    /// A lower quality picked on a server that can't make it: the film plays on as the file it is, and a notice says
+    /// so. It was gone after 45 s of spinner. The same on both.
+    @Test func aPickTheServerCantMakeLeavesTheFilmAlone() async throws {
+        let transport = Fixture.brokenConverter(of: Fixture.playbackServer(.limited))
+        let loading = PlaylistAsset(subtitles: [("English - SRT", "en")])
+        let model = PlayerModel(
+            copy: copy(), client: client(transport), start: .resume(nil), prefs: try prefs(), sleep: parked,
+            makePlayer: { _ in AVPlayer(playerItem: loading.item()) }, mpv: nil)
+        await model.start()
+        let film = try #require(model.player)
+        var carried: Quality?
+        model.onQuality = { carried = $0 }
+        await model.choose(.limit(8_000_000))
+        #expect(model.player === film && film.currentItem != nil && model.error == nil)
+        #expect(model.quality == .original && model.picked == nil && carried == nil && model.method == .directPlay)
+        #expect(model.notice == "Couldn’t make that change. Try again.")
+        await model.stop()
+    }
+
+    /// Parked, but for the time a stream has once the server said that it can't make it.
+    private let refusing: @Sendable (Duration) async throws -> Void = {
+        if $0 != PlayerSessionRules.refusalWait { try await Task.sleep(for: .seconds(3_600)) }
+    }
+
+    /// As mpv does while it opens `stream`.
+    private func asks(_ media: MPVMedia?, for stream: URL?) async throws {
+        let segments = try #require(media?.segments)
+        let stream = try #require(stream)
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        #expect(await segments(stream, 0, folder) == nil)
+    }
+
+    /// mpv has the lighter stream here, as for a film AVPlayer can't open. The server says that it can't make it
+    /// (`refused`), while mpv waits for an answer that never comes, or mpv only says that it failed. That may have been
+    /// the connection: a film that has to wait still turns lighter by itself then. The same on both.
+    @Test(arguments: [false, true]) func aPickMPVCantOpenLeavesTheFilmAlone(refused: Bool) async throws {
+        let server = Fixture.playbackServer(.limited)
+        let transport = refused ? Fixture.brokenConverter(of: server) : server
+        var media: MPVMedia?
+        let (model, made) = try onFakeEngine(transport, answers: true, holdsLanding: true, media: { media = $0 })
+        await model.start()
+        let film = try #require(made())
+        film.send(.landed)
+        let picking = Task { await model.choose(.limit(8_000_000)) }
+        await waitUntil { made() !== film }
+        let lighter = try #require(made())
+        if refused { try await asks(media, for: media?.url) } else { lighter.send(.failed) }
+        await picking.value
+        #expect(made() === lighter && lighter.closed && model.engine === film && !film.closed && film.played)
+        #expect(model.quality == .original && model.picked == nil && model.error == nil)
+        #expect(model.notice == "Couldn’t make that change. Try again.")
+        // The converter may only have been busy, or the line may have broken, and nobody watches what it makes.
+        await waitUntil { Fixture.ended(transport.requests).count == 1 }
+        #expect(await turnsLighter(model, film, transport) != refused)
+        await model.stop()
+    }
+
+    /// A film that waits for its line makes way for the lighter one at once. Refused, that one gives way to the file
+    /// again, under the quality it had. The same on both. mpv doesn't say why one won't open: where the server didn't
+    /// either, it is asked for twice, also where the film itself stopped there a moment before.
+    @Test(arguments: ["refused", "fails", "fails after the film"])
+    func aLighterStreamThatNeverComesGivesWayToTheFile(how: String) async throws {
+        let refused = how == "refused"
+        let server = Fixture.playbackServer(.limited)
+        let transport = refused ? Fixture.brokenConverter(of: server) : server
+        var media: MPVMedia?
+        let (model, made) = try onFakeEngine(transport, sleep: refusing, media: { media = $0 })
+        await model.start()
+        let film = try #require(made())
+        film.send(.landed)
+        film.send(.time(700, duration: 3_000, buffered: 700))
+        if how == "fails after the film" {
+            film.send(.failed)
+            await waitUntil { posted(transport, "/Sessions/Playing").count == 2 }
+            film.send(.landed)
+        }
+        film.send(.state(.waiting(nil)))
+        await model.choose(.limit(8_000_000))
+        let started = posted(transport, "/Sessions/Playing").count
+        if refused { try await asks(media, for: film.replacement) }
+        for stream in refused ? 1...1 : 1...2 {
+            if !refused { film.send(.failed) }
+            await waitUntil { posted(transport, "/Sessions/Playing").count == started + stream }
+        }
+        let back = try #require(made())
+        back.send(.landed)
+        #expect(Fixture.limits(asked: transport.requests).filter { $0 == 8_000_000 }.count == (refused ? 1 : 2))
+        #expect(model.quality == .original && model.picked == nil && model.method == .directPlay)
+        #expect(back.started == 700 && model.error == nil && model.notice == "Couldn’t make that change. Try again.")
+        await model.stop()
+    }
+
+    /// Picked again while the film is on its way back, and refused again: the film is still what it goes back to. The
+    /// same on both.
+    @Test func aPickOnTheWayBackKeepsTheFilm() async throws {
+        let inner = Fixture.brokenConverter(of: Fixture.playbackServer(.limited))
+        let transport = GatedTransport(inner)
+        var media: MPVMedia?
+        let (model, made) = try onFakeEngine(transport, sleep: refusing, media: { media = $0 })
+        await model.start()
+        let film = try #require(made())
+        film.send(.landed)
+        film.send(.time(700, duration: 3_000, buffered: 700))
+        film.send(.state(.waiting(nil)))
+        await model.choose(.limit(8_000_000))
+        transport.hold(Fixture.isPlaybackInfo)
+        try await asks(media, for: film.replacement)
+        await transport.untilHeld()
+        let again = Task { await model.choose(.limit(8_000_000)) }
+        await transport.untilHeld(2)
+        transport.open()
+        await again.value
+        try await asks(media, for: film.replacement)
+        await waitUntil { posted(inner, "/Sessions/Playing").count == 4 }
+        made()?.send(.landed)
+        #expect(model.method == .directPlay && model.picked == nil && model.error == nil && made()?.started == 700)
+        await model.stop()
+    }
+
+    /// Two quick picks, and the first one's stream doesn't open (`fails`) or still loads: the second pick holds, and
+    /// plays. The server ends what it converts for the first.
+    @Test(arguments: [true, false]) func theLaterOfTwoPicksPlays(fails: Bool) async throws {
+        let server = Fixture.playbackServer(.limited)
+        let transport = GatedTransport(server)
+        let (model, made) = try onFakeEngine(transport, answers: true, holdsLanding: true)
+        await model.start()
+        let film = try #require(made())
+        film.send(.landed)
+        let first = Task { await model.choose(.limit(8_000_000)) }
+        await waitUntil { made() !== film }
+        let other = try #require(made())
+        transport.hold { Fixture.isPlaybackInfo($0) && Fixture.limit(asked: $0) == 4_000_000 }
+        let second = Task { await model.choose(.limit(4_000_000)) }
+        await transport.untilHeld()
+        if fails {
+            other.send(.failed)
+            await first.value
+        }
+        #expect(model.engine === film && model.picked == .limit(4_000_000) && model.notice == nil)
+        transport.open()
+        await waitUntil { made() !== other }
+        made()?.send(.landed)
+        await second.value
+        #expect(model.engine === made() && model.limit == 4_000_000 && model.picked == .limit(4_000_000))
+        #expect(model.notice == nil && model.error == nil && other.closed)
+        await waitUntil { Fixture.ended(server.requests).count == 1 }
+        await model.stop()
+    }
+
+    /// The same in Apple's player, with the first still loading.
+    @Test func theLaterOfTwoPicksPlaysInApplesPlayer() async throws {
+        let server = Fixture.playbackServer(.limited)
+        let loading = PlaylistAsset(subtitles: [("English - SRT", "en")])
+        var made = 0
+        let model = PlayerModel(
+            copy: copy(), client: client(server), start: .resume(nil), prefs: try prefs(), sleep: parked,
+            makePlayer: { _ in
+                made += 1
+                return made == 2 ? AVPlayer(playerItem: loading.item()) : AVPlayer()
+            }, mpv: nil)
+        await model.start()
+        let first = Task { await model.choose(.limit(8_000_000)) }
+        await waitUntil { made == 2 }
+        await model.choose(.limit(4_000_000))
+        await first.value
+        #expect(made == 3 && model.limit == 4_000_000 && model.method == .transcode && model.error == nil)
+        await waitUntil { Fixture.ended(server.requests).count == 1 }
+        await model.stop()
+    }
+
+    /// A 70 Mbps film with two sounds.
+    private var twoSounds: MediaSource {
+        MediaSource(
+            id: "m1", container: "mkv", supportsDirectPlay: true,
+            mediaStreams: [
+                MediaStream(type: .video, index: 0, codec: "h264"),
+                MediaStream(type: .audio, index: 1, codec: "aac", language: "eng"),
+                MediaStream(type: .audio, index: 2, codec: "aac", language: "fra"),
+            ], bitrate: PlaybackAnswer.limitedBitrate)
+    }
+
+    /// `film` as the file it is, and for whoever asks for something lighter a conversion with the same tracks.
+    private func serves(_ film: MediaSource) throws -> FakeTransport {
+        var lighter = film
+        lighter.supportsDirectPlay = false
+        lighter.transcodingURL =
+            "/videos/i1/master.m3u8?PlaySessionId=ps1&VideoCodec=h264&TranscodeReasons=ContainerBitrateExceedsLimit"
+        lighter.runTimeTicks = 3_000 * second
+        let answers = try [film, lighter].map {
+            try Data(#"{"PlaySessionId":"ps1","MediaSources":["#.utf8) + JSONEncoder().encode($0) + Data("]}".utf8)
+        }
+        return FakeTransport { request in
+            guard Fixture.isPlaybackInfo(request) else { return (204, Data()) }
+            let isLighter = Fixture.limit(asked: request).map { $0 < PlaybackAnswer.limitedBitrate } == true
+            return (200, answers[isLighter ? 1 : 0])
+        }
+    }
+
+    /// A lower quality picked while a second player opens the film for another sound: that one takes over first, and
+    /// what the pick goes back to is still known. Refused, it is unticked, and the next title doesn't get it either.
+    @Test func aPickBesideAnotherTrackIsTakenBack() async throws {
+        let transport = GatedTransport(Fixture.brokenConverter(of: try serves(twoSounds)))
+        var media: MPVMedia?
+        let (model, made) = try onFakeEngine(
+            transport, copy: PlayableCopy(serverID: "s1", serverName: "Server", itemID: "i1", source: twoSounds),
+            answers: true, holdsLanding: true, sleep: settling, media: { media = $0 })
+        await model.start()
+        let first = try #require(made())
+        first.send(.landed)
+        await waitUntil { first.selected != nil }
+        var carried: Quality? = .limit(1)
+        model.onQuality = { carried = $0 }
+        model.select(audio: 2)
+        await waitUntil { made() !== first }
+        let second = try #require(made())
+        transport.hold(Fixture.isPlaybackInfo)
+        let picking = Task { await model.choose(.limit(8_000_000)) }
+        await transport.untilHeld()
+        second.send(.landed)
+        await waitUntil { model.engine === second }
+        transport.open()
+        await waitUntil { made() !== second }
+        try await asks(media, for: media?.url)
+        await picking.value
+        #expect(model.engine === second && model.method == .directPlay && model.audioIndex == 2)
+        #expect(model.picked == nil && carried == nil && model.notice == "Couldn’t make that change. Try again.")
+        await model.stop()
+    }
+
+    /// The other way around: the lower quality takes over while the server is still asked for another sound. That one
+    /// comes in the end, or the server never says, or said no before that (`early`). The quality that plays stays
+    /// ticked, and the next title gets it: Original was, and couldn't be picked. So does the sound that plays: the
+    /// other one was ticked, and remembered.
+    @Test(arguments: ["comes", "fails", "fails early"]) func aPickThatPlaysOutlivesALaterOne(how: String) async throws {
+        let (comes, early) = (how == "comes", how == "fails early")
+        let away = Locked(false)
+        let transport = GatedTransport(troubled(try serves(twoSounds)) { away.value ? (503, Data()) : nil })
+        let (model, made) = try onFakeEngine(
+            transport, copy: PlayableCopy(serverID: "s1", serverName: "Server", itemID: "i1", source: twoSounds),
+            answers: true, holdsLanding: true, sleep: settling)
+        await model.start()
+        let film = try #require(made())
+        film.send(.landed)
+        await waitUntil { film.selected != nil }
+        var carried: Quality?
+        model.onQuality = { carried = $0 }
+        let picking = Task { await model.choose(.limit(8_000_000)) }
+        await waitUntil { made() !== film }
+        let lighter = try #require(made())
+        transport.hold(Fixture.isPlaybackInfo)
+        model.select(audio: 2)
+        await transport.untilHeld()
+        if !early {
+            lighter.send(.landed)
+            await waitUntil { model.engine === lighter }
+            #expect(model.audioIndex == 2 && model.prefs.audioLanguage != "fra", "ticked, but it doesn't play yet")
+        }
+        away.value = !comes
+        transport.open()
+        if comes {
+            await waitUntil { made() !== lighter }
+            made()?.send(.landed)
+            await waitUntil { model.engine === made() }
+        } else {
+            await waitUntil { model.notice != nil }
+        }
+        if early {
+            #expect(model.engine === film && model.picked == nil && model.audioIndex == 1)
+            lighter.send(.landed)
+            await waitUntil { model.engine === lighter }
+        }
+        await picking.value
+        #expect((model.engine === lighter) != comes && model.limit == 8_000_000 && model.method == .transcode)
+        #expect(model.picked == .limit(8_000_000) && carried == .limit(8_000_000) && model.error == nil)
+        #expect(model.audioIndex == (comes ? 2 : 1) && (model.prefs.audioLanguage == "fra") == comes)
+        await model.stop()
+    }
+
+    /// mpv is given a film's subtitle files as it is made. Made for a quality carried over, which the server then can't
+    /// make, it had none, and the ticked one never showed.
+    @Test func theFilmComesBackWithItsSubtitleFiles() async throws {
+        let film = try JSONDecoder().decode(
+            MediaSource.self,
+            from: Data(
+                #"""
+                {"Id":"m1","Container":"mkv","Bitrate":70000000,"RunTimeTicks":30000000000,"SupportsDirectPlay":true,
+                "MediaStreams":[{"Type":"Video","Index":0,"Codec":"h264"},{"Type":"Subtitle","Index":2,"Codec":"subrip",
+                "IsExternal":true,"DeliveryUrl":"/Videos/i1/m1/Subtitles/2/0/Stream.srt"}]}
+                """#.utf8))
+        let prefs = try prefs()
+        prefs.engineSetting = .mpv
+        var media: [MPVMedia] = []
+        let model = PlayerModel(
+            copy: PlayableCopy(serverID: "s1", serverName: "Server", itemID: "i1", source: film),
+            client: client(Fixture.brokenConverter(of: try serves(film))), start: .resume(nil), prefs: prefs,
+            quality: .limit(8_000_000), tracks: (nil, 2), sleep: refusing, makePlayer: noMedia,
+            mpv: {
+                media.append($0)
+                return FakeEngine()
+            })
+        await model.start()
+        try await asks(media.last, for: media.last?.url)
+        await waitUntil { media.count == 2 }
+        #expect(media.map(\.sidecars.count) == [0, 1] && model.subtitleIndex == 2 && model.method == .directPlay)
+        await model.stop()
+    }
+
+    /// A conversion makes way for the next one even where the server refuses that: the old one may hold the only
+    /// converter there is. Once the new one plays, nothing is held against the server. The same on both. `silent`: mpv
+    /// waits for an answer that never comes, until the time beside the old one is over. From then on it has the time of
+    /// any that was refused, and is asked for again: the picture stood still for minutes.
+    @Test(arguments: [false, true]) func aRefusedStreamTakesOverFromAConversion(silent: Bool) async throws {
+        let breaks = Mutex(false)
+        let late = Locked(false)
+        let transport = Fixture.brokenConverter(of: Fixture.playbackServer(.limited)) { breaks.withLock { $0 } }
+        var media: MPVMedia?
+        let (model, made) = try onFakeEngine(
+            transport, answers: true, holdsLanding: true,
+            sleep: {
+                if $0 == PlayerSessionRules.refusalWait { return }
+                while !late.value || $0 != KeepUpOffer.stallLimit { try await Task.sleep(for: .milliseconds(10)) }
+            }, media: { media = $0 })
+        await model.start()
+        let film = try #require(made())
+        film.send(.landed)
+        await waitUntil { film.played }
+        #expect(await turnsLighter(model, film, transport))
+        await waitUntil { made() !== film }
+        let first = try #require(made())
+        first.send(.landed)
+        await waitUntil { model.engine === first && first.played }
+        breaks.withLock { $0 = true }
+        #expect(await turnsLighter(model, first, transport))
+        await waitUntil { made() !== first }
+        let second = try #require(made())
+        // mpv refuses a seek while it loads.
+        second.holdsSeeks = true
+        try await asks(media, for: media?.url)
+        breaks.withLock { $0 = false }
+        let asked = transport.requests.count(where: Fixture.isPlaybackInfo)
+        if silent { late.value = true } else { second.send(.failed) }
+        await waitUntil { first.closed }
+        #expect(model.engine === second && model.method == .transcode && model.error == nil)
+        if silent {
+            await waitUntil {
+                transport.requests.count(where: Fixture.isPlaybackInfo) > asked && !model.session.recovering
+            }
+        }
+        #expect(transport.requests.count(where: Fixture.isPlaybackInfo) == asked + (silent ? 1 : 0))
+        second.send(.landed)
+        await waitUntil { second.played }
+        #expect(await turnsLighter(model, second, transport))
+        await model.stop()
+    }
+
+    /// AVPlayer alone, as for HDR. Refused beside the conversion that plays, the next one has its place and then comes
+    /// to nothing: it is asked for again, as the old one may have held the only converter. The player closed. A film
+    /// that played as the file comes back instead, also when the server's proxy answers in place of the converter.
+    @Test(arguments: [500, 502]) func anHDRFilmOutlivesAStreamThatDoesntOpen(status: Int) async throws {
+        let first = Fixture.playbackServer(status == 500 ? .hdrTranscode : .limited)
+        let breaks = Mutex(false)
+        let transport = FakeTransport { request in
+            let broken = request.url?.pathExtension == "m3u8" && breaks.withLock { $0 }
+            return try broken ? (status, Data()) : first.handle(request)
+        }
+        let model = PlayerModel(
+            copy: copy(hdr: true), client: client(transport), start: .resume(nil), prefs: try prefs(), sleep: parked,
+            makePlayer: { url in
+                let opens = url.pathExtension != "m3u8" || !breaks.withLock { $0 }
+                return opens ? AVPlayer() : AVPlayer(url: URL(filePath: "/nowhere.mp4"))
+            }, mpv: { _ in FakeEngine() })
+        await model.start()
+        if status == 500 { await model.acceptSDR() }
+        model.session.played = true
+        breaks.withLock { $0 = true }
+        await model.choose(.limit(8_000_000))
+        await waitUntil { status == 500 ? model.session.recovering : model.method == .directPlay }
+        #expect(model.error == nil && model.engineKind == .avPlayer)
+        if status == 500 {
+            #expect(model.session.recovering)
+        } else {
+            #expect(model.method == .directPlay && model.picked == nil)
+            #expect(model.notice == "Couldn’t make that change. Try again.")
+        }
+        await model.stop()
+    }
+
+    /// A quality carried over from the last title, refused: this one plays as the file it is, and the next doesn't get
+    /// the quality either. The same on both.
+    @Test func aCarriedPickTheServerCantMakeGivesWayToTheFile() async throws {
+        let transport = Fixture.brokenConverter(of: Fixture.playbackServer(.limited))
+        let model = PlayerModel(
+            copy: copy(), client: client(transport), start: .resume(nil), prefs: try prefs(),
+            quality: .limit(8_000_000), sleep: refusing, makePlayer: noMedia, mpv: nil)
+        var carried: Quality? = .limit(8_000_000)
+        model.onQuality = { carried = $0 }
+        await model.start()
+        await waitUntil { model.method == .directPlay }
+        #expect(model.method == .directPlay && model.picked == nil && carried == nil && model.error == nil)
+        #expect(model.notice == "Couldn’t make that change. Try again.")
+        await model.stop()
+    }
+
+    /// With no file to go back to, the card comes after one more try. The same stream was asked for again and again,
+    /// under a spinner without end. On the iPhone it is `aFilmThatCanOnlyBeConvertedEndsInTheServersWords`.
+    @Test func aCarriedPickOfAFilmThatCanOnlyBeConvertedEnds() async throws {
+        let transport = Fixture.brokenConverter(of: Fixture.playbackServer(.transcode))
+        let model = PlayerModel(
+            copy: copy(), client: client(transport), start: .resume(nil), prefs: try prefs(),
+            quality: .limit(8_000_000), sleep: refusing, makePlayer: noMedia, mpv: nil)
+        await model.start()
+        await waitUntil { model.error != nil }
+        #expect(model.error == "Server couldn’t send this video.")
+        #expect(transport.requests.count(where: Fixture.isPlaybackInfo) == 2)
+        await model.stop()
+    }
+
+    /// As a real server has an MKV: repackaged for AVPlayer, as the file for mpv.
+    private var repackages: FakeTransport {
+        let (packed, file) = (Fixture.playbackServer(.remux), Fixture.playbackServer(.direct))
+        return FakeTransport { request in
+            let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            let plays = (body?["DeviceProfile"] as? [String: Any])?["DirectPlayProfiles"] as? [[String: Any]]
+            // mpv's profile plays any container, so it names none.
+            return try (plays?.first?["Container"] == nil ? file : packed).handle(request)
+        }
+    }
+
+    /// Play with AVPlayer, on a server that can't repackage the film for it either: mpv has it back, now and whenever
+    /// it is opened again, also where AVPlayer had just failed. No Play would open the whole show any more.
+    @Test(arguments: [0.0, 700]) func aPickOfAVPlayerThatCantPlayGivesMPVItsTurn(at place: Double) async throws {
+        let transport = Fixture.brokenConverter(of: repackages)
+        let prefs = try prefs()
+        for opening in 1...2 {
+            let model = PlayerModel(
+                copy: copy(), client: client(transport), start: .resume(nil), prefs: prefs,
+                sleep: {
+                    guard $0 != PlayerSessionRules.refusalWait, $0 != PlayerSessionRules.retryInterval else { return }
+                    try await Task.sleep(for: .seconds(3_600))
+                },
+                makePlayer: noMedia, mpv: { _ in FakeEngine(answers: true) })
+            await model.start()
+            await waitUntil { model.engine is FakeEngine }
+            #expect(model.engineKind == .mpv && model.method == .directPlay && model.error == nil)
+            if opening == 1 {
+                let first = model.engine
+                (first as? FakeEngine)?.send(.time(place, duration: 3_000, buffered: place + 60))
+                await model.switchEngine()
+                #expect(prefs.engine(for: "s1/i1") == .avPlayer)
+                await waitUntil { model.engine is FakeEngine && model.engine !== first }
+                #expect(model.engineKind == .mpv && model.method == .directPlay && model.error == nil)
+            }
+            await model.stop()
+        }
+    }
+
+    /// The next title's stream, opened while the card was up, is one the server can't make: Play opens it anew, with
+    /// all that follows a refusal. Taken over, it had been refused already, and AVPlayer waited half a minute. The
+    /// iPhone opens no conversion ahead.
+    @Test func aStreamRefusedAheadIsntTakenOver() async throws {
+        let server = GatedTransport(Fixture.brokenConverter(of: Fixture.playbackServer(.transcode)))
+        let prefs = try prefs()
+        func player() -> PlayerModel {
+            PlayerModel(
+                copy: copy(), client: client(server), start: .resume(nil), prefs: prefs, sleep: parked,
+                makePlayer: noMedia, mpv: nil)
+        }
+        let next = player()
+        server.hold { $0.url?.pathExtension == "m3u8" }
+        await next.openAhead(beside: player(), while: { true })
+        #expect(next.isOpenAhead)
+        server.open()
+        await waitUntil { !next.isOpenAhead }
+        await next.stop()
+    }
+
+    /// The first stream refused: mpv plays the file, not after AVPlayer's half a minute. The same on both, but that the
+    /// Mac tests no speed: here it is a film in a container AVPlayer doesn't read.
+    @Test func aFirstStreamThatNeverComesGivesWayToTheFile() async throws {
+        let transport = Fixture.brokenConverter(of: repackages)
+        var film: FakeEngine?
+        let model = PlayerModel(
+            copy: copy(), client: client(transport), start: .resume(nil), prefs: try prefs(),
+            sleep: refusing, makePlayer: noMedia,
+            mpv: { _ in
+                film = FakeEngine(answers: true)
+                return film!
+            })
+        await model.start()
+        await waitUntil { film?.played == true }
+        #expect(transport.requests.contains { $0.url?.pathExtension == "m3u8" })
+        #expect(model.engine === film && model.method == .directPlay && model.error == nil && model.notice == nil)
         await model.stop()
     }
 
@@ -870,6 +1371,23 @@ import Testing
         #expect(second !== first && second.playCount == 0 && !model.isPlaying)
         #expect(posted(transport, "/Sessions/Playing").map { $0["IsPaused"] as? Bool } == [false, true])
         await model.stop()
+    }
+
+    /// Closed while the server adds a subtitle: nobody is there to see it, and the title was read nineteen times more, once
+    /// a second. The same on both.
+    @Test func aClosedPlayerDoesntWaitForItsSubtitle() async throws {
+        let film = Data(#"{"Id":"i1","Name":"The Long Voyage","MediaSources":[{"Id":"m1","MediaStreams":[]}]}"#.utf8)
+        let transport = FakeTransport { $0.httpMethod == "GET" ? (200, film) : (204, Data()) }
+        func reads() -> Int { transport.requests.count { $0.httpMethod == "GET" } }
+        let (held, go) = AsyncStream<Void>.makeStream()
+        let (model, _) = try onFakeEngine(transport, sleep: { _ in for await _ in held {} })
+        let subtitle = try JSONDecoder().decode(RemoteSubtitle.self, from: Data(#"{"Id":"sub"}"#.utf8))
+        let adding = Task { try await model.downloadSubtitle(subtitle) }
+        await waitUntil { reads() == 2 }
+        await model.stop()
+        go.finish()
+        await #expect(throws: CancellationError.self) { try await adding.value }
+        #expect(reads() == 2)
     }
 
     /// A subtitle downloaded while the commentary plays: the server numbers the new file before the film's own tracks, so

@@ -182,6 +182,92 @@ private func eventually(_ condition: @Sendable () async -> Bool) async -> Bool {
         #expect(client(server.url).makeRelay() != nil)
     }
 
+    /// Any part of a film called "hev1" is the same part of the film called "hvc1", wherever it begins and ends; nothing
+    /// else in it is another. One that doesn't have the name where it should be doesn't come through at all.
+    @Test func aFilmComesThroughUnderAnotherName() async throws {
+        let film = try Hev1Film()
+        let (wanted, tag) = (film.renamed, film.tag)
+        let server = try await SecureStubServer(secure: false) { _ in .file(.init(film.data, type: "video/mp4")) }
+        let relay = ServerRelay(to: server.url, renaming: Int64(tag))
+        let url = try #require(await relay.route()).appending(path: "Videos/1/stream")
+        #expect(url.scheme == "http" && wanted.count == film.data.count)
+        #expect(zip(wanted, film.data).count { $0 != $1 } == 2)
+        #expect(try await read(url).0 == wanted)
+        for part in [
+            0..<2, tag - 3..<tag + 1, tag + 2..<tag + 3, tag + 1..<90_000, tag + 4..<tag + 9, 150_000..<wanted.count,
+        ] {
+            let (data, answer) = try await read(url, "\(part.lowerBound)-\(part.upperBound - 1)")
+            #expect(data == wanted[part] && answer.statusCode == 206)
+        }
+        let other = ServerRelay(to: server.url, renaming: Int64(tag) + 1)
+        let wrong = try #require(await other.route()).appending(path: "Videos/1/stream")
+        #expect(try await read(wrong, "0-99").0 == wanted[..<100])
+        await #expect(throws: URLError.self) { try await read(wrong) }
+        await relay.stop()
+        await other.stop()
+    }
+
+    /// One slow answer says nothing of the way there; eight in a row do.
+    @Test func aServerIsAsFarAsItsQuickestAnswer() async throws {
+        let server = try await SecureStubServer(secure: false)
+        #expect(ServerDistance.quickestAnswer(from: server.url) == nil)
+        _ = try await URLSessionTransport(timeout: 5).send(URLRequest(url: server.url.appending(path: "Items")))
+        let way = try #require(ServerDistance.quickestAnswer(from: server.url))
+        for _ in 0..<7 { ServerDistance.note(.seconds(9), from: server.url) }
+        #expect(way < .seconds(9) && ServerDistance.quickestAnswer(from: server.url) == way)
+        ServerDistance.note(.seconds(9), from: server.url)
+        #expect(ServerDistance.quickestAnswer(from: server.url) == .seconds(9))
+    }
+
+    @Test func aNameIsChangedInAnyPieces() throws {
+        let film = Data("0123hev1hev1".utf8)
+        func pass(_ head: String, _ body: Data = film, by size: Int = 100) -> Data? {
+            var renaming = ServerRelay.Renaming(tag: 1_004)
+            var (first, all) = (Data((head + "\r\n\r\n").utf8), Data())
+            guard renaming.pass(&first, begins: true) else { return nil }
+            var rest = body[...]
+            while !rest.isEmpty {
+                var piece = Data(rest.prefix(size))
+                rest = rest.dropFirst(size)
+                guard renaming.pass(&piece, begins: false) else { return nil }
+                all += piece
+            }
+            return all
+        }
+        let part = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 1000-1011/2000"
+        for size in 1...12 { #expect(pass(part, by: size) == Data("0123hvc1hev1".utf8)) }
+        #expect(pass("HTTP/1.1 200 OK") == film, "from the beginning, and too short to come to it")
+        #expect(pass("HTTP/1.1 416 Range Not Satisfiable") == film)
+        #expect(pass("HTTP/1.1 304 Not Modified", Data()) == Data(), "a player asks so for a small film it has kept")
+        #expect(pass("HTTP/1.1 206 Partial Content") == nil, "a part of what?")
+        #expect(pass("HTTP/1.1 302 Found\r\nLocation: http://leeds.example.com/film") == nil)
+        #expect(pass(part, Data("0123hvc1hev1".utf8)) == nil)
+        // In pieces that each say their length nothing is where it should be: the film opens as it did.
+        let pieces = Data("c\r\n0123hev1hev1\r\n0\r\n\r\n".utf8)
+        for size in 1...22 { #expect(pass(part + "\r\nTransfer-Encoding: chunked", pieces, by: size) == nil) }
+    }
+
+    /// A proxy that gives the whole film, and doesn't say how long it is, is left after the part that was asked for.
+    @Test func aPartOfAFilmIsNoMoreThanThat() async throws {
+        let film = Data(count: 100_000)
+        for length in [nil, "100000", "8192"] {
+            let body = length == "8192" ? film.prefix(8192) : film
+            let server = StubServer { _ in
+                var headers = ["Content-Range": "bytes 0-8191/100000"]
+                headers["Content-Length"] = length
+                return .init(status: 206, headers: headers, body: body, chunk: 8192)
+            }
+            let client = JellyfinClient(
+                baseURL: server.baseURL, identity: ClientIdentity(deviceID: "D", deviceName: "Mac"), token: "T",
+                transport: URLSessionTransport(configuration: StubServer.configuration))
+            let copy = PlayableCopy(
+                serverID: "s", serverName: "Bristol", itemID: "movie",
+                source: try JSONDecoder().decode(MediaSource.self, from: Data(#"{"Id":"src","MediaStreams":[]}"#.utf8)))
+            let part = await client.part(of: copy, from: 0)
+            #expect(part?.data.count == 8192 && part?.size == 100_000, "\(length ?? "no length")")
+        }
+    }
+
     @Test func aFilmAndAnyPartOfItComeThrough() async throws {
         let (server, file) = try await film(6_000_000)
         let relay = relay(to: server)
@@ -411,6 +497,8 @@ private func eventually(_ condition: @Sendable () async -> Bool) async -> Bool {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(
             host: .ipv4(.loopback), port: .init(integerLiteral: UInt16(route.port!)))
+        // The knocks below may still be winding down there.
+        parameters.allowLocalEndpointReuse = true
         #expect(await eventually { await !RawPlayer(port: route.port!).connect() })
         let stranger = try NWListener(using: parameters)
         stranger.newConnectionHandler = { $0.start(queue: .global()) }

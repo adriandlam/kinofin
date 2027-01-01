@@ -177,7 +177,7 @@ public enum PlayerPolicy {
     /// `original`: as in `PlaybackDecision.decide`. Every caller says, as the Mac's lost it unseen (2026-12-14).
     public static func stream(
         _ info: PlaybackInfo, copy: PlayableCopy, baseURL: URL, token: String,
-        engine: Engine, audio: Int?, original: Bool
+        engine: Engine, audio: Int?, original: Bool, renamed: URL? = nil
     ) -> (MediaSource, PlaybackDecision)? {
         guard let source = info.mediaSources.first(where: { $0.id == sourceID(copy) }) ?? info.mediaSources.first else { return nil }
         var requested = source
@@ -188,8 +188,11 @@ public enum PlayerPolicy {
                 + [URLQueryItem(name: key, value: String(audio))]
             requested.transcodingURL = path.string
         }
-        guard let decision = PlaybackDecision.decide(requested, itemID: copy.itemID, baseURL: baseURL,
-            token: token, original: original, mpv: engine == .mpv) else { return nil }
+        guard
+            let decision = PlaybackDecision.decide(
+                requested, itemID: copy.itemID, baseURL: baseURL, token: token, original: original, mpv: engine == .mpv,
+                renamed: renamed)
+        else { return nil }
         return (source, decision)
     }
 
@@ -210,6 +213,11 @@ public enum PlayerPolicy {
         PlaybackChoice.plan(chosen: copy, copies: [copy] + alternatives, unreachable: [], device: device,
             reencodesVideo: { $0 == copy && losesHDR },
             why: decision.reasons.contains { $0.hasPrefix("Subtitle") } ? .subtitles : .format)
+    }
+
+    /// The title playing has loaded to its end, or far enough: the line is free for the next one.
+    package static func leavesLineFree(at time: Double, duration: Double, buffered: Double, waits: Bool) -> Bool {
+        duration > 0 && !waits && (buffered >= duration - 3 || buffered - time >= 60)
     }
 
     /// Asked before an HDR file that only mpv can open: its button is Play Anyway.

@@ -16,22 +16,30 @@ public struct AwayPlayback: Codable, Hashable, Sendable {
     public var canPause: Bool
     /// The device's own name, for the Pause intent's entity. Optional so states stored before it still decode.
     public var deviceName: String?
+    /// A TV channel, or anything else whose length the device doesn't say: a bar and times would show a film of one second.
+    /// Optional for the same reason.
+    public var isEndless: Bool?
+    public var hasLength: Bool { isEndless != true }
+    /// A TV channel has nothing to skip in. A movie whose length its server doesn't know has.
+    public var skips: Bool { hasLength || canSeek }
 
     public init(deviceID: String, title: String, detail: String, position: Double, duration: Double,
                 paused: Bool, sampledAt: Date, artwork: Data? = nil, step: Int = Preferences.Default.touchSeekStep, canSeek: Bool = true, canPause: Bool = true,
-                deviceName: String? = nil) {
+        deviceName: String? = nil, isEndless: Bool? = nil
+    ) {
         self.deviceID = deviceID; self.title = title; self.detail = detail; self.deviceName = deviceName
         self.duration = duration.isFinite ? max(1, duration) : 1
         self.position = position.isFinite ? min(max(0, position), self.duration) : 0
         self.paused = paused; self.sampledAt = sampledAt; self.artwork = artwork
         self.step = SettingsChoices.seekSteps.contains(step) ? step : Preferences.Default.touchSeekStep
         self.canSeek = canSeek; self.canPause = canPause
+        self.isEndless = isEndless
     }
     public var interval: ClosedRange<Date> {
         let start = sampledAt.addingTimeInterval(-position)
         return start...start.addingTimeInterval(duration)
     }
-    public var expectedEnd: Date { interval.upperBound }
+    public var expectedEnd: Date? { hasLength ? interval.upperBound : nil }
     public var fraction: Double { position / duration }
     public static func permitsActivity(kind: RemoteTarget.Kind) -> Bool {
         // iOS cannot tell us whether a TV already has a system tile. Avoid duplicating it conservatively.
@@ -47,7 +55,8 @@ public struct AwayPlayback: Codable, Hashable, Sendable {
             position: Double(position ?? target.playState?.positionTicks ?? 0) / 10_000_000,
             duration: Double(item.runTimeTicks ?? 0) / 10_000_000,
             paused: target.playState?.isPaused ?? false, sampledAt: date,
-            canSeek: target.controls.contains(.seek), canPause: target.controls.contains(.playPause), deviceName: target.name)
+            canSeek: target.controls.contains(.seek), canPause: target.controls.contains(.playPause),
+            deviceName: target.name, isEndless: item.length == nil ? true : nil)
     }
 }
 
@@ -104,7 +113,8 @@ public enum AwayRemote {
             let delta = Int64(min(max(step, 1), 600)) * 10_000_000
             let shifted = current.addingReportingOverflow(command == .back ? -delta : delta)
             let ticks = shifted.overflow ? Int64.max : shifted.partialValue
-            try await server.client.seek(sessionID: route.session.id, ticks: min(max(0, ticks), target.nowPlayingItem?.runTimeTicks ?? .max))
+            let end = target.nowPlayingItem?.length ?? .max
+            try await server.client.seek(sessionID: route.session.id, ticks: min(max(0, ticks), end))
         }
         let fresh = try await server.client.sessions()
         return SessionClient.merge([ServerSessions(serverID: server.id, userID: server.client.userID ?? "", sessions: fresh)], deviceID: "").first { $0.id == deviceID }

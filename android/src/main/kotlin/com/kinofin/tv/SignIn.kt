@@ -40,6 +40,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.withStarted
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -156,18 +158,21 @@ private fun Password(server: Server, onDone: (SignedIn) -> Unit) {
 private fun Code(server: Server, onType: () -> Unit, onOther: () -> Unit, onDone: (SignedIn) -> Unit) {
     var code by remember { mutableStateOf<String?>(null) }
     val other = remember { FocusRequester() }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(server) {
-        while (true) {
-            // A code lives ten minutes on the server; one it no longer knows is asked for again.
+        // A code lives ten minutes on the server. The next one is asked for once somebody is there to see it: behind another app the TV
+        // went on for as long as it ran. A code that was shown is followed there too, for its approval can come while the TV sleeps.
+        onDone(Loaded {
             try {
                 val asked = server.client.quickConnect()
                 code = asked.code
                 while (!server.client.quickConnectApproved(asked.secret)) delay(2_000)
-                return@LaunchedEffect onDone(server.client.signIn(asked.secret))
-            } catch (e: Failure) {
-                delay(3_000)
+                server.client.signIn(asked.secret)
+            } catch (e: Failure.SignedOut) {
+                // Quick Connect is switched off: nobody was signed in here. Taken for that, no code came again once it was back on.
+                throw Failure.Server(401)
             }
-        }
+        }.insist({ lifecycle.withStarted {} }) { if (it != null) code = null })
     }
     Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
         Words("Sign In to ${server.info.serverName}", Type.Title2, weight = FontWeight.Bold)

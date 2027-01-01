@@ -83,10 +83,15 @@ struct RemoteSwitchUserPage: View {
                     $0, downloads: downloads, device: DeviceIdiom.current.name, trakt: trakt, seerr: seerr)
             },
             signOut: { person in
-                // A title of theirs in Picture in Picture closes first, as on the Mac: its server and Trakt hear where it
-                // stopped while the sign-ins still work.
-                let closing = person.name == accounts.currentPerson && playback?.player != nil
-                    ? Task { await playback?.close(); await trakt?.lastScrobble?.value } : nil
+                // A title of theirs in Picture in Picture closes first, as on the Mac: its server and Trakt hear where
+                // it stopped while the sign-ins still work. Anybody's TV channel that is on its way back is waited for.
+                let ends = playback?.closing(plays: person.name == accounts.currentPerson)
+                let closing = ends.map { ends in
+                    Task {
+                        await ends.value
+                        await trakt?.lastScrobble?.value
+                    }
+                }
                 Task { await settings.signOut(person, downloads: downloads, after: closing) }
             }, closeSettings: closeSettings)
             .sheet(item: $flow) { value in SettingsFirstRunSheet(flow: value) }
@@ -316,8 +321,12 @@ private struct RemoteServerSettingsView: View {
                     requestSignOut: { settings.requestSignOut(accountID: values.accountID) },
                     confirmSignOut: {
                         // A title it plays in Picture in Picture closes first, as on the Mac.
-                        let closing = playback.player?.copy.serverID == serverID
-                            ? Task { await playback.close(); await trakt?.lastScrobble?.value } : nil
+                        let closing = playback.closing(on: serverID).map { ends in
+                            Task {
+                                await ends.value
+                                await trakt?.lastScrobble?.value
+                            }
+                        }
                         if settings.confirmSignOut(after: closing) != nil {
                             signingOut = true
                             reached = home.health.lastReached[serverID]

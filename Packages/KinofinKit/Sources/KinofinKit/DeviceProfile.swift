@@ -15,7 +15,7 @@ public struct DeviceProfile: Encodable, Sendable {
 
     struct Transcoding: Encodable, Sendable {
         let type = "Video"
-        let container = "mp4"
+        var container = "mp4"
         let `protocol` = "hls"
         // H.264 first: the server converts to the first it can, and a server with no hardware encoder can't make HEVC
         // in real time (playback stalled). HEVC stays listed, so an HEVC file still goes through untouched.
@@ -25,17 +25,22 @@ public struct DeviceProfile: Encodable, Sendable {
         let context = "Streaming"
         let breakOnNonKeyFrames = true
         let maxAudioChannels = "6"
+        // A channel's: seconds in a piece, and how many the server has ready before it answers.
+        var segmentLength: Int? = nil
+        var minSegments: Int? = nil
         enum CodingKeys: String, CodingKey {
             case type = "Type", container = "Container", `protocol` = "Protocol", videoCodec = "VideoCodec"
             case audioCodec = "AudioCodec", context = "Context", breakOnNonKeyFrames = "BreakOnNonKeyFrames"
             case maxAudioChannels = "MaxAudioChannels"
+            case segmentLength = "SegmentLength"
+            case minSegments = "MinSegments"
         }
     }
 
     /// What AVPlayer needs of a codec it plays. The server repackages a file that differs and copies its video.
     struct Codec: Encodable, Sendable {
         struct Condition: Encodable, Sendable {
-            let condition = "EqualsAny"
+            var condition = "EqualsAny"
             let property: String
             let value: String
             let isRequired: Bool
@@ -137,6 +142,30 @@ public struct DeviceProfile: Encodable, Sendable {
         profile.subtitleProfiles = embedded.map { Subtitle(format: $0, method: "Embed") }
             + external.map { Subtitle(format: $0, method: "External") }
         if let maxBitrate { profile.maxStreamingBitrate = maxBitrate }
+        return profile
+    }
+
+    /// A TV channel's. What must be converted comes in MPEG-TS: in fragmented MP4 the server offers a channel no HLS.
+    public static func channel(for engine: Engine, airPlay: Bool = false, maxBitrate: Int? = nil) -> DeviceProfile {
+        let inMPV = engine == .mpv && !airPlay
+        var profile = inMPV ? mpv(maxBitrate: maxBitrate) : standard(av1: false, maxBitrate: maxBitrate)
+        // The server waits for the first pieces, which a channel gives no faster than it is watched: one in place of two
+        // halves the wait (4.8 seconds, not 9.6). AVPlayer hasn't been tried with one.
+        profile.transcodingProfiles = [
+            Transcoding(
+                container: "ts", videoCodec: inMPV ? "h264,hevc" : "h264",
+                audioCodec: airPlay ? "aac" : "aac,ac3,eac3,mp3", segmentLength: 3, minSegments: inMPV ? 1 : 2)
+        ]
+        if !inMPV {
+            // Many channels are interlaced, and AVPlayer shows the lines. Not required: a server that doesn't know
+            // whether one is copies it.
+            profile.codecProfiles.append(
+                Codec(
+                    codec: "h264",
+                    conditions: [
+                        .init(condition: "NotEquals", property: "IsInterlaced", value: "true", isRequired: false)
+                    ]))
+        }
         return profile
     }
 }

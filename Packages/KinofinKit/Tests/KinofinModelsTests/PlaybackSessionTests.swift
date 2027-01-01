@@ -314,6 +314,71 @@ import Testing
         #expect(player.session.follows(50.1) && !player.session.broken)
     }
 
+    /// A conversion that makes way for another stream may be ended by it, and the server answers that like one that
+    /// broke. It is no word that the server can't.
+    @Test func aStreamThatMadeWayWasNotRefused() async throws {
+        let player = TimelineFixture()
+        let server = GatedTransport(FakeTransport { _ in (500, Data()) })
+        let client = JellyfinClient(
+            baseURL: URL(string: "https://bristol.example")!,
+            identity: ClientIdentity(deviceID: "D", deviceName: "Mac"), token: "T1", userID: "U1", transport: server)
+        let stream = client.baseURL.appending(path: "videos/i1/master.m3u8")
+        let film = MediaSource(id: "i1", container: "mkv", runTimeTicks: 1)
+        server.hold { _ in true }
+        player.session.begin(stream, at: 0, of: film, from: client)
+        await server.untilHeld()
+        let _: Result<Int, any Error> = await player.session.ask { .success(1) }
+        server.open()
+        // Asked once more here: by then the first one has its answer too.
+        #expect(await !client.begin(stream, at: 0, lasting: 1))
+        for _ in 1...3 { await Task.yield() }
+        #expect(player.session.refused == nil)
+
+        player.session.begin(stream, at: 0, of: film, from: client)
+        await waitUntil { player.session.refused == stream }
+
+        // mpv's first segments are a question of their own, called off as mpv gives up on the stream.
+        player.session.drop(stream, of: "s1")
+        #expect(player.session.refused == nil && player.session.brokenConverter == "s1")
+        var media = MPVMedia(url: stream)
+        media.takeSegments(from: client, of: film) { player.session.refuse($0) }
+        let segments = try #require(media.segments)
+        server.hold { _ in true }
+        let opening = Task { await segments(stream, 0, .temporaryDirectory) }
+        await server.untilHeld()
+        opening.cancel()
+        server.open()
+        #expect(await opening.value == nil && player.session.refused == nil)
+        #expect(await segments(stream, 0, .temporaryDirectory) == nil && player.session.refused == stream)
+    }
+
+    /// Refused while it loaded beside the last one, a stream that takes over all the same has its whole time from then
+    /// on in AVPlayer. mpv asks for it again as it opens, so the first answer's time says nothing any more.
+    @Test(arguments: [Engine.avPlayer, .mpv]) func aRefusedStreamsTimeBeginsAsItTakesOver(engine: Engine) async {
+        let player = TimelineFixture()
+        let stream = URL(filePath: "/videos/i1/master.m3u8")
+        func waits() -> Bool { player.clock.sleeps(for: PlayerSessionRules.refusalWait) }
+        var told = 0
+        player.session.onRefused = { told += 1 }
+        player.session.refuse(stream)
+        await player.clock.untilSleeping(1)
+        player.clock.advance(.seconds(2))
+        // The one it loads beside goes on after a wait: that says nothing of this one.
+        player.session.plays(URL(filePath: "/videos/i1/stream.mkv"))
+        player.session.tookOver(stream, in: engine)
+        if engine == .avPlayer {
+            await player.clock.untilSleeping(2)
+            player.clock.advance(.seconds(2))
+            // The first time is over by now, and called off.
+            try? await Task.sleep(for: .milliseconds(50))
+            #expect(told == 0 && waits())
+            player.clock.advance(.seconds(1))
+            await waitUntil { told == 1 }
+        }
+        await waitUntil { !waits() }
+        #expect(told == (engine == .avPlayer ? 1 : 0))
+    }
+
     /// Closing the player ends the asking at once, whatever is left of the wait.
     @Test func closingEndsTheAsking() async {
         let player = TimelineFixture()

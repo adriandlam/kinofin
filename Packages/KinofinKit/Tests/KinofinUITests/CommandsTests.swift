@@ -83,3 +83,19 @@ private struct KeyName: Hashable {
     let some = PlayerFocus(playing: true, step: 5, bigStep: 20, perform: { _ in })
     #expect(some.allows(.toggleSubtitles) && some.allows(.cycleSubtitles) && some.allows(.cycleAudio))
 }
+
+/// A channel has no length to move in and no speed; the rest of the menu is a film's.
+@Test func aChannelsPlaybackMenu() {
+    let film = PlayerFocus(playing: true, step: 5, bigStep: 20, chapters: true, mpvAvailable: true, perform: { _ in })
+    var channel = film
+    channel.live = true
+    let gone: [PlayerAction] = [
+        .seek(5), .seek(-20), .to(30), .chapter(1), .chapter(-1), .speed(1), .normalSpeed, .switchEngine,
+    ]
+    #expect(gone.allSatisfy(film.allows) && !gone.contains(where: channel.allows))
+    let kept: [PlayerAction] = [
+        .toggle, .volume(0.1), .mute, .fullScreen, .info, .escape, .close, .fill, .floatOnTop, .sleep(.minutes(15)),
+        .quality(.original),
+    ]
+    #expect(kept.allSatisfy(channel.allows))
+}

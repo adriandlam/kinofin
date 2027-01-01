@@ -919,6 +919,14 @@ func aShowsNextEpisodeWaitsForAServerThatIsSlowToAnswer(begunHere: Bool, seconds
     #expect(PageRules.languages(copy, type: "Subtitle", named: true).isEmpty)
     #expect(PagePresentation.info(pageMovie().representative, copy: copy).first { $0.label == "Audio" }?.value
         == PageRules.languages(copy, type: "Audio", named: true))
+    // Most files made at home say "und": no row, not "Audio: Unknown".
+    let silent = PlayableCopy(
+        serverID: "s1", serverName: "Bristol", itemID: "movie",
+        source: MediaSource(
+            id: "m", container: "mp4", mediaStreams: [MediaStream(type: "Audio", index: 1, language: "und")]))
+    #expect(PageRules.languages(silent, type: "Audio", named: true).isEmpty)
+    #expect(PageRules.languages(silent, type: "Audio").isEmpty)
+    #expect(!PagePresentation.info(pageMovie().representative, copy: silent).contains { $0.label == "Audio" })
 }
 
 @Test func downloadedSubtitlesEndACueAtALineOfSpaces() {

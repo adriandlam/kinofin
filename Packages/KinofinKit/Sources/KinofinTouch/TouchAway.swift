@@ -8,8 +8,10 @@ import Observation
 import UIKit
 
 @MainActor @Observable public final class TouchAway {
-    public var nowPlayingID: String?
-    public var item: MergedItem?
+    // What a link opens takes the place of the alert that a title can't play. Its problem stood on, the shell took the
+    // alert for still open, and Play on the new page did nothing.
+    public var nowPlayingID: String? { didSet { if nowPlayingID != nil { playback.problem = nil } } }
+    public var item: MergedItem? { didSet { if item != nil { playback.problem = nil } } }
     public var issue: String?
     private let accounts: SignedInAccounts
     private let home: HomeModel
@@ -115,9 +117,10 @@ import UIKit
     /// Set by an iPad: what the devices that may control it ask.
     @ObservationIgnored var targetCommand: (@MainActor (RemoteCommand, String) -> Void)?
 
-    /// Home follows what is watched on other devices. Not while something plays here: it asks again as the player closes.
+    /// Home follows what is watched on other devices. Not under the player: it asks again as that closes, or as Picture in
+    /// Picture begins.
     func titlesChanged(_ titles: Set<String>, folders: Set<String>, from server: String) {
-        guard playback.player == nil else { return home.titlePages.played(titles, on: server) }
+        guard playback.player?.pictureInPicture != false else { return home.titlePages.played(titles, on: server) }
         guard !home.titles.isOwn(titles, folders: folders, from: server) else { return }
         Task { await home.titlesChanged([server: .init(titles: titles, folders: folders)]) }
     }
@@ -237,6 +240,8 @@ import UIKit
         let target = remote.targets.first { $0.id == id }?.target
         let position = target.flatMap { remote.position(for: $0, at: .now) }
         await update(target, deviceID: id, mayStart: true, position: position)
+        // What was reported while the card waited for its picture.
+        await sync()
     }
     /// Somebody else uses the app now, or nobody: what plays on the Lock Screen was sent or opened by the last person.
     public func forget() async {
@@ -259,22 +264,31 @@ import UIKit
         updating = false
     }
     private func update(_ target: RemoteTarget?, deviceID: String, mayStart: Bool, position: Int64? = nil) async {
-        let version = UUID(); updateVersions[deviceID] = version
         var activities = Activity<RemoteActivityAttributes>.activities.filter { $0.attributes.deviceID == deviceID }
         guard let target, AwayPlayback.permitsActivity(kind: target.kind), var state = AwayPlayback(target, at: .now, position: position) else {
+            updateVersions[deviceID] = nil
             for activity in Activity<RemoteActivityAttributes>.activities where activity.attributes.deviceID == deviceID { await activity.end(nil, dismissalPolicy: .immediate) }
             watched.remove(deviceID); return
         }
+        // Without a card there is nobody to load its picture for. Nor does this look overtake `begin`, which waits for that
+        // picture for up to two seconds: a report that came meanwhile left the Lock Screen without the card.
+        guard !activities.isEmpty || mayStart && ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        let version = UUID()
+        updateVersions[deviceID] = version
         let artKey = deviceID + "/" + (target.nowPlayingItem?.id ?? "")
         state.step = remote.seekStep
         // While another title is on its way there, Now Playing's picture is that one's.
         let shown = remote.presentation(for: target, at: .now)
-        var picture = shown.starting ? nil : shown.picture
+        // Nor a channel's logo, which the small frame would stretch.
+        var picture = shown.starting || shown.isLive ? nil : shown.picture
         picture?.timeoutInterval = 2
         if artwork[artKey] == nil, let request = picture.flatMap(TouchPictures.artwork)?.request,
             // Never `URLSession.shared`: its cache keeps the request, sign-in and all, in a file.
-            let (data, _) = try? await TouchPictures.transport.send(request), let image = UIImage(data: data) {
-            let format = UIGraphicsImageRendererFormat(); format.scale = 1
+            let (data, _) = try? await TouchPictures.transport.send(request), updateVersions[deviceID] == version,
+            let image = UIImage(data: data)
+        {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
             let renderer = UIGraphicsImageRenderer(size: CGSize(width: 48, height: 32), format: format)
             let thumbnail = renderer.image { _ in image.draw(in: CGRect(x: 0, y: 0, width: 48, height: 32)) }
             if let jpeg = thumbnail.jpegData(compressionQuality: 0.3), jpeg.count < 1800 { artwork[artKey] = jpeg }

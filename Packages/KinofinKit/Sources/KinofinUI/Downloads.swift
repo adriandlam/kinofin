@@ -82,9 +82,13 @@ extension LibraryModel {
         DownloadRow.rows(finished, item: item(of:), server: serverName, rates: [:]).first?.1.map(\.item) ?? []
     }
 
-    /// Continue Watching with no server.
+    /// Continue Watching with no server. An episode deleted in the Finder leaves its show's place there to the next one.
     var savedUnderWay: [MergedItem] {
-        SavedFile.underWay(finished, item: item(of:)).map(savedTitle)
+        let here = finished.filter {
+            item(of: $0).userData?.playbackPositionTicks ?? 0 == 0
+                || SavedFile(store: downloadStore, manifest: $0.manifest).isThere
+        }
+        return SavedFile.underWay(here, item: item(of:)).map(savedTitle)
     }
     func savedTitle(_ download: Download) -> MergedItem {
         MergedItem(id: download.id, copies: [ItemCopy(serverID: download.manifest.serverID, item: item(of: download))])

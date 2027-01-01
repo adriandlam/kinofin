@@ -3,7 +3,7 @@ import KinofinKit
 
 public struct LibraryLink: Identifiable, Equatable, Sendable {
     public enum Kind: String, CaseIterable, Sendable {
-        case movies, shows, collections, favorites, playlists, genres, libraries, downloads, discover, watchlist
+        case movies, shows, liveTV, collections, favorites, playlists, genres, libraries, downloads, discover, watchlist
     }
 
     // Library's three groups (owner, 2026-12-14). A saved order can rearrange rows within a group.
@@ -13,17 +13,20 @@ public struct LibraryLink: Identifiable, Equatable, Sendable {
         public var kinds: [Kind] {
             switch self {
             case .discovery: [.discover]
-            case .catalog: [.movies, .shows, .collections, .genres, .libraries]
+            case .catalog: [.movies, .shows, .liveTV, .collections, .genres, .libraries]
             case .personal: [.watchlist, .favorites, .playlists]
             }
         }
 
-        /// `hasLibraries`: `ServerLibraries.isOffered`.
-        public func rows(hasSeerr: Bool, hasTrakt: Bool, hasLibraries: Bool = false, order: [String] = [],
-            hidden: Set<String> = []) -> [Kind] {
+        /// `hasLibraries`: `ServerLibraries.isOffered`. `hasLiveTV`: `HomeModel.liveTVServers` has one.
+        public func rows(
+            hasSeerr: Bool, hasTrakt: Bool, hasLibraries: Bool = false, hasLiveTV: Bool = false, order: [String] = [],
+            hidden: Set<String> = []
+        ) -> [Kind] {
             let available = kinds.filter { kind in
                 (kind != .discover || hasSeerr) && (kind != .watchlist || hasTrakt)
-                    && (kind != .libraries || hasLibraries) && !hidden.contains(kind.rawValue)
+                    && (kind != .libraries || hasLibraries) && (kind != .liveTV || hasLiveTV)
+                    && !hidden.contains(kind.rawValue)
             }
             return LibraryLink.ordered(available, by: order)
         }
@@ -35,6 +38,7 @@ public struct LibraryLink: Identifiable, Equatable, Sendable {
         switch kind {
         case .movies: "Movies"
         case .shows: "TV Shows"
+        case .liveTV: String(localized: "Live TV")
         case .collections: "Collections"
         case .favorites: "Favorites"
         case .playlists: "Playlists"
@@ -49,6 +53,7 @@ public struct LibraryLink: Identifiable, Equatable, Sendable {
         switch kind {
         case .movies: "film"
         case .shows: "tv"
+        case .liveTV: "antenna.radiowaves.left.and.right"
         case .collections: "rectangle.stack"
         case .favorites: "heart"
         case .playlists: "list.and.film"

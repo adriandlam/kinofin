@@ -213,7 +213,8 @@ enum PlayerAudio {
     }
 
     private func offer() {
-        SystemNowPlaying.offer(for: model.item, queued: model.queue != nil, next: model.nextEpisode)
+        SystemNowPlaying.offer(
+            for: model.item, queued: model.queue != nil, next: model.nextEpisode, live: model.isLive)
     }
 
     /// The system runs the clock between changes to playback state, speed, duration and position.
@@ -225,7 +226,7 @@ enum PlayerAudio {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = SystemNowPlaying.info(
             item: model.item, title: model.title, duration: model.duration, time: model.time,
             playing: model.pictureRuns, speed: model.speed, holding: model.holding,
-            artwork: artwork)
+            artwork: artwork, live: model.live.map { ($0.title, $0.line) })
     }
 
     func end() {

@@ -15,6 +15,7 @@ struct PhoneLibraryView: View {
     var hasSeerr = false
     var hasTrakt = false
     var hasLibraries = false
+    var hasLiveTV = false
     @Binding var order: [String]
     @Binding var hidden: Set<String>
     var shelves: AnyView? = nil
@@ -85,7 +86,9 @@ struct PhoneLibraryView: View {
     private var gaps: CGFloat { gap * CGFloat(max(LibraryLink.Group.allCases.count { !rows($0).isEmpty } - 1, 0)) }
 
     private func rows(_ group: LibraryLink.Group) -> [LibraryLink.Kind] {
-        group.rows(hasSeerr: hasSeerr, hasTrakt: hasTrakt, hasLibraries: hasLibraries, order: order, hidden: editing ? [] : hidden)
+        group.rows(
+            hasSeerr: hasSeerr, hasTrakt: hasTrakt, hasLibraries: hasLibraries, hasLiveTV: hasLiveTV, order: order,
+            hidden: editing ? [] : hidden)
     }
 
     private var libraryList: some View {

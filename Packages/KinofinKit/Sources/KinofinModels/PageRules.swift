@@ -113,10 +113,11 @@ public enum PageRules {
     public static func languages(_ copy: PlayableCopy?, type: StreamKind, named: Bool = false) -> String {
         var seen: [String] = []
         for stream in copy?.source.mediaStreams ?? [] where stream.type == type {
-            if named, stream.language?.isEmpty ?? true { continue }
-            let name = named ? TrackLabels.language(stream.language)
-                : stream.language.flatMap { Locale.current.localizedString(forLanguageCode: $0) } ?? stream.language
-            if let name, !seen.contains(name) { seen.append(name) }
+            // "und" is a file's way to say nothing: "Unknown" helps nobody.
+            guard let code = stream.language, !code.isEmpty, code != "und" else { continue }
+            let name =
+                named ? TrackLabels.language(code) : Locale.current.localizedString(forLanguageCode: code) ?? code
+            if !seen.contains(name) { seen.append(name) }
         }
         return seen.joined(separator: ", ")
     }

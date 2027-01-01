@@ -115,13 +115,62 @@ import Observation
         return await relay.route() ?? client.baseURL
     }
 
+    /// Whether Apple's player may be given a film under another name (`RenamedFilm`). Not once one has failed, or a TV is
+    /// to have the picture: from there on the title plays as it would without.
+    @ObservationIgnored package var renames = true
+
     @ObservationIgnored private var making: Task<Void, Never>?
+    /// The stream the server said it can't make, until that is dealt with.
+    @ObservationIgnored package var refused: URL?
+    /// The server whose converter doesn't work, as a stream asked for in place of the file showed. From then on it
+    /// makes none for this title but what a person picks.
+    @ObservationIgnored package var brokenConverter: String?
+    /// Told of that once `refusalWait` is over. AVPlayer itself gives up after half a minute.
+    @ObservationIgnored package var onRefused: (() -> Void)?
 
     /// Has the server make a stream from where AVPlayer will play it (`JellyfinClient.begin`), beside the player opening it.
     package func begin(_ stream: URL, at seconds: Double, of source: MediaSource, from client: JellyfinClient) {
         guard !closed, stream.pathExtension.lowercased() == "m3u8", let ticks = source.runTimeTicks else { return }
         making?.cancel()
-        making = Task { await client.begin(stream, at: seconds, lasting: ticks) }
+        making = Task {
+            guard await !client.begin(stream, at: seconds, lasting: ticks), !Task.isCancelled else { return }
+            refuse(stream)
+        }
+    }
+
+    /// The server said that it can't make `stream`: to `begin`, or as mpv's first segments were asked for.
+    package func refuse(_ stream: URL) {
+        guard !closed else { return }
+        refused = stream
+        making?.cancel()
+        making = Task { [sleep] in
+            guard (try? await sleep(PlayerSessionRules.refusalWait)) != nil, !Task.isCancelled else { return }
+            onRefused?()
+        }
+    }
+
+    /// `stream` has the picture's place, in `engine`. Refused while it loaded beside the last one, its time begins now
+    /// in AVPlayer. mpv asks for it again as it opens, and is told again; one that only loads on there is `refuse`d
+    /// again.
+    package func tookOver(_ stream: URL, in engine: Engine) {
+        guard refused == stream else { return }
+        if engine == .mpv { making?.cancel() } else { refuse(stream) }
+    }
+
+    /// There is a picture, `stream`'s: one loading beside it may have been refused.
+    package func plays(_ stream: URL?) {
+        played = true
+        if refused == stream { refused = nil }
+    }
+
+    /// Another kind of stream has the title's place: where the last one stopped says nothing of this one.
+    package func forgetStop() { outage = nil }
+
+    /// The title goes on without `stream`, in the file it played from. That isn't the one that stopped, so it needs no
+    /// wait before it is asked for, and has all its tries.
+    package func drop(_ stream: URL?, of server: String) {
+        if let stream, refused == stream { brokenConverter = server }
+        (refused, outage) = (nil, nil)
     }
 
     // MARK: A stream that stops
@@ -157,6 +206,8 @@ import Observation
     package func ask<Stream>(
         refused: @MainActor () -> Bool = { false }, _ open: @MainActor () async -> Result<Stream, any Error>
     ) async -> Result<Stream, any Error> {
+        // The conversion it makes way for may be ended now, and is then answered like one that broke.
+        making?.cancel()
         let began = ContinuousClock.now
         while true {
             if broken, stoppedBefore {

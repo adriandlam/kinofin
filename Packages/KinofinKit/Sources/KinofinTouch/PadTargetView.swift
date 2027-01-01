@@ -29,6 +29,12 @@ struct PadTargetCard: View {
     let done: () -> Void
 
     var body: some View {
+        // Sideways at the largest text it is taller than the screen.
+        ScrollView { card }.scrollBounceBehavior(.basedOnSize)
+            .preferredColorScheme(.dark)
+    }
+
+    private var card: some View {
         VStack(spacing: 0) {
             Image(systemName: "ipad.landscape").font(.largeTitle.weight(.light))
                 .padding(.bottom, 14).accessibilityHidden(true)
@@ -59,7 +65,6 @@ struct PadTargetCard: View {
         .frame(idealWidth: 500, maxWidth: 500)
         .foregroundStyle(.primary)
         .onSubmit(done)
-        .preferredColorScheme(.dark)
     }
 }
 

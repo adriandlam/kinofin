@@ -138,6 +138,11 @@ public enum ItemMenuRule {
         onPage: Bool = false, mark: EpisodesMark? = nil
     ) -> [[ItemMenuEntry]] {
         let type = item.representative.type
+        // A channel has no file, no page and nothing to have watched.
+        if type == .channel {
+            return [[.play], [item.isFavorite ? .removeFavorite : .addFavorite]]
+                .map { $0.filter { !omit.contains($0) } }.filter { !$0.isEmpty }
+        }
         var play: [ItemMenuEntry] = type == .series ? [underWay ? .resume : .play]
             : item.resumeTicks == nil ? [.play] : [.resume, .playFromBeginning]
         if type == .series {

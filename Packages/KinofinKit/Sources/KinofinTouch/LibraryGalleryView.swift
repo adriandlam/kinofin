@@ -16,6 +16,7 @@ struct LibraryGalleryView: View {
     /// `libraries`: one server's, with two Kinofin can't play. `library-row`: Library with the row that leads there.
     /// `movies-offline-menu`: the sort menu with its Downloaded Only, on; `-all`: the page with it off.
     static let names: Set<String> = Set(libraryNames + libraryNames.map { $0 + largeText }).union(otherNames)
+        .union(LiveTVGalleryPage.names)
     private static let otherNames = ["library", "library-edit", "watchlist", "watchlist-empty", "movies", "movies-pressed", "movies-sort", "movies-genre", "movies-letters", "movies-folders", "movies-no-titles", "movies-offline", "movies-offline-empty", "movies-offline-all", "movies-offline-menu", "shows", "collections", "collection", "favorites", "playlists", "playlist", "trakt-lists", "trakt-list",
         "tab-bar", "library-seerr", "library-genres", "library-loading", "library-recently-added", "person", "person-loading", "item-menu", "item-menu-waiting", "item-preview",
         "watchlist-library", "watchlist-request", "watchlist-request-failed"]
@@ -95,6 +96,7 @@ private struct LibraryGalleryRoot: View {
             targets: [TitlePageSamples.target], play: { _, _ in }, openRecent: { zoom = nil; next = .grid(.recentlyAdded) },
             hasSeerr: name != "explore-no-seerr", hasTrakt: true,
             hasLibraries: name.hasPrefix("libraries") || name == "library-row",
+            hasLiveTV: LiveTVGalleryPage.names.contains(name),
             order: $order, hidden: $hidden, shelves: AnyView(ExploreGalleryPage(name: "explore", part: .shelves, openPage: { explorePage = $0 })),
             editing: name == "library-edit")
             .environment(\.images, GalleryImages(posters: true).source)
@@ -189,6 +191,7 @@ struct LibraryGalleryDestination: View {
         case .title(let item, _): TitleGalleryPage(item: item)
         case .downloads: DownloadsGalleryView(name: "downloads")
         case .genres: ExploreGalleryPage(name: screen, part: .genres)
+        case .liveTV: LiveTVGalleryPage(screen: screen)
         case .libraries: LibrariesGalleryPage(screen: screen)
         case .discover: DiscoverGallery(name: "discover")
         case .requests: RequestGalleryView.requests(name: "requests")
@@ -397,6 +400,7 @@ struct LibrarySortGallery: View {
         case "playlist": .playlist(playlists[0])
         case "person", "person-loading": .grid(.person(person))
         case "libraries", "libraries-servers", "libraries-away": .libraries
+        case let name where name.hasPrefix("live-tv"): .liveTV
         case "library-anime": .grid(.library(libraries[2]))
         case "library-mixed": .grid(.library(libraries[3]))
         case "library-home-videos": .grid(.library(libraries[4]))

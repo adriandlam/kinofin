@@ -154,8 +154,6 @@ import UserNotifications
     @ObservationIgnored private let retryAfter: Duration
     @ObservationIgnored private var retry: Task<Void, Never>?
     @ObservationIgnored private var watch: Task<Void, Never>?
-    /// Download Now's, until they're done or removed.
-    @ObservationIgnored private var anyNetwork: Set<String> = []
     /// Servers being asked who they are, each with the download whose part waits for the answer.
     @ObservationIgnored private var asking: [String: String] = [:]
     /// Servers that say who they are before anything new is asked of them, a file or what lies beside it: a download was
@@ -181,8 +179,8 @@ import UserNotifications
     @ObservationIgnored private var blink: Task<Void, Never>?
     /// Downloads whose picture subtitles wait for Wi-Fi, and nothing else.
     @ObservationIgnored private var lacksPictures: Set<String> = []
-    /// Those on their way for what Wi-Fi Only holds back, and whether the system holds each to Wi-Fi.
-    @ObservationIgnored private var pictureTracks: [Task<Data, any Error>: Bool] = [:]
+    /// Those on their way, the download each is for, and whether the system holds it to Wi-Fi.
+    @ObservationIgnored private var pictureTracks: [Task<Data, any Error>: (id: String, isHeld: Bool)] = [:]
 
     public init(store: DownloadStore = DownloadStore(), defaults: UserDefaults = .standard,
         configuration: URLSessionConfiguration? = nil, retryAfter: Duration = .seconds(30),
@@ -226,6 +224,7 @@ import UserNotifications
                     self.downloads[at].state = .done
                 }
             }
+            for at in self.downloads.indices { self.endDownloadNow(at) }
             for case let task as URLSessionDownloadTask in unrestricted + restricted {
                 guard let id = PhoneDownloadIdentity.id(task), let at = self.index(id),
                     task.taskDescription == PhoneDownloadIdentity.description(self.downloads[at].manifest), self.downloads[at].state != .done else { task.cancel(); continue }
@@ -244,9 +243,13 @@ import UserNotifications
                     }
                     continue
                 }
-                if self.downloads[at].manifest.paused { self.pause(id) }
-                else if self.wifiTasks.contains(id) != self.wifiOnly { self.stopTask(id, paused: false) }
-                else { task.resume() }
+                if self.downloads[at].manifest.paused {
+                    self.pause(id)
+                } else if self.wifiTasks.contains(id) != self.isKeptToWiFi(id) {
+                    self.stopTask(id, paused: false)
+                } else {
+                    task.resume()
+                }
             }
             self.restoring = false
             // The one coming in is known before the rest are put in line: what goes before it now doesn't stop it.
@@ -663,6 +666,7 @@ import UserNotifications
         if !complete { lacksPictures.remove(id) }
         if let at = index(id), downloads[at].manifest.addedAt == manifest.addedAt {
             downloads[at].manifest.detailsAt = complete && !lacksPictures.contains(id) ? .now : nil
+            endDownloadNow(at)
             try? store.save(downloads[at].manifest)
             artworkRevisions[id, default: 0] += 1
             // Its details and subtitles were saved again.
@@ -684,14 +688,19 @@ import UserNotifications
     /// system holds it back, or with a VPN on, which hides that from it, `stopPictures` does.
     private func pictureSubtitles(of id: String, _ fetch: @escaping DownloadStore.SubtitleFetch) async throws -> Data? {
         guard mayFetchPictures(id) else { return nil }
-        guard let network, isKeptToWiFi(id) else { return try await fetch(false) }
-        let isHeld = network.look()?.hasVPN == false
+        guard let network else { return try await fetch(false) }
+        let isKept = isKeptToWiFi(id)
+        let isHeld = isKept && network.look()?.hasVPN == false
         let track = Task { try await fetch(isHeld) }
-        pictureTracks[track] = isHeld
+        pictureTracks[track] = (id, isHeld)
         defer { pictureTracks[track] = nil }
         do {
-            return try await track.value
-        } catch let error where error as? JellyfinError == .unreachable || track.isCancelled {
+            return try await withTaskCancellationHandler {
+                try await track.value
+            } onCancel: {
+                track.cancel()
+            }
+        } catch let error where track.isCancelled || isKept && error as? JellyfinError == .unreachable {
             lacksPictures.insert(id)
             return nil
         }
@@ -699,7 +708,7 @@ import UserNotifications
     /// They are asked for again on Wi-Fi, or once the app is in front.
     private func stopPictures() {
         let hasVPN = network?.look()?.hasVPN != false
-        for (track, isHeld) in pictureTracks where hasVPN || !isHeld { track.cancel() }
+        for (track, (id, isHeld)) in pictureTracks where isKeptToWiFi(id) && (hasVPN || !isHeld) { track.cancel() }
     }
     public func toggleKeep(_ enabled: Bool, show: BaseItem, serverID: String, copies: [ItemCopy] = []) async {
         if !enabled {
@@ -774,7 +783,8 @@ import UserNotifications
     /// Download Now: this one may use cellular, past Wi-Fi Only, as the Mac's does past a hotspot.
     public func downloadNow(_ id: String) {
         guard let at = index(id), offersDownloadNow(downloads[at]) else { return }
-        anyNetwork.insert(id)
+        downloads[at].manifest.anyNetwork = true
+        try? store.save(downloads[at].manifest)
         if tasks[id] != nil { stopTask(id, paused: false) } else { downloads[at].state = .queued; pump() }
         fetchPictures()
         onUserDownloadStart?([id])
@@ -936,7 +946,10 @@ import UserNotifications
         guard let at = index(id) else { return }
         let removed = downloads.remove(at: at)
         if task == nil { letGo(savedPart(removed.manifest)) }
-        store.remove(removed.manifest); rates[id] = nil; speeds[id] = nil; estimated[id] = nil; anyNetwork.remove(id)
+        store.remove(removed.manifest)
+        rates[id] = nil
+        speeds[id] = nil
+        estimated[id] = nil
         lacksPictures.remove(id)
         artworkRevisions[id] = nil; storedItems[id] = nil
         if removed.manifest.guarded == true { savePart(nil, removed.manifest) }
@@ -982,6 +995,10 @@ import UserNotifications
     private func resumed(
         _ part: Data, of manifest: DownloadManifest, guarded: Bool, in session: URLSession
     ) -> URLSessionDownloadTask? {
+        // All of it was here as it was stopped, a moment before its end. Asked for the rest, the server said that there is
+        // none (416), and the row that it can't be downloaded.
+        let here = DownloadPart.bytes(part)
+        if here > 0, here == manifest.total { return nil }
         if !DownloadPart.cutBack(part), manifest.byApp == true { return nil }
         let task = session.downloadTask(withResumeData: part)
         guard let made = task.originalRequest,
@@ -1014,13 +1031,16 @@ import UserNotifications
             return
         }
         stopping[identity] = [completion]
-        task.cancel { [weak self, round] data in
+        let ended: @Sendable (Data?) -> Void = { [weak self, round] data in
             Task { @MainActor in
                 let completions = self?.stopping.removeValue(forKey: identity) ?? [completion]
                 defer { completions.forEach { $0() } }
-                guard let self, self.tasks[id] === task else { return }
+                guard let self, self.tasks[id] === task else {
+                    // Deleted meanwhile. One that is still here can have this part already, and go on from it.
+                    if self?.index(id) == nil { self?.letGo(data) }
+                    return
+                }
                 if preserveResume, let at = self.index(id), let data {
-                    DownloadPart.hold(data)
                     self.savePart(data, self.downloads[at].manifest)
                 }
                 if goesOn {
@@ -1032,15 +1052,19 @@ import UserNotifications
                 self.tasks[id] = nil; self.pump()
             }
         }
+        // What starts over has no use for its part, and the system may clear that.
+        if preserveResume { DownloadPart.cut(task, then: ended) } else { task.cancel(byProducingResumeData: ended) }
     }
     private func restartForNetworkPolicy() {
         for id in tasks.keys
-        where !anyNetwork.contains(id) && (wifiTasks.contains(id) || carried.contains(id)) != wifiOnly {
+        where !usesAnyNetwork(id) && (wifiTasks.contains(id) || carried.contains(id)) != wifiOnly {
             guard let at = index(id), !downloads[at].manifest.paused else { continue }
             stopTask(id, paused: false)
         }
         // One that waits for the app to carry it has no task.
         if waitsHere { pump() }
+        // Nor has a picture subtitle: begun with Wi-Fi Only off, it went on over cellular when that was switched on.
+        for (track, (id, _)) in pictureTracks where !mayFetchPictures(id) { track.cancel() }
         fetchPictures()
     }
     /// The picture subtitles that waited for Wi-Fi, as far as they may come now.
@@ -1066,7 +1090,16 @@ import UserNotifications
     private func transferState(_ id: String) -> DownloadState {
         wifiTasks.contains(id) && !wifiPathAvailable ? .waiting(.wifi) : .downloading
     }
-    private func isKeptToWiFi(_ id: String) -> Bool { wifiOnly && !anyNetwork.contains(id) }
+    private func isKeptToWiFi(_ id: String) -> Bool { wifiOnly && !usesAnyNetwork(id) }
+    /// Download Now's, until all of it is here (`endDownloadNow`).
+    private func usesAnyNetwork(_ id: String) -> Bool {
+        index(id).map { downloads[$0].manifest.anyNetwork == true } ?? false
+    }
+    /// What is renewed later keeps to Wi-Fi Only again. The caller saves.
+    private func endDownloadNow(_ at: Int) {
+        guard downloads[at].state == .done, downloads[at].manifest.detailsAt != nil else { return }
+        downloads[at].manifest.anyNetwork = nil
+    }
 
     // MARK: What the app carries itself
 
@@ -1170,6 +1203,12 @@ import UserNotifications
             one ?? d.id == d.id && own[d.id].map(DownloadPart.isLeft) == true && !DownloadRules.pauseLosesPart([d])
         }
         stop(kept.map(\.id), goesOn: true, completion)
+    }
+    /// By what its transfer has by now, not by what was last reported. Cut as its end came in, a film had no rest to ask
+    /// for, or was in its place already, and all of it was loaded once more.
+    private func isNearlyHere(_ id: String) -> Bool {
+        guard let task = tasks[id], task.countOfBytesExpectedToReceive > 0 else { return false }
+        return task.countOfBytesExpectedToReceive - task.countOfBytesReceived < keptEvery / 10
     }
     /// The app's own transfer again, from what was just kept of it. Not by way of the queue, where its row said Queued
     /// and had no time left for ten seconds, and where another person's would stay. False where something changed in that
@@ -1395,7 +1434,7 @@ import UserNotifications
     /// passes one that the system has for home.
     private func isAhead(_ other: Download, of d: Download) -> Bool {
         other.manifest.serverID == d.manifest.serverID && tasks[other.id] != nil
-            && !(anyNetwork.contains(d.id) && wifiTasks.contains(other.id)) && !isForHome(other)
+            && !(usesAnyNetwork(d.id) && wifiTasks.contains(other.id)) && !isForHome(other)
     }
     /// Whether its task runs or is in line, neither ended nor being stopped.
     private func isLive(_ download: Download) -> Bool {
@@ -1616,7 +1655,9 @@ import UserNotifications
             // A crash, or iOS closing the app under its Live Activity, says nothing first: no more than this of a large
             // film is lost then.
             let isNew = bytes - (download.manifest.receivedBytes ?? 0)
-            if carried.contains(id), isNew >= max(keptEvery, Int64((rates[id] ?? 0) * 300)) { keepParts(of: id) }
+            if carried.contains(id), isNew >= max(keptEvery, Int64((rates[id] ?? 0) * 300)), !isNearlyHere(id) {
+                keepParts(of: id)
+            }
             let now = Date.now
             speeds[id]?.add(bytes, at: now)
             if DownloadBeat.due(since: estimated[id], now: now, every: DownloadBeat.estimate), let rate = speeds[id]?.rate {
@@ -1631,7 +1672,7 @@ import UserNotifications
                 let at = index(id), !downloads[at].manifest.paused else { return }
             // Made under Wi-Fi Only, which is off now: a fresh request may use cellular.
             if !wifiTasks.contains(id), tasks[id]?.originalRequest?.allowsCellularAccess == false { reissue(id); return }
-            downloads[at].state = .waiting(wifiOnly && !anyNetwork.contains(id) ? .wifi : .unreachable)
+            downloads[at].state = .waiting(isKeptToWiFi(id) ? .wifi : .unreachable)
         case .complete(let id, let task, let result):
             guard let at = index(id), tasks[id].map({ ObjectIdentifier($0) == task }) ?? true else { return }
             let ended = tasks.removeValue(forKey: id); rates[id] = nil
@@ -1641,7 +1682,9 @@ import UserNotifications
                     manualCompletion = Completion(downloadID: id, eventID: UUID())
                 }
                 downloads[at].bytes = bytes; downloads[at].manifest.total = bytes
-                downloads[at].state = .done; try? store.save(downloads[at].manifest)
+                downloads[at].state = .done
+                endDownloadNow(at)
+                try? store.save(downloads[at].manifest)
                 // The app kept it while it went on from it (`pump`).
                 if downloads[at].manifest.byApp == true, downloads[at].manifest.guarded == true {
                     savePart(nil, downloads[at].manifest)
@@ -1682,9 +1725,14 @@ import UserNotifications
             }
         case .failed(let id, let task, let resume, let swipedAway):
             // A task from before this launch may not be known here.
-            guard let at = index(id), downloads[at].state != .done, tasks[id].map({ ObjectIdentifier($0) == task }) ?? true else { return }
+            guard let at = index(id) else { return letGo(resume) }
+            guard downloads[at].state != .done, tasks[id].map({ ObjectIdentifier($0) == task }) ?? true else { return }
             let ended = tasks.removeValue(forKey: id), fromPart = isFromPart(at)
             rates[id] = nil
+            // The app's own went on from the part that is still saved.
+            let hasMoved =
+                carried.contains(id)
+                && DownloadPart.bytes(resume) - DownloadPart.bytes(savedPart(downloads[at].manifest)) > 1_000_000
             keep(resume, at)
             // Ended by the person, not by its server: it can go on at once, or stays paused.
             if swipedAway || downloads[at].manifest.paused {
@@ -1694,10 +1742,11 @@ import UserNotifications
                 downloads[at].state = .waiting(.unreachable)
                 log.ended(downloads[at], ended, fromPart: fromPart)
                 showRunning()
-                retryLater()
+                if hasMoved { goOnSoon(downloads[at].manifest.serverID) } else { retryLater() }
             }
         case .space(let id, let task, let resume, let needed, let free):
-            guard let at = index(id), tasks[id].map(ObjectIdentifier.init) == task, !downloads[at].manifest.paused else { return }
+            guard let at = index(id) else { return letGo(resume) }
+            guard tasks[id].map(ObjectIdentifier.init) == task, !downloads[at].manifest.paused else { return }
             let ended = tasks[id], fromPart = isFromPart(at)
             keep(resume, at)
             tasks[id] = nil; rates[id] = nil
@@ -1719,7 +1768,6 @@ import UserNotifications
     }
     /// What a transfer that ended can go on from; nil, and it starts over.
     private func keep(_ resume: Data?, _ at: Int) {
-        if let resume { DownloadPart.hold(resume) }
         savePart(resume, downloads[at].manifest)
         if resume == nil { downloads[at].bytes = 0 }
         (downloads[at].manifest.receivedBytes, downloads[at].manifest.seenBytes) = (downloads[at].bytes, nil)
@@ -1762,6 +1810,15 @@ import UserNotifications
         retry = Task { [weak self, retryAfter] in
             do { try await Task.sleep(for: retryAfter) } catch { return }
             self?.pump()
+        }
+    }
+    /// The line dropped under a transfer of the app's own, and is mostly back at once: each drop cost half a minute. As on
+    /// the Mac (`Downloader.end`) only with something to show for it, so that a server that breaks off at once isn't asked
+    /// every second; and only this server, not another that is away. The system goes on by itself with what it carries.
+    private func goOnSoon(_ server: String) {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            self?.pump(server)
         }
     }
     private static func art(_ item: BaseItem, _ series: BaseItem?) -> [ImageRef] {
@@ -1821,7 +1878,7 @@ private class PhoneDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unch
         if room < 0, stoppingForSpace.insert(ObjectIdentifier(task)).inserted {
             let receive = receive
             let needed = Download.remainingBytes(total: totalBytesExpectedToWrite, received: totalBytesWritten)
-            task.cancel { data in receive(.space(id, ObjectIdentifier(task), data, needed, max(room, 0))) }
+            DownloadPart.cut(task) { data in receive(.space(id, ObjectIdentifier(task), data, needed, max(room, 0))) }
         }
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
@@ -1870,7 +1927,12 @@ private class PhoneDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unch
     }
     /// A cancel of Kinofin's own gives the resume data to whoever asked. The system's says why, and keeps it in the error.
     static func isOurs(_ error: any Error) -> Bool { (error as NSError).code == NSURLErrorCancelled && cancelReason(error) == nil }
-    static func part(_ error: any Error) -> Data? { (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data }
+    /// Held here already, as in `DownloadPart.cut`.
+    static func part(_ error: any Error) -> Data? {
+        let part = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data
+        if let part { DownloadPart.hold(part) }
+        return part
+    }
     private static func cancelReason(_ error: any Error) -> Int? {
         (error as NSError).userInfo[NSURLErrorBackgroundTaskCancelledReasonKey] as? Int
     }

@@ -10,6 +10,8 @@ import KinofinModels
     /// Brings the main window forward; tests leave windows alone.
     private let raise: @MainActor () -> Void
     weak var library: LibraryModel?
+    /// Off, a session is there for a TV channel alone (`AppModel.syncRemote`).
+    private var takesCommands = true
     private var activity: NSObjectProtocol?
     private var wake: NSObjectProtocol?
     private var network: Task<Void, Never>?
@@ -20,8 +22,11 @@ import KinofinModels
         raise: @escaping @MainActor () -> Void = RemoteControl.bringForward
     ) {
         self.raise = raise
-        sessions = TargetSessions(open: open, sleep: sleep) { [weak self] server, command in
-            self?.handle(command, from: server)
+        sessions = TargetSessions(open: open, sleep: sleep) { [weak self] server, user, command in
+            // A connection that is only kept for a channel can be the last person's, and their remotes have no say over
+            // what this one plays.
+            guard let self, library?.accounts.first(where: { $0.serverID == server })?.userID == user else { return }
+            handle(command, from: server)
         }
         // A socket from before sleep, or from the network that was, may look open and be dead: a new one at once.
         wake = NSWorkspace.shared.notificationCenter.addObserver(
@@ -56,8 +61,10 @@ import KinofinModels
 
     /// A session for each of `clients`' servers, and none for any other; a server whose address, user, token or this
     /// Mac's name changed gets a new one.
-    func sync(_ clients: [(serverID: String, client: JellyfinClient)]) {
-        sessions.sync(clients)
+    func sync(_ clients: [(serverID: String, client: JellyfinClient)], takesCommands: Bool = true) {
+        self.takesCommands = takesCommands
+        sessions.sync(
+            clients, capabilities: takesCommands ? .mac : .controller, held: library?.channelServers ?? [])
         hold(sessions.isRunning)
     }
 
@@ -65,7 +72,7 @@ import KinofinModels
         // Before a socket opens: the Mac may be on another network than the one it slept on.
         library?.session.askAgain()
         library?.seerr.askAgain()
-        sessions.reconnect()
+        sessions.reconnect(except: library?.channelServers ?? [])
     }
 
     /// App Nap would hold back the 20 s keepalive and the server would drop this Mac; idle sleep stays allowed, and a
@@ -83,7 +90,8 @@ import KinofinModels
     /// One command, from either server: Play and DisplayContent through the library, Stop closes the player, the rest
     /// to the player on screen.
     func handle(_ command: RemoteCommand, from server: String) {
-        guard let library else { return }
+        // `.connected` is no command: the report that follows tells a new session of the channel it is there for.
+        guard let library, takesCommands || command == .connected else { return }
         // Not while something plays here: Home asks again as the player closes.
         if case .titlesChanged(let titles, let folders) = command {
             guard library.playing == nil, !library.titles.isOwn(titles, folders: folders, from: server) else { return }

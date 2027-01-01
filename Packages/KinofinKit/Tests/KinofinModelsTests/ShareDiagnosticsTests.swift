@@ -172,6 +172,17 @@ import Testing
         #expect(playback.problem == nil && playback.retry == nil)
     }
 
+    /// Another title is sent here, or started by Siri, while the alert is up: it plays, instead of waiting behind it.
+    @Test func aNewPlayEndsTheLastProblem() async {
+        let playback = TouchPlayback()
+        await playback.play(
+            title([("a", "bristol")]), explicit: nil, start: .resume(nil), servers: [], down: [],
+            display: DisplayCapabilities(supportsHDR: false, maxHeight: 1080), prefs: prefs())
+        #expect(playback.problem != nil)
+        playback.open(title([("b", "bristol")]), finding: { [] }, play: { _, _ in })
+        #expect(playback.problem == nil && playback.preparing != nil)
+    }
+
     /// Somebody else uses the app now: the last person's failure is neither waiting for them nor their first.
     @Test func theNextPersonStartsWithoutTheLastOnesFailure() async {
         let prefs = prefs()

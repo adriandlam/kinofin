@@ -30,13 +30,16 @@ public struct PlaybackDecision: Hashable, Sendable {
     /// back by that limit alone, the file is played as if the server allowed it.
     /// `mpv`: libmpv opens any container the server allows as a file. Its URL carries the token as AVPlayer's does: given
     /// as a header, mpv took it along to any host the server sent it on to.
+    /// `renamed`: where Apple's player finds a film whose tag it doesn't take under one it does (`RenamedFilm`). The tag is
+    /// no reason for the server to repackage the file, then.
     public static func decide(
-        _ source: MediaSource, itemID: String, baseURL: URL, token: String, original: Bool = false, mpv: Bool = false
+        _ source: MediaSource, itemID: String, baseURL: URL, token: String, original: Bool = false, mpv: Bool = false,
+        renamed: URL? = nil
     ) -> PlaybackDecision? {
         var file: PlaybackDecision?
         if mpv || source.isMP4, let id = source.id {
             let query = [URLQueryItem(name: "ApiKey", value: token)]
-            file = JellyfinClient.streamURL(baseURL: baseURL, itemID: itemID, sourceID: id, query: query)
+            file = JellyfinClient.streamURL(baseURL: renamed ?? baseURL, itemID: itemID, sourceID: id, query: query)
                 .map { PlaybackDecision(url: $0, method: .directPlay) }
         }
         if source.supportsDirectPlay, let file { return file }
@@ -61,7 +64,8 @@ public struct PlaybackDecision: Hashable, Sendable {
         }
         var reasons = (value("TranscodeReasons") ?? "").split(separator: ",").map(String.init)
         let limits: Set = ["ContainerBitrateExceedsLimit", "VideoBitrateNotSupported"]
-        if original, !reasons.isEmpty, limits.isSuperset(of: reasons), let file { return file }
+        let passed = (original ? limits : []).union(renamed == nil ? [] : ["VideoCodecTagNotSupported"])
+        if !reasons.isEmpty, passed.isSuperset(of: reasons), let file { return file }
         // A subtitle the server sends beside the video (as WebVTT) still names SubtitleCodecNotSupported, but only one
         // it burns in (SubtitleMethod=Encode) touches the picture.
         if let method = value("SubtitleMethod"), method.caseInsensitiveCompare("Encode") != .orderedSame {
@@ -111,18 +115,22 @@ public struct PlaybackDecision: Hashable, Sendable {
     }
 
     /// The audio track to ask for: in the default track's language (or `language`), a track AVPlayer decodes (E-AC-3,
-    /// AC-3, AAC) over TrueHD or DTS, but only a main track as full as the default's (up to 5.1) and never a
-    /// commentary; otherwise the default, which the server converts. nil with no audio.
+    /// AC-3, AAC) over TrueHD or DTS, but only a main track as full as the default's (up to 5.1); otherwise the default,
+    /// which the server converts. A commentary only where nothing else is, even if it is marked as the default. nil with
+    /// no audio.
     public static func preferredAudioIndex(_ streams: [MediaStream], language: String?) -> Int? {
-        let audio = streams.filter { $0.type == .audio }
+        let every = streams.filter { $0.type == .audio }
+        let own = every.filter { !($0.displayTitle ?? "").localizedCaseInsensitiveContains("commentary") }
+        let audio = own.isEmpty ? every : own
         guard let fallback = audio.first(where: { $0.isDefault == true }) ?? audio.first else { return nil }
         let wanted = language ?? fallback.language
         let same = TrackLabels.tracks(audio, in: wanted)
         let main = (same.first { $0.isDefault == true } ?? same.first ?? fallback)
+        // Two that don't say their language may be in two: a dual-audio film began in the other one.
+        guard TrackLabels.languageCode(main.language) != nil else { return main.index }
         let needed = min(main.channels ?? 0, 6)
         let playable = same.filter {
             ["eac3", "ac3", "aac"].contains($0.codec?.lowercased() ?? "") && ($0.channels ?? 0) >= needed
-                && !($0.displayTitle ?? "").localizedCaseInsensitiveContains("commentary")
         }
         if let best = playable.max(by: { ($0.channels ?? 0) < ($1.channels ?? 0) }) { return best.index }
         return main.index

@@ -202,15 +202,23 @@ class Playing(context: Context, private val app: App, private val client: Jellyf
     private suspend fun ask(at: Long, audio: Int? = null, subtitle: Int? = null) {
         val id = item?.id ?: return
         position = at
+        var version = source?.id.takeIf { audio != null }
+        var sound = audio
         suspend fun answer(most: Int?) = client.playbackInfo(id, PlaybackAsk(client.userId, if (most == null) profile else profile.copy(maxStreamingBitrate = most),
-            at * TICKS_PER_MS, source?.id.takeIf { audio != null }, audio, subtitle, !converts, !converts))
-        var info = answer(limit ?: CONVERTED.takeIf { converts })
+            at * TICKS_PER_MS, version, sound, subtitle, !converts, !converts))
+        val most = limit ?: CONVERTED.takeIf { converts }
+        var info = answer(most)
+        if (sound == null) info.mediaSources.firstOrNull()?.let { first ->
+            sound = soundToName(first, can.audio) ?: return@let
+            version = first.id
+            info = answer(most)
+        }
         if (limit == null && !converts && info.mediaSources.firstOrNull()?.run { !supportsDirectPlay && convertsVideo() } == true) info = answer(CONVERTED)
         val served = info.mediaSources.firstOrNull() ?: return fail()
         val made = stream(served, id, client.base, client.token.orEmpty(), original = limit == null && !converts) ?: return fail()
         source = served
         session = Session(info.playSessionId, id, served.id, made.method)
-        this.audio = audio ?: served.defaultAudioStreamIndex ?: served.mediaStreams.firstOrNull { it.type == "Audio" }?.index
+        this.audio = sound ?: served.defaultAudioStreamIndex ?: served.mediaStreams.firstOrNull { it.type == "Audio" }?.index
         this.subtitle = (subtitle ?: served.defaultSubtitleStreamIndex)?.takeIf { it >= 0 }
         // The remote may have moved on while the server thought.
         player.setMediaItem(MediaItem.Builder().setUri(made.url).apply { if (!direct) setMimeType(MimeTypes.APPLICATION_M3U8) }

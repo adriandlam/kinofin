@@ -213,6 +213,22 @@ fun profile(can: Abilities): DeviceProfile {
     )
 }
 
+/**
+ * The sound to name where the server picked one this TV can't play: one in the same language that it can, as full (up to 5.1) and
+ * no commentary, so that the file comes as it is; else the picked one, which the server then converts. Two that don't say their
+ * language may be in two. Not named, a sound without a default mark isn't looked at, and the film plays without any
+ * [PlaybackDecision.preferredAudioIndex].
+ */
+fun soundToName(source: MediaSource, plays: List<String>): Int? {
+    val sounds = source.mediaStreams.filter { it.type == "Audio" }
+    val picked = sounds.firstOrNull { it.index == source.defaultAudioStreamIndex } ?: sounds.firstOrNull() ?: return null
+    if (picked.codec in plays) return null
+    val language = picked.language?.takeIf { it.isNotEmpty() && it != "und" } ?: return picked.index
+    return (sounds.filter {
+        it.codec in plays && it.language == language && (it.channels ?: 0) >= minOf(picked.channels ?: 0, 6) && "commentary" !in it.title.orEmpty().lowercase()
+    }.maxByOrNull { it.channels ?: 0 } ?: picked).index
+}
+
 /** What the player opens, and how the server serves it. */
 data class Stream(val url: String, val method: String)
 

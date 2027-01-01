@@ -102,7 +102,7 @@ struct TitlePageView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            page(lift: PadLayout.wide(width) ? 0 : PhoneHero.lift(geometry.size.height))
+            page(lift: PadLayout.wide(width) ? 0 : PhoneHero.lift(geometry.screenHeight))
         }
         .ignoresSafeArea(edges: .top)
     }

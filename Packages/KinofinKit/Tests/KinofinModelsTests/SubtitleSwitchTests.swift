@@ -293,8 +293,8 @@ import Testing
     }
 
     /// The sessions the server was told have stopped, and whether each report said where.
-    private func stops(_ transport: FakeTransport, in requests: [URLRequest]? = nil) -> [String] {
-        (requests ?? transport.requests).filter { $0.url?.path == "/Sessions/Playing/Stopped" }.compactMap {
+    private func stops(_ transport: FakeTransport) -> [String] {
+        transport.requests.filter { $0.url?.path == "/Sessions/Playing/Stopped" }.compactMap {
             let body = $0.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             return body?["PositionTicks"] == nil ? nil : body?["PlaySessionId"] as? String
         }
@@ -448,20 +448,18 @@ import Testing
         await model.stop()
     }
 
-    /// A later pick, or a close, leaves a conversion nobody will watch: the server is told, and that the report has no
-    /// say on where the title is.
+    /// A later pick, or a close, leaves a conversion nobody will watch: the server ends it. Told that it stopped, it
+    /// took the title that plays on for stopped.
     @Test(arguments: [false, true])
-    func aStreamDroppedWhileLoadingIsStopped(closing: Bool) async throws {
+    func aStreamDroppedWhileLoadingIsEnded(closing: Bool) async throws {
         let silence = Silence()
         let (model, transport, made) = try await startApple(converted: true, next: silence.player)
         await pause(model)
         model.select(subtitle: 4)
         await waitUntil { made().count == 2 }
         if closing { await model.stop() } else { model.select(subtitle: 2) }
-        await waitUntil { stops(transport).contains("p4") }
-        #expect(stops(transport) == (closing ? ["p", "p4"] : ["p4"]))
-        let failed = transport.requests.filter { String(decoding: $0.httpBody ?? Data(), as: UTF8.self).contains(#""Failed":true"#) }
-        #expect(stops(transport, in: failed) == ["p4"])
+        await waitUntil { Fixture.ended(transport.requests) == ["p4"] }
+        #expect(stops(transport) == (closing ? ["p"] : []))
         await model.stop()
     }
 
@@ -514,11 +512,11 @@ import Testing
         #expect(!engine.closed && model.engine === engine && model.avPlayer == nil && model.isPlaying && !model.showsSpinner
             && model.isSwitching)
         #expect(stops(transport).isEmpty)
-        // Closed before it was ready: the server is told about both.
+        // Closed before it was ready, its conversion ends too.
         await model.stop()
         await picking.value
-        await waitUntil { stops(transport).count == 2 }
-        #expect(stops(transport).sorted() == ["file", "lighter"])
+        await waitUntil { Fixture.ended(transport.requests) == ["lighter"] }
+        #expect(stops(transport) == ["file"])
     }
 
     /// And back: the file opens in mpv, unheard, and takes over once it stands where playback is.

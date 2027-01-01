@@ -118,6 +118,54 @@ import Testing
     #expect(shown() == second)
 }
 
+/// A page with the hero at its top, scrolled from outside.
+private struct HeroPage: View {
+    @Observable final class Place { var at = ScrollPosition() }
+    @Bindable var place: Place
+    let heroes: [MergedItem]
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                HeroView(items: heroes).frame(height: HeroView.height)
+                Color.clear.frame(height: 2000)
+            }
+        }
+        .scrollPosition($place.at)
+    }
+}
+
+/// Scrolled away, or under a page opened from Home, the hero went on turning, and each title it came to had its page asked for.
+/// It waits there, and goes on once it is back.
+@MainActor @Test(arguments: [true, false]) func aHeroOutOfSightWaits(scrolled: Bool) async throws {
+    let folder = try scratchFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let server = FakeTransport { try homeServer.handle($0) }
+    let (_, library) = try await signedIn(folder, server: server)
+    let heroes = try #require(library.home?.hero)
+    let next = Set(heroes[1].copies.map { "/Items/\($0.item.id)" })
+    func asked() -> Bool { server.requests.contains { next.contains($0.url?.path ?? "") } }
+    let place = HeroPage.Place()
+    let (_, window) = offscreen(
+        HeroPage(place: place, heroes: heroes).environment(library).environment(\.images, library.images)
+            .environment(\.appearsActive, true), size: CGSize(width: 1000, height: 640))
+    defer { window.contentView = nil }
+    func watch(for seconds: Double, until done: () -> Bool = { false }) async throws {
+        let end = Date.now + seconds
+        while !done(), Date.now < end {
+            window.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+    try await watch(for: 0.5)
+    if scrolled { place.at.scrollTo(edge: .bottom) } else { library.open(heroes[2]) }
+    try await watch(for: HeroDwell.length + 1.5)
+    #expect(!asked())
+    if scrolled { place.at.scrollTo(edge: .top) } else { library.path = [] }
+    try await watch(for: HeroDwell.length + 4, until: asked)
+    #expect(asked())
+}
+
 /// Every featured title's backdrop is fetched while the first shows. One fetched when its page came left the hero
 /// on the plain fill until it arrived: a turn went to grey and the picture popped in after it.
 @MainActor @Test func everyFeaturedBackdropIsFetchedAtOnce() async throws {

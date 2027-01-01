@@ -207,6 +207,13 @@ import Observation
         ServerLibraries(libraries, servers: servers, visibility: visibility)
     }
 
+    /// The servers with live TV for this person: one lists a view for it only for those who may watch, and with a tuner.
+    /// One that is silent just now is among them.
+    public var liveTVServers: [SignedInServer] {
+        let theirs = Set(libraries.filter { $0.item.collectionType == .liveTV }.map(\.serverID))
+        return servers.filter { theirs.contains($0.id) }
+    }
+
     /// The page of a library that has a row on Home.
     public func grid(library id: LibraryID, title: String) -> GridKind {
         let known = libraries.first { $0.serverID == id.server && $0.item.id == id.item }

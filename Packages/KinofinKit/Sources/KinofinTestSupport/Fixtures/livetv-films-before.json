@@ -1,0 +1,676 @@
+{
+  "info" : {
+    "AudioStreamIndex" : 2,
+    "AutoOpenLiveStream" : false,
+    "DeviceProfile" : {
+      "CodecProfiles" : [
+
+      ],
+      "DirectPlayProfiles" : [
+        {
+          "Type" : "Video"
+        }
+      ],
+      "MaxStaticBitrate" : 120000000,
+      "MaxStreamingBitrate" : 120000000,
+      "Name" : "Kinofin",
+      "SubtitleProfiles" : [
+        {
+          "Format" : "ass",
+          "Method" : "Embed"
+        },
+        {
+          "Format" : "ssa",
+          "Method" : "Embed"
+        },
+        {
+          "Format" : "subrip",
+          "Method" : "Embed"
+        },
+        {
+          "Format" : "srt",
+          "Method" : "Embed"
+        },
+        {
+          "Format" : "webvtt",
+          "Method" : "Embed"
+        },
+        {
+          "Format" : "vtt",
+          "Method" : "Embed"
+        },
+        {
+          "Format" : "mov_text",
+          "Method" : "Embed"
+        },
+        {
+          "Format" : "pgssub",
+          "Method" : "Embed"
+        },
+        {
+          "Format" : "dvdsub",
+          "Method" : "Embed"
+        },
+        {
+          "Format" : "dvbsub",
+          "Method" : "Embed"
+        },
+        {
+          "Format" : "ass",
+          "Method" : "External"
+        },
+        {
+          "Format" : "ssa",
+          "Method" : "External"
+        },
+        {
+          "Format" : "subrip",
+          "Method" : "External"
+        },
+        {
+          "Format" : "srt",
+          "Method" : "External"
+        },
+        {
+          "Format" : "webvtt",
+          "Method" : "External"
+        },
+        {
+          "Format" : "vtt",
+          "Method" : "External"
+        }
+      ],
+      "TranscodingProfiles" : [
+        {
+          "AudioCodec" : "eac3,ac3,aac",
+          "BreakOnNonKeyFrames" : true,
+          "Container" : "mp4",
+          "Context" : "Streaming",
+          "MaxAudioChannels" : "6",
+          "Protocol" : "hls",
+          "Type" : "Video",
+          "VideoCodec" : "h264,hevc"
+        }
+      ]
+    },
+    "EnableDirectPlay" : true,
+    "EnableDirectStream" : true,
+    "EnableTranscoding" : true,
+    "MediaSourceId" : "m1",
+    "StartTimeTicks" : 50,
+    "SubtitleStreamIndex" : 3,
+    "UserId" : "u1"
+  },
+  "info converting" : {
+    "AllowVideoStreamCopy" : false,
+    "AutoOpenLiveStream" : false,
+    "DeviceProfile" : {
+      "CodecProfiles" : [
+        {
+          "Codec" : "hevc",
+          "Conditions" : [
+            {
+              "Condition" : "EqualsAny",
+              "IsRequired" : false,
+              "Property" : "VideoRangeType",
+              "Value" : "SDR|HDR10|HDR10Plus|HLG|DOVI|DOVIWithHDR10|DOVIWithHDR10Plus|DOVIWithHLG|DOVIWithSDR"
+            },
+            {
+              "Condition" : "EqualsAny",
+              "IsRequired" : true,
+              "Property" : "VideoCodecTag",
+              "Value" : "hvc1|dvh1"
+            }
+          ],
+          "Type" : "Video"
+        }
+      ],
+      "DirectPlayProfiles" : [
+        {
+          "AudioCodec" : "aac,ac3,eac3,alac,flac,opus",
+          "Container" : "mp4,m4v,mov",
+          "Type" : "Video",
+          "VideoCodec" : "h264,hevc,av1"
+        }
+      ],
+      "MaxStaticBitrate" : 120000000,
+      "MaxStreamingBitrate" : 8000000,
+      "Name" : "Kinofin",
+      "SubtitleProfiles" : [
+        {
+          "Format" : "vtt",
+          "Method" : "Hls"
+        },
+        {
+          "Format" : "vtt",
+          "Method" : "External"
+        },
+        {
+          "Format" : "pgssub",
+          "Method" : "External"
+        },
+        {
+          "Format" : "dvdsub",
+          "Method" : "Encode"
+        }
+      ],
+      "TranscodingProfiles" : [
+        {
+          "AudioCodec" : "eac3,ac3,aac",
+          "BreakOnNonKeyFrames" : true,
+          "Container" : "mp4",
+          "Context" : "Streaming",
+          "MaxAudioChannels" : "6",
+          "Protocol" : "hls",
+          "Type" : "Video",
+          "VideoCodec" : "h264,hevc,av1"
+        }
+      ]
+    },
+    "EnableDirectPlay" : false,
+    "EnableDirectStream" : false,
+    "EnableTranscoding" : true,
+    "MediaSourceId" : "m1",
+    "StartTimeTicks" : 0,
+    "SubtitleStreamIndex" : -1,
+    "UserId" : "u1"
+  },
+  "profile airplay" : {
+    "CodecProfiles" : [
+
+    ],
+    "DirectPlayProfiles" : [
+      {
+        "AudioCodec" : "aac",
+        "Container" : "mp4,m4v,mov",
+        "Type" : "Video",
+        "VideoCodec" : "h264"
+      }
+    ],
+    "MaxStaticBitrate" : 120000000,
+    "MaxStreamingBitrate" : 120000000,
+    "Name" : "Kinofin",
+    "SubtitleProfiles" : [
+      {
+        "Format" : "vtt",
+        "Method" : "Hls"
+      },
+      {
+        "Format" : "pgssub",
+        "Method" : "Encode"
+      },
+      {
+        "Format" : "dvdsub",
+        "Method" : "Encode"
+      }
+    ],
+    "TranscodingProfiles" : [
+      {
+        "AudioCodec" : "aac",
+        "BreakOnNonKeyFrames" : true,
+        "Container" : "mp4",
+        "Context" : "Streaming",
+        "MaxAudioChannels" : "6",
+        "Protocol" : "hls",
+        "Type" : "Video",
+        "VideoCodec" : "h264"
+      }
+    ]
+  },
+  "profile airplay limit" : {
+    "CodecProfiles" : [
+
+    ],
+    "DirectPlayProfiles" : [
+      {
+        "AudioCodec" : "aac",
+        "Container" : "mp4,m4v,mov",
+        "Type" : "Video",
+        "VideoCodec" : "h264"
+      }
+    ],
+    "MaxStaticBitrate" : 120000000,
+    "MaxStreamingBitrate" : 8000000,
+    "Name" : "Kinofin",
+    "SubtitleProfiles" : [
+      {
+        "Format" : "vtt",
+        "Method" : "Hls"
+      },
+      {
+        "Format" : "pgssub",
+        "Method" : "Encode"
+      },
+      {
+        "Format" : "dvdsub",
+        "Method" : "Encode"
+      }
+    ],
+    "TranscodingProfiles" : [
+      {
+        "AudioCodec" : "aac",
+        "BreakOnNonKeyFrames" : true,
+        "Container" : "mp4",
+        "Context" : "Streaming",
+        "MaxAudioChannels" : "6",
+        "Protocol" : "hls",
+        "Type" : "Video",
+        "VideoCodec" : "h264"
+      }
+    ]
+  },
+  "profile mpv" : {
+    "CodecProfiles" : [
+
+    ],
+    "DirectPlayProfiles" : [
+      {
+        "Type" : "Video"
+      }
+    ],
+    "MaxStaticBitrate" : 120000000,
+    "MaxStreamingBitrate" : 120000000,
+    "Name" : "Kinofin",
+    "SubtitleProfiles" : [
+      {
+        "Format" : "ass",
+        "Method" : "Embed"
+      },
+      {
+        "Format" : "ssa",
+        "Method" : "Embed"
+      },
+      {
+        "Format" : "subrip",
+        "Method" : "Embed"
+      },
+      {
+        "Format" : "srt",
+        "Method" : "Embed"
+      },
+      {
+        "Format" : "webvtt",
+        "Method" : "Embed"
+      },
+      {
+        "Format" : "vtt",
+        "Method" : "Embed"
+      },
+      {
+        "Format" : "mov_text",
+        "Method" : "Embed"
+      },
+      {
+        "Format" : "pgssub",
+        "Method" : "Embed"
+      },
+      {
+        "Format" : "dvdsub",
+        "Method" : "Embed"
+      },
+      {
+        "Format" : "dvbsub",
+        "Method" : "Embed"
+      },
+      {
+        "Format" : "ass",
+        "Method" : "External"
+      },
+      {
+        "Format" : "ssa",
+        "Method" : "External"
+      },
+      {
+        "Format" : "subrip",
+        "Method" : "External"
+      },
+      {
+        "Format" : "srt",
+        "Method" : "External"
+      },
+      {
+        "Format" : "webvtt",
+        "Method" : "External"
+      },
+      {
+        "Format" : "vtt",
+        "Method" : "External"
+      }
+    ],
+    "TranscodingProfiles" : [
+      {
+        "AudioCodec" : "eac3,ac3,aac",
+        "BreakOnNonKeyFrames" : true,
+        "Container" : "mp4",
+        "Context" : "Streaming",
+        "MaxAudioChannels" : "6",
+        "Protocol" : "hls",
+        "Type" : "Video",
+        "VideoCodec" : "h264,hevc"
+      }
+    ]
+  },
+  "profile mpv limit" : {
+    "CodecProfiles" : [
+
+    ],
+    "DirectPlayProfiles" : [
+      {
+        "Type" : "Video"
+      }
+    ],
+    "MaxStaticBitrate" : 120000000,
+    "MaxStreamingBitrate" : 8000000,
+    "Name" : "Kinofin",
+    "SubtitleProfiles" : [
+      {
+        "Format" : "ass",
+        "Method" : "Embed"
+      },
+      {
+        "Format" : "ssa",
+        "Method" : "Embed"
+      },
+      {
+        "Format" : "subrip",
+        "Method" : "Embed"
+      },
+      {
+        "Format" : "srt",
+        "Method" : "Embed"
+      },
+      {
+        "Format" : "webvtt",
+        "Method" : "Embed"
+      },
+      {
+        "Format" : "vtt",
+        "Method" : "Embed"
+      },
+      {
+        "Format" : "mov_text",
+        "Method" : "Embed"
+      },
+      {
+        "Format" : "pgssub",
+        "Method" : "Embed"
+      },
+      {
+        "Format" : "dvdsub",
+        "Method" : "Embed"
+      },
+      {
+        "Format" : "dvbsub",
+        "Method" : "Embed"
+      },
+      {
+        "Format" : "ass",
+        "Method" : "External"
+      },
+      {
+        "Format" : "ssa",
+        "Method" : "External"
+      },
+      {
+        "Format" : "subrip",
+        "Method" : "External"
+      },
+      {
+        "Format" : "srt",
+        "Method" : "External"
+      },
+      {
+        "Format" : "webvtt",
+        "Method" : "External"
+      },
+      {
+        "Format" : "vtt",
+        "Method" : "External"
+      }
+    ],
+    "TranscodingProfiles" : [
+      {
+        "AudioCodec" : "eac3,ac3,aac",
+        "BreakOnNonKeyFrames" : true,
+        "Container" : "mp4",
+        "Context" : "Streaming",
+        "MaxAudioChannels" : "6",
+        "Protocol" : "hls",
+        "Type" : "Video",
+        "VideoCodec" : "h264,hevc"
+      }
+    ]
+  },
+  "profile standard" : {
+    "CodecProfiles" : [
+      {
+        "Codec" : "hevc",
+        "Conditions" : [
+          {
+            "Condition" : "EqualsAny",
+            "IsRequired" : false,
+            "Property" : "VideoRangeType",
+            "Value" : "SDR|HDR10|HDR10Plus|HLG|DOVI|DOVIWithHDR10|DOVIWithHDR10Plus|DOVIWithHLG|DOVIWithSDR"
+          },
+          {
+            "Condition" : "EqualsAny",
+            "IsRequired" : true,
+            "Property" : "VideoCodecTag",
+            "Value" : "hvc1|dvh1"
+          }
+        ],
+        "Type" : "Video"
+      }
+    ],
+    "DirectPlayProfiles" : [
+      {
+        "AudioCodec" : "aac,ac3,eac3,alac,flac,opus",
+        "Container" : "mp4,m4v,mov",
+        "Type" : "Video",
+        "VideoCodec" : "h264,hevc"
+      }
+    ],
+    "MaxStaticBitrate" : 120000000,
+    "MaxStreamingBitrate" : 120000000,
+    "Name" : "Kinofin",
+    "SubtitleProfiles" : [
+      {
+        "Format" : "vtt",
+        "Method" : "Hls"
+      },
+      {
+        "Format" : "vtt",
+        "Method" : "External"
+      },
+      {
+        "Format" : "pgssub",
+        "Method" : "External"
+      },
+      {
+        "Format" : "dvdsub",
+        "Method" : "Encode"
+      }
+    ],
+    "TranscodingProfiles" : [
+      {
+        "AudioCodec" : "eac3,ac3,aac",
+        "BreakOnNonKeyFrames" : true,
+        "Container" : "mp4",
+        "Context" : "Streaming",
+        "MaxAudioChannels" : "6",
+        "Protocol" : "hls",
+        "Type" : "Video",
+        "VideoCodec" : "h264,hevc"
+      }
+    ]
+  },
+  "profile standard av1" : {
+    "CodecProfiles" : [
+      {
+        "Codec" : "hevc",
+        "Conditions" : [
+          {
+            "Condition" : "EqualsAny",
+            "IsRequired" : false,
+            "Property" : "VideoRangeType",
+            "Value" : "SDR|HDR10|HDR10Plus|HLG|DOVI|DOVIWithHDR10|DOVIWithHDR10Plus|DOVIWithHLG|DOVIWithSDR"
+          },
+          {
+            "Condition" : "EqualsAny",
+            "IsRequired" : true,
+            "Property" : "VideoCodecTag",
+            "Value" : "hvc1|dvh1"
+          }
+        ],
+        "Type" : "Video"
+      }
+    ],
+    "DirectPlayProfiles" : [
+      {
+        "AudioCodec" : "aac,ac3,eac3,alac,flac,opus",
+        "Container" : "mp4,m4v,mov",
+        "Type" : "Video",
+        "VideoCodec" : "h264,hevc,av1"
+      }
+    ],
+    "MaxStaticBitrate" : 120000000,
+    "MaxStreamingBitrate" : 20000000,
+    "Name" : "Kinofin",
+    "SubtitleProfiles" : [
+      {
+        "Format" : "vtt",
+        "Method" : "Hls"
+      },
+      {
+        "Format" : "vtt",
+        "Method" : "External"
+      },
+      {
+        "Format" : "pgssub",
+        "Method" : "External"
+      },
+      {
+        "Format" : "dvdsub",
+        "Method" : "Encode"
+      }
+    ],
+    "TranscodingProfiles" : [
+      {
+        "AudioCodec" : "eac3,ac3,aac",
+        "BreakOnNonKeyFrames" : true,
+        "Container" : "mp4",
+        "Context" : "Streaming",
+        "MaxAudioChannels" : "6",
+        "Protocol" : "hls",
+        "Type" : "Video",
+        "VideoCodec" : "h264,hevc,av1"
+      }
+    ]
+  },
+  "profile standard dovi" : {
+    "CodecProfiles" : [
+      {
+        "Codec" : "hevc",
+        "Conditions" : [
+          {
+            "Condition" : "EqualsAny",
+            "IsRequired" : false,
+            "Property" : "VideoRangeType",
+            "Value" : "SDR|HDR10|HDR10Plus|HLG|DOVI|DOVIWithHDR10|DOVIWithHDR10Plus|DOVIWithHLG|DOVIWithSDR"
+          },
+          {
+            "Condition" : "EqualsAny",
+            "IsRequired" : true,
+            "Property" : "VideoCodecTag",
+            "Value" : "hvc1|dvh1"
+          }
+        ],
+        "Type" : "Video"
+      }
+    ],
+    "DirectPlayProfiles" : [
+      {
+        "AudioCodec" : "aac,ac3,eac3,alac,flac,opus",
+        "Container" : "mp4,m4v,mov",
+        "Type" : "Video",
+        "VideoCodec" : "h264,hevc,av1"
+      }
+    ],
+    "MaxStaticBitrate" : 120000000,
+    "MaxStreamingBitrate" : 120000000,
+    "Name" : "Kinofin",
+    "SubtitleProfiles" : [
+      {
+        "Format" : "vtt",
+        "Method" : "Hls"
+      },
+      {
+        "Format" : "pgssub",
+        "Method" : "External"
+      },
+      {
+        "Format" : "dvdsub",
+        "Method" : "Encode"
+      }
+    ],
+    "TranscodingProfiles" : [
+      {
+        "AudioCodec" : "eac3,ac3,aac",
+        "BreakOnNonKeyFrames" : true,
+        "Container" : "mp4",
+        "Context" : "Streaming",
+        "MaxAudioChannels" : "6",
+        "Protocol" : "hls",
+        "Type" : "Video",
+        "VideoCodec" : "h264,hevc"
+      }
+    ]
+  },
+  "progress" : {
+    "CanSeek" : true,
+    "IsMuted" : false,
+    "IsPaused" : true,
+    "ItemId" : "i1",
+    "MediaSourceId" : "m1",
+    "PlayMethod" : "DirectStream",
+    "PlaySessionId" : "ps1",
+    "PositionTicks" : 7,
+    "VolumeLevel" : 100
+  },
+  "source" : {
+    "Container" : "mkv",
+    "Id" : "m1",
+    "MediaStreams" : [
+
+    ],
+    "Path" : "/films/a.mkv",
+    "SupportsDirectPlay" : false,
+    "SupportsDirectStream" : false,
+    "SupportsTranscoding" : true
+  },
+  "started" : {
+    "AudioStreamIndex" : 1,
+    "CanSeek" : true,
+    "IsMuted" : false,
+    "IsPaused" : true,
+    "ItemId" : "i1",
+    "MediaSourceId" : "m1",
+    "PlayMethod" : "DirectStream",
+    "PlaySessionId" : "ps1",
+    "PositionTicks" : 7,
+    "SubtitleStreamIndex" : 2,
+    "VolumeLevel" : 100
+  },
+  "stopped" : {
+    "CanSeek" : true,
+    "Failed" : true,
+    "IsMuted" : false,
+    "IsPaused" : true,
+    "ItemId" : "i1",
+    "MediaSourceId" : "m1",
+    "PlayMethod" : "DirectStream",
+    "PlaySessionId" : "ps1",
+    "PositionTicks" : 7,
+    "VolumeLevel" : 100
+  }
+}

@@ -26,4 +26,10 @@ import Observation
     package func cancel() {
         expiry?.cancel()
     }
+
+    /// What it says is no longer so.
+    package func hide() {
+        cancel()
+        text = nil
+    }
 }

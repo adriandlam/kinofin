@@ -827,7 +827,8 @@ import Testing
         let (server, copy) = Fixture.subtitleServer()
         let result = try JSONDecoder().decode(RemoteSubtitle.self, from: Data(#"{"Id":"sub"}"#.utf8))
         let before = copy.source.mediaStreams
-        let added = try await SubtitleSearch.addedTrack(result, client: client(server), copy: copy, streams: before, sleep: { _ in })
+        let added = try await SubtitleSearch.addedTrack(
+            result, client: client(server), copy: copy, streams: before, sleep: { _ in }, while: { true })
         #expect(added.index == 0 && added.streams.map(\.language) == ["eng", "fre", nil, "eng", "eng"])
         #expect([nil, 0, 2, 3].map { SubtitleSearch.moved($0, from: before, by: added) } == [nil, 1, 3, 4])
     }

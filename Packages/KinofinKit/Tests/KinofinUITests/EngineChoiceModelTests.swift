@@ -201,7 +201,42 @@ private let uhd = PlayableCopy(serverID: "s2", serverName: "edinburgh", itemID: 
     await model.stop()
 }
 
-/// A text track picked in mpv is loaded as its own file; one that is nowhere is unticked and says so, with no new stream.
+/// Drawn by the app, a picture track asks the server for nothing: picked while another quality loads, it stays picked
+/// as that takes over. So it does with yet another quality asked for meanwhile (`again`).
+@MainActor @Test(arguments: [false, true]) func aPictureTrackPickedWhileAQualityLoadsStays(again: Bool) async throws {
+    let transport = GatedTransport(client("playbackinfo-remux.json").1)
+    let client = JellyfinClient(
+        baseURL: URL(string: "https://jellyfin.example.com")!,
+        identity: ClientIdentity(deviceID: "D", deviceName: "Mac"), token: "T", userID: "u1", transport: transport)
+    var opens: (() -> Void)?
+    let model = PlayerModel(
+        copy: mkv(subtitle: "pgssub"), client: client, start: .resume(nil), prefs: try prefs(), sleep: settles,
+        makePlayer: { _ in
+            opens?()
+            opens = nil
+            return AVPlayer()
+        })
+    await model.start()
+    try #require(model.engineKind == .avPlayer && model.subtitleIndex == nil)
+    for (track, limit) in [(3, 8_000_000), (nil, 6_000_000)] {
+        var later: Task<Void, Never>?
+        opens = {
+            model.select(subtitle: track)
+            guard again else { return }
+            transport.hold(Fixture.isPlaybackInfo)
+            later = Task.immediate { await model.choose(.limit(4_000_000)) }
+        }
+        await model.choose(.limit(limit))
+        #expect(opens == nil && model.limit == limit && model.subtitleIndex == track)
+        transport.open()
+        await later?.value
+        #expect(model.limit == (again ? 4_000_000 : limit) && model.subtitleIndex == track)
+    }
+    await model.stop()
+}
+
+/// A text track picked in mpv is loaded as its own file; one that is nowhere is unticked and says so, with no new
+/// stream.
 @MainActor @Test func aTextSubtitleIsLoadedAsAFileInMPV() async throws {
     let prefs = try prefs()
     prefs.engineSetting = .mpv

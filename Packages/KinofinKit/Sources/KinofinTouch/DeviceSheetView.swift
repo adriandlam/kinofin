@@ -10,6 +10,8 @@ struct DeviceSheetView: View {
     var moving: Bool = false
     var movingTo: RemoteModel.Destination? = nil
     @State private var selectionFeedback = 0
+    @Environment(RemoteModel.self) private var remote: RemoteModel?
+    @Environment(\.inFront) private var inFront
 
     var body: some View {
         NavigationStack {
@@ -51,6 +53,8 @@ struct DeviceSheetView: View {
         .fittedSheet()
         .preferredColorScheme(.dark)
         .touchHaptic(.selection, trigger: selectionFeedback)
+        // Not from behind another app, where a TV channel in Picture in Picture keeps the remote connected.
+        .task(id: inFront) { if inFront { await remote?.followDevices() } }
     }
 
     private func device(_ row: DeviceSheetRow) -> some View {
