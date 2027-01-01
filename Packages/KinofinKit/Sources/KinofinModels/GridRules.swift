@@ -256,7 +256,9 @@ public enum GridRules {
     /// In the order of `precedes`; titles it can't tell apart stay as they were.
     public static func sorted(_ items: [MergedItem], by field: SortField, ascending: Bool) -> [MergedItem] {
         switch field {
-        case .dateAdded: sorted(items, ascending: ascending, by: \.dateCreated)
+        // By its newest copy, or oldest first by its oldest, which is where `interleave` has it: a film one server has
+        // had for a year came to another today.
+        case .dateAdded: sorted(items, ascending: ascending, keys: items.map(ascending ? \.oldestAdded : \.newestAdded))
         case .title: sorted(items, ascending: ascending) { sortName($0) }
         case .year: sorted(items, ascending: ascending, by: \.productionYear)
         case .rating: sorted(items, ascending: ascending, by: \.communityRating)
@@ -268,8 +270,10 @@ public enum GridRules {
     package static func sorted<Key: Comparable>(_ items: [MergedItem], ascending: Bool, by key: (BaseItem) -> Key?)
         -> [MergedItem]
     {
-        let keys = items.map { key($0.representative) }
-        return items.indices.sorted { a, b in
+        sorted(items, ascending: ascending, keys: items.map { key($0.representative) })
+    }
+    private static func sorted<Key: Comparable>(_ items: [MergedItem], ascending: Bool, keys: [Key?]) -> [MergedItem] {
+        items.indices.sorted { a, b in
             switch (keys[a], keys[b]) {
             case (let x?, let y?) where x < y: ascending
             case (let x?, let y?) where x > y: !ascending

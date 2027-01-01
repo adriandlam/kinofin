@@ -27,6 +27,8 @@ import Observation
     /// Those of them whose first check since they came into use isn't back: nothing says yet that they are away.
     public private(set) var pending: Set<String> = [] { didSet { if pending != oldValue { pendingSince = .now } } }
     @ObservationIgnored private var pendingSince = ContinuousClock.now
+    /// Those of them that have answered at one of their addresses: there, while it is settled which one to use.
+    @ObservationIgnored private var answering: Set<String> = []
     /// What stood in the way of each server in use when none of its addresses answered, where the person gave it
     /// headers or trusted its certificate: only they can say what to do about it, so its row in Settings offers that.
     public private(set) var trouble: [String: (url: URL, what: ServerTrouble)] = [:]
@@ -116,7 +118,8 @@ import Observation
 
     /// `start`, for a title: over once one of its `servers` has said who it is and the rest have had
     /// `PageBuilder.patience` since a server last did, not since the tap. One that is asleep held up every title opened
-    /// or played in the first seconds of a launch, those it doesn't have too.
+    /// or played in the first seconds of a launch, those it doesn't have too. One that has answered is waited for:
+    /// which of its addresses to use can take that patience alone (`ServerAddressSelection`).
     /// `preferred`: it is to play from there, so only that one is waited for, if it is among them.
     public func start(for servers: some Sequence<String>, preferring preferred: String? = nil) async {
         await load()
@@ -125,7 +128,8 @@ import Observation
         guard !pending.isDisjoint(with: own) else { return }
         Task { await start() }
         while !pending.isDisjoint(with: own), !Task.isCancelled,
-            own.isSubset(of: unverified) || .now - pendingSince < PageBuilder.patience * Waits.pace
+            own.isSubset(of: unverified) || !answering.isDisjoint(with: own)
+                || .now - pendingSince < PageBuilder.patience * Waits.pace
         { await sleep(.milliseconds(20)) }
     }
 
@@ -416,10 +420,13 @@ import Observation
         var tried: [URL: String] = [:]
         func ask() async -> URL? {
             for url in account.addresses { tried[url] = ServerAccess.onTrial(at: url) }
-            return await ServerAddressSelection.firstAnswering(account) { [transport] in
-                await ServerHealth.serverID(ServerHealth.request($0), transport: transport)
+            return await ServerAddressSelection.firstAnswering(account) { [self, transport] in
+                let id = await ServerHealth.serverID(ServerHealth.request($0), transport: transport)
+                if id == server { await MainActor.run { _ = answering.insert(server) } }
+                return id
             }
         }
+        defer { answering.remove(server) }
         var url = await ask()
         // It answered last time: one lost question doesn't make it away. The Wi-Fi or VPN of a phone coming back to the app
         // is often still waking, and Play stayed grey until the next check, 30 seconds later. Asked here, before its

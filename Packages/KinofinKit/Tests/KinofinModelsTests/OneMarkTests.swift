@@ -60,6 +60,10 @@ import Testing
     private func unwatchedFilm(in home: HomeModel) throws -> MergedItem {
         try #require(home.snapshot?.recentMovies.first { !$0.isPlayed })
     }
+    /// How often each server was asked for the newest of a library.
+    private func newest(_ servers: [Jellyfin]) -> [Int] {
+        servers.map { server in server.asked.value.count { $0 == "Latest" } }
+    }
     private func film(_ film: MergedItem, in home: HomeModel) -> MergedItem? {
         home.snapshot?.recentMovies.first { $0.id == film.id }
     }
@@ -99,6 +103,112 @@ import Testing
         #expect(home.snapshot?.continueWatching.first?.representative.id == old.id)
         #expect(try await home.snapshot == whole(like: home, servers))
         #expect(others.allSatisfy { $0.asked.value.isEmpty })
+    }
+
+    /// A server says that titles were added, and not where: all of Home that it gives, and nothing of the others, each
+    /// in its place. What was heard while nobody saw Home is asked for at the next return, however lately Home was
+    /// asked.
+    @Test func newTitlesAskTheirServerAlone() async throws {
+        let servers = [Jellyfin("s1", [9, 5], seed: 1), Jellyfin("s2", [9, 5], seed: 2)]
+        let home = await home(servers)
+        // Nobody says a word of this one: it stands for what was added.
+        servers[1].leave(servers[1].titles[3].id)
+        servers[1].mark(servers[1].titles[4].id, !servers[1].isWatched(servers[1].titles[4].id))
+        await home.titlesChanged(["s2": .all])
+        #expect(newest(servers) == [0, 4] && servers[0].asked.value.isEmpty)
+        #expect(try await home.snapshot == whole(like: home, servers))
+
+        await home.refresh(unlessFresh: true)
+        #expect(newest(servers) == [0, 4])
+        home.note(["s2": .all])
+        for _ in 0..<2 {
+            await home.refresh(unlessFresh: true)
+            #expect(newest(servers) == [4, 8])
+        }
+    }
+
+    /// A library hidden in Settings isn't asked for its newest: a film that had just come there stood on Home for a
+    /// moment. Once it shows again, its server is asked, and no other.
+    @Test func aHiddenLibraryIsNotAskedForItsNewest() async throws {
+        let servers = [Jellyfin("s1", [9, 5], seed: 1), Jellyfin("s2", [9, 5], seed: 2)]
+        let home = await home(servers)
+        let all = try #require(home.snapshot)
+        let hidden = Locked<Set<LibraryID>>([LibraryID(server: "s2", item: "l0")])
+        home.hidden = { hidden.value }
+        await home.refresh()
+        #expect(newest(servers) == [4, 2])
+        #expect(home.snapshot?.recentMovies.flatMap(\.copies).contains { $0.serverID == "s2" } == false)
+        #expect(home.snapshot?.recentShows == all.recentShows)
+
+        for server in servers { server.asked.value = [] }
+        await home.askForShown()
+        #expect(servers.allSatisfy { $0.asked.value.isEmpty })
+        hidden.value = []
+        await home.askForShown()
+        #expect(servers[0].asked.value.isEmpty && home.snapshot?.recentMovies == all.recentMovies)
+        servers[1].asked.value = []
+        await home.askForShown()
+        #expect(servers[1].asked.value.isEmpty)
+    }
+
+    /// The same while its server is away: the others were asked for all of Home, over and over, until it was back.
+    @Test func aLibraryShownAgainWaitsForItsServer() async throws {
+        let servers = [Jellyfin("s1", [9, 5], seed: 1), Jellyfin("s2", [9, 5], seed: 2)]
+        let home = await home(servers)
+        func copies() -> Int? { home.snapshot?.recentMovies.flatMap(\.copies).count }
+        let all = copies()
+        let hidden = Locked<Set<LibraryID>>([LibraryID(server: "s2", item: "l0")])
+        home.hidden = { hidden.value }
+        await home.refresh()
+        #expect(copies() == 9)
+        servers[1].fault.value = 403
+        await home.refresh()
+        #expect(home.failingIDs == ["s2"])
+
+        for server in servers { server.asked.value = [] }
+        hidden.value = []
+        await home.askForShown()
+        #expect(servers.allSatisfy { $0.asked.value.isEmpty })
+        servers[1].fault.value = nil
+        await home.refresh(unlessFresh: false, only: "s2")
+        #expect(servers[0].asked.value.isEmpty && copies() == 18 && all == 18)
+    }
+
+    /// One whose newest had no answer as it was shown again stayed away until a pull, or a return a minute later. It is
+    /// asked for once more at the next return, however soon.
+    @Test func aLibraryShownAgainIsAskedForOnceMore() async throws {
+        let server = Jellyfin("s1", [9, 5])
+        let home = await home([server])
+        func films() -> Int? { home.snapshot?.recentMovies.count }
+        let hidden = Locked<Set<LibraryID>>([LibraryID(server: "s1", item: "l0")])
+        home.hidden = { hidden.value }
+        await home.refresh()
+        #expect(films() == 0)
+        server.refused.value = "l0"
+        hidden.value = []
+        await home.askForShown()
+        #expect(films() == 0)
+
+        server.refused.value = nil
+        server.asked.value = []
+        for _ in 0..<2 { await home.refresh(unlessFresh: true) }
+        #expect(films() == 9 && newest([server]) == [4])
+    }
+
+    /// What a server said behind another app, while all of Home was being asked for already: the return waited for that
+    /// answer, which lacks it, and left it at that.
+    @Test func aReturnDuringARefreshAsksForWhatItLacks() async throws {
+        let servers = [Jellyfin("s1", [9, 5], seed: 1), Jellyfin("s2", [9, 5], seed: 2)]
+        let home = await home(servers)
+        servers[1].gate.hold { _ in true }
+        let whole = Task { await home.refresh() }
+        await servers[1].gate.untilHeld()
+        home.note(["s2": .all])
+        let back = Task.immediate { await home.refresh(unlessFresh: true) }
+        servers[1].gate.open()
+        await whole.value
+        await back.value
+        #expect(newest(servers) == [4, 8])
     }
 
     /// Both servers that have it, and not the third.
@@ -466,6 +576,8 @@ private final class Jellyfin: Sendable {
     let asked = Locked<[String]>([])
     /// What it answers Home's questions with instead: a status, or 0 for no answer.
     let fault = Locked<Int?>(nil)
+    /// The library whose newest it has no answer for.
+    let refused = Locked<String?>(nil)
     let gate: GatedTransport
 
     /// `counts`: how many films or shows each library has. Two servers have the same ones as far as both go.
@@ -570,6 +682,7 @@ private final class Jellyfin: Sendable {
                 return held[show]!.first { $0.number > last }.map { (turn, $0.id) }
             }
             return page(next.sorted { $0.turn > $1.turn }.prefix(20).map { json($0.id, now) })
+        case "Latest" where query["parentId"] == refused.value: return (500, Data())
         case "Latest":
             let theirs = titles.filter { title in
                 "l\(title.library)" == query["parentId"]

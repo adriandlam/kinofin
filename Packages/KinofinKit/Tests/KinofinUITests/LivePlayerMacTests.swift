@@ -697,7 +697,9 @@ import Testing
         let film = PlayerModel(
             copy: copy, client: client, start: .exact(0), prefs: try prefs(.mpv), sleep: tv.clock.sleep,
             makePlayer: { _ in AVPlayer() }, mpv: { _ in FakeEngine(answers: true) })
-        let stopping = Task { await tv.model.stop() }
+        // As the app does (`LibraryModel.stop`, `activePlayer`).
+        let stopping = Task.immediate { await tv.model.stop() }
+        film.follow(tv.model)
         await film.start()
         await stopping.value
         #expect(Fixture.reports(tv.server.requests).suffix(2) == ["Stopped", ""])

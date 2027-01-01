@@ -394,10 +394,9 @@ private func pattern(_ count: Int) -> Data { Data((0..<count).map { UInt8(trunca
         #expect(model.visible.isEmpty && model.finished.isEmpty)
     }
 
-    /// The keys a show's choices are kept under in UserDefaults, as the iPhone writes them: the person first, then
-    /// the server and the show ("user/server/show"), an episode after that. DIFFERS from the Mac, which writes
-    /// "server/show" with no person (`keepChoicesAreKeyedByServerAndShow` in KinofinUITests/RuleTests.swift).
-    @Test func keepChoicesAreKeyedByPersonServerAndShow() async throws {
+    /// The key of a kept show's deleted episode in UserDefaults: "user/server/show/episode", as on the Mac
+    /// (`aDeletedEpisodeIsKeyedByPersonServerAndShow` in KinofinUITests/RuleTests.swift).
+    @Test func aDeletedEpisodeIsKeyedByPersonServerAndShow() async throws {
         let root = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let defaults = try #require(testDefaults(suiteName: "download-keys-\(UUID().uuidString)"))
@@ -406,8 +405,7 @@ private func pattern(_ count: Int) -> Data { Data((0..<count).map { UInt8(trunca
             store: DownloadStore(root: root, freeSpace: { 1_000_000_000_000 }), defaults: defaults, configuration: .ephemeral)
         model.servers = [server(user: "u1")]
         let show = BaseItem(id: "show", name: "Harbour Lights", serverID: "s1", type: "Series")
-        await model.setKeep(5, show: show, serverID: "s1")
-        #expect(prefs.keepShowCounts == ["u1/s1/show": 5])
+        await model.toggleKeep(true, show: show, serverID: "s1")
         #expect(model.store.rules().map(\.ownerUserID) == ["u1"] && model.store.rules().map(\.id) == ["s1/show"])
 
         // A kept episode the person removes is declined under the show's key.

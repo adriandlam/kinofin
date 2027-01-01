@@ -61,7 +61,8 @@ public enum RequestsRules {
         case .searching: "Searching"
         case .declined: "Declined"
         case .requested: "Requested"
-        case .downloading where title.download?.finishes.map({ $0 > now }) == true, .comingSoon(.some), .needsApproval:
+        case .downloading where title.download?.paused == true || left(title, now: now) != nil, .comingSoon(.some),
+            .needsApproval:
             line(title, now: now)
         default: title.year.map(String.init) ?? ""
         }
@@ -84,9 +85,15 @@ public enum RequestsRules {
         return words.compactMap { $0 }.joined(separator: " ")
     }
 
-    /// "7 hr 12 min", until a download is there; nil where Seerr doesn't say, or that time is over.
+    /// "Paused" while nothing of it moves, as on a server whose disk is full: "Downloading" stood there for days.
+    static func downloadWord(_ title: SeerrTitle) -> String {
+        title.download?.paused == true ? "Paused" : "Downloading"
+    }
+
+    /// "7 hr 12 min", until a download is there; nil where Seerr doesn't say, that time is over, or it is paused.
     static func left(_ title: SeerrTitle, now: Date) -> String? {
-        guard let finishes = title.download?.finishes, finishes > now else { return nil }
+        guard let download = title.download, download.paused != true, let finishes = download.finishes, finishes > now
+        else { return nil }
         return span(finishes.timeIntervalSince(now))
     }
 
@@ -94,7 +101,7 @@ public enum RequestsRules {
     /// "In Theaters 18 Dec", "Searching".
     public static func line(_ title: SeerrTitle, now: Date = .now) -> String {
         switch title.status {
-        case .downloading: return left(title, now: now).map { "Ready in \($0)" } ?? "Downloading"
+        case .downloading: return left(title, now: now).map { "Ready in \($0)" } ?? downloadWord(title)
         case .comingSoon(let date):
             guard let date else { return "Coming Soon" }
             let day = releaseDay(date, month: .abbreviated)

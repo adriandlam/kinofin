@@ -459,6 +459,40 @@ private actor HomeFetchCount {
         #expect(slow.presentation(targets: []).isEmpty)
     }
 
+    /// A server whose newest take it longer than its scan's next word: each word had it asked anew, and what it was at
+    /// work on was never shown. That comes first now, and what was said meanwhile is asked for after it.
+    @Test func aServerStillAtWorkIsNotAskedAnew() async throws {
+        let folder = try scratchFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let asked = Locked(0)
+        let (shelf, next) = (HomeFetchGate(), HomeFetchGate())
+        let home = HomeModel(
+            cache: HomeCache(file: folder.appending(path: "home.json")),
+            fetch: { _ in
+                asked.value += 1
+                guard asked.value == 1 else { return await next.fetch() }
+                var answer = homeAnswer("Before")
+                answer.rest = { await shelf.fetch()[0] }
+                return [answer]
+            })
+        func titles() -> [String]? { home.snapshot?.recentMovies.map(\.title) }
+        await home.replaceServers([homeServer()])
+        home.health.setForeground(true)
+        await home.refresh()
+        await shelf.waitForStart()
+        for _ in 0..<2 { Task.immediate { await home.titlesChanged(["s1": .all]) } }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(asked.value == 1 && titles() == ["Before"])
+
+        await shelf.finish([homeAnswer("Late")])
+        await waitUntil { asked.value == 2 }
+        try #require(asked.value == 2)
+        await next.waitForStart()
+        #expect(titles() == ["Late"])
+        await next.finish([homeAnswer("Newest")])
+        await waitUntil { titles() == ["Newest"] }
+    }
+
     @Test func theCacheShowsUntilTheServersAnswer() async throws {
         let folder = try scratchFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -552,6 +586,29 @@ private actor HomeFetchCount {
             $0.contains("if now { Task { await home.health.check(); await load() } }")
         }
         #expect(grid.count == 1)
+    }
+
+    /// With one of two servers off, each of several questions in a row had the other one send all of its Home: iOS asks
+    /// four times at once for the titles Siri may name. A return a moment later still asks.
+    @Test func aServerAwayDoesNotHaveTheOthersAskedOverAndOver() async throws {
+        let folder = try scratchFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let clock = HomeClock()
+        let asked = Locked(0)
+        let model = HomeModel(
+            cache: HomeCache(file: folder.appending(path: "home.json")), now: clock.now,
+            fetch: { servers in
+                guard servers[0].id == "s1" else { return [.init(serverID: "s2", outcome: .unreachable)] }
+                asked.value += 1
+                return [homeAnswer("New")]
+            })
+        await model.replaceServers([homeServer(), homeServer("s2")])
+        await model.refresh()
+        for _ in 0..<4 { await model.refresh(unlessFresh: true) }
+        #expect(asked.value == 1 && model.failingIDs == ["s2"])
+        clock.advance(5)
+        await model.refresh(unlessFresh: true)
+        #expect(asked.value == 2)
     }
 
     /// Control Center over the app closed every connection and asked for all of Home again.

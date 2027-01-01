@@ -334,6 +334,11 @@ struct HiddenMembers: Codable, Equatable, Sendable {
     /// Each person's: another account on the same server can see other titles.
     @ObservationIgnored private var members: [String: [LibraryID: HiddenMembers]]
     @ObservationIgnored private var listings: [LibraryID: Task<Void, Never>] = [:]
+    /// Of those, the ones that still wait for the one before them: whoever asks meanwhile shares it. A slow server had
+    /// one more in line with each film that came to another.
+    @ObservationIgnored private var waiting: [LibraryID: Task<Void, Never>] = [:]
+    /// As last handed over: by a listing's turn its server may have another address or sign-in.
+    @ObservationIgnored private var servers: [SignedInServer] = []
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let sync: SettingsSync?
     @ObservationIgnored private let cache: HomeCache
@@ -400,6 +405,7 @@ struct HiddenMembers: Codable, Equatable, Sendable {
         load(person)
         // Signed out of the last server, which took the saved lists with it.
         if person == nil { members = [:] }
+        waiting = [:]
         libraries = person.flatMap { defaults.data(forKey: Self.catalogKey($0)) }
             .flatMap { try? JSONDecoder().decode([BrowseLibrary].self, from: $0) } ?? []
         visibleGenres = nil
@@ -491,15 +497,23 @@ struct HiddenMembers: Codable, Equatable, Sendable {
     public func loadVisibility(servers: [SignedInServer], skipping down: Set<String>) async {
         let hidden = values.hiddenLibraries
         guard let person, !hidden.isEmpty else { return }
+        self.servers = servers
         let listings = hidden.compactMap { library -> Task<Void, Never>? in
-            guard !down.contains(library.server), let client = servers.first(where: { $0.id == library.server })?.client else { return nil }
+            guard !down.contains(library.server), servers.contains(where: { $0.id == library.server })
+            else { return nil }
+            if let waiting = waiting[library] { return waiting }
             // Not the caller's task: each refreshed Home calls that off, and a large library was never read to its end.
             // Each waits for the one before it, which leaves it little to read.
             let listing = Task { [before = self.listings[library]] in
                 await before?.value
+                waiting[library] = nil
+                guard values.hiddenLibraries.contains(library),
+                    let client = self.servers.first(where: { $0.id == library.server })?.client
+                else { return }
                 await list(library, client: client, for: person)
             }
             self.listings[library] = listing
+            waiting[library] = listing
             return listing
         }
         // Every new Home comes by here. The genres, a question for each library that shows, are asked for again after
@@ -546,6 +560,9 @@ struct HiddenMembers: Codable, Equatable, Sendable {
             let ids = Set(page.items.map { $0.seriesID ?? $0.id })
             found.formUnion(ids)
             query.startIndex += page.sent
+            // The server goes through the whole library for every page (`GridRules.pages`), and none of its titles show
+            // until the list is whole: 2,041 entries 200 ms away took 3.6 s at 500 a page, and now 1.6.
+            if !recent { query.limit = 2_000 }
             if page.items.isEmpty || query.startIndex >= page.totalRecordCount {
                 return keep(HiddenMembers(ids: found, listedAt: .now), of: library, for: person)
             }

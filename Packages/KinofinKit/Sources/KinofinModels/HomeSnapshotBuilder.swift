@@ -15,6 +15,9 @@ public struct HomeSnapshotBuilder: Sendable {
         /// Told what is under way and what is next as soon as both are in. The newest of each library take longer, with
         /// many libraries or a slow line many times as long.
         fileprivate var first: (@Sendable (Result) async -> Void)?
+        /// Its libraries that are hidden in Settings. Their newest aren't asked for: what had just come there stood on
+        /// Home until the list of what to hide was read again.
+        fileprivate var hidden: Set<String> = []
         public init(id: String, client: JellyfinClient) { self.id = id; self.client = client }
     }
     /// What was marked, made a favourite or watched on one server: films, and shows for their episodes. `folders`: what the
@@ -22,14 +25,22 @@ public struct HomeSnapshotBuilder: Sendable {
     public struct Changed: Sendable {
         var titles: Set<String>
         var folders: Set<String>
-        var isEmpty: Bool { titles.isEmpty && folders.isEmpty }
+        /// Titles were added or taken out, and no server says in which library: all of Home that it gives.
+        private(set) var isAll = false
+        public static let all = {
+            var all = Changed()
+            all.isAll = true
+            return all
+        }()
+        var isEmpty: Bool { titles.isEmpty && folders.isEmpty && !isAll }
         public init(titles: Set<String> = [], folders: Set<String> = []) {
             self.titles = titles
             self.folders = folders
         }
 
         static func + (one: Changed, other: Changed) -> Changed {
-            Changed(titles: one.titles.union(other.titles), folders: one.folders.union(other.folders))
+            if one.isAll || other.isAll { return .all }
+            return Changed(titles: one.titles.union(other.titles), folders: one.folders.union(other.folders))
         }
         /// What marking these copies changes, by server. Nothing for a collection or a folder: which titles it has isn't
         /// known here.
@@ -80,12 +91,14 @@ public struct HomeSnapshotBuilder: Sendable {
 
     /// `changed`: what to ask it about. nil, or with no whole answer of its own to go by, it is asked for all of Home.
     func asking(
-        _ server: SignedInServer, about changed: Changed?, first: (@Sendable (Result) async -> Void)? = nil
+        _ server: SignedInServer, about changed: Changed?, hidden: Set<LibraryID> = [],
+        first: (@Sendable (Result) async -> Void)? = nil
     ) -> Server {
         var ask = Server(id: server.id, client: server.client)
+        ask.hidden = Set(hidden.filter { $0.server == server.id }.map(\.item))
         // Not with nothing of its newest held: somebody chosen again has their own Home up, which would lose them.
         if lastParts[server.id]?.views.isEmpty != true { ask.first = first }
-        if let changed, let held = lastParts[server.id], !held.missingViews, !held.views.isEmpty {
+        if let changed, !changed.isAll, let held = lastParts[server.id], !held.missingViews, !held.views.isEmpty {
             (ask.changed, ask.held) = (changed, held)
         }
         return ask
@@ -95,6 +108,12 @@ public struct HomeSnapshotBuilder: Sendable {
     func isNews(_ rows: Result) -> Bool {
         guard case .home(let part) = rows.outcome, let held = lastParts[rows.serverID] else { return true }
         return part.resume != held.resume || part.nextUp != held.nextUp
+    }
+
+    /// Whether this library was asked for its newest and didn't give them.
+    func lacks(_ library: LibraryID) -> Bool {
+        let missing = lastParts[library.server]?.unanswered ?? []
+        return missing.contains { $0 == library.item || $0.hasPrefix("\(library.item)/") }
     }
 
     /// A different person's cached titles must never be carried into this person's Home.
@@ -213,6 +232,7 @@ public struct HomeSnapshotBuilder: Sendable {
         let views =
             if let held { Shelf(items: held.views, isHeld: true) } else { await shelf { try await client.views() } }
         let libraries = views.items.flatMap { view -> [(key: String, id: String, movies: Bool, type: ItemKind?)] in
+            if ask.hidden.contains(view.id) { return [] }
             if view.collectionType == .movies || view.collectionType == .tvShows {
                 return [(view.id, view.id, view.collectionType == .movies, nil)]
             }
@@ -344,7 +364,7 @@ public struct HomeSnapshotBuilder: Sendable {
     }
 
     private static func newest(_ items: [MergedItem]) -> [MergedItem] {
-        items.sorted { ($0.newestAdded ?? .distantPast) > ($1.newestAdded ?? .distantPast) }
+        GridRules.sorted(items, by: .dateAdded, ascending: false)
     }
 
     private static func snapshot(_ parts: [(String, ServerHome)], savedAt: Date?) -> HomeSnapshot {
@@ -423,5 +443,6 @@ public struct HomeSnapshotBuilder: Sendable {
 extension MergedItem {
     /// When the newest copy arrived.
     public var newestAdded: Date? { copies.compactMap(\.item.dateCreated).max() }
+    public var oldestAdded: Date? { copies.compactMap(\.item.dateCreated).min() }
     public var lastPlayed: Date? { copies.compactMap(\.item.userData?.lastPlayedDate).max() }
 }

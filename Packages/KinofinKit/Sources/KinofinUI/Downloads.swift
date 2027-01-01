@@ -358,14 +358,10 @@ extension LibraryModel {
         if let old = rule(for: show) {
             // Not by its ID, which somebody else's rule for the show has too.
             rules.removeAll { $0 == old }
-            if serverID == nil { clearKeepChoices(for: old.id) }
-            else if old.serverID != serverID { remembers?.keepShowCounts[old.id] = nil }
+            if serverID == nil { forgetDeclined(for: old.id) }
         }
         if let serverID, let copy = show.copies.first(where: { $0.serverID == serverID }) {
-            let prefs = remembers ?? .shared
-            let id = Download.id(serverID: serverID, itemID: copy.item.id)
-            let count = DownloadRules.keepCount(for: id, shows: prefs.keepShowCounts, fallback: DownloadRules.nextCount(prefs.keepDownloads))
-            var rule = DownloadRule(serverID: serverID, show: copy.item, count: count)
+            var rule = DownloadRule(serverID: serverID, show: copy.item, count: nextCount)
             rule.ownerUserID = client(for: serverID)?.userID
             rules.append(rule)
         }
@@ -373,8 +369,11 @@ extension LibraryModel {
         if let rule = rule(for: show) { await evaluateRules([rule], announce: true) }
     }
 
+    private var nextCount: Int { DownloadRules.nextCount((remembers ?? .shared).keepDownloads) }
+
+    /// Settings' count changed, which is every show's.
     func setKeepCount(_ count: Int) async {
-        rules = DownloadRules.counts(rules, shows: (remembers ?? .shared).keepShowCounts, default: count)
+        rules = DownloadRules.counts(rules, setting: count)
         downloadStore.saveRules(rules)
         await evaluateRules()
     }
@@ -387,9 +386,8 @@ extension LibraryModel {
         for rule in only ?? rules {
             // Before the ask and after it: what gets there meanwhile is in neither the answer nor what still waits.
             let (before, ended) = (waiting, watchedHere.count)
-            let count = DownloadRules.keepCount(for: rule.id, shows: (remembers ?? .shared).keepShowCounts, fallback: rule.count)
             // After Switch User, the episodes the next person had watched were removed.
-            guard count > 0, owns(rule), let client = client(for: rule.serverID),
+            guard rule.count > 0, owns(rule), let client = client(for: rule.serverID),
                 let episodes = try? await client.episodes(seriesID: rule.show.id, files: true),
                 rules.contains(rule), self.client(for: rule.serverID)?.userID == client.userID
             else { continue }
@@ -417,7 +415,8 @@ extension LibraryModel {
                     episode: d.manifest.seriesID == rule.show.id ? item(of: d) : nil
                 )
             }
-            let plan = DownloadRules.keepPlan(rule, count: count, episodes: episodes, held: held,
+            let plan = DownloadRules.keepPlan(
+                rule, count: nextCount, episodes: episodes, held: held,
                 blocked: blocked, watchedPending: unheard, removeWatched: removesWatched)
             downloadEpisodes(
                 DownloadRules.stamped(plan.add, seriesID: rule.show.id), serverID: rule.serverID, ruleID: rule.id,
@@ -572,14 +571,13 @@ extension LibraryModel {
         for download in shownDownloads { removeDownload(download.id, rememberDeclined: false) }
         let ended = rules.filter(owns)
         rules.removeAll(where: owns)
-        for rule in ended { clearKeepChoices(for: rule.id) }
+        for rule in ended { forgetDeclined(for: rule.id) }
         downloadStore.saveRules(rules)
     }
 
-    private func clearKeepChoices(for ruleID: String) {
+    private func forgetDeclined(for ruleID: String) {
         // Somebody else who keeps the show would have the episodes back that were deleted from it.
         guard let remembers, !rules.contains(where: { $0.id == ruleID }) else { return }
-        remembers.keepShowCounts[ruleID] = nil
         remembers.declinedKeepEpisodes = remembers.declinedKeepEpisodes.filter { !"/\($0)".contains("/\(ruleID)/") }
     }
 }

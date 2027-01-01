@@ -128,7 +128,8 @@ public enum ExploreRules {
         let (genres, decades, because) = (genres, decades, becauseYouWatched)
         guard !visibility.hidden.isEmpty else { return Shown(genres: genres, decades: decades, because: because) }
         if let cut, cut.visibility == visibility, cut.names == names { return cut.shown }
-        let movies = visibility.items(newest)
+        // Newest first by the copies that show: one that had just come to a hidden library put its film in front.
+        let movies = GridRules.sorted(visibility.items(newest), by: .dateAdded, ascending: false)
         let titles = Set(movies.map(\.title))
         let shown = Shown(
             genres: genres == nil ? nil : names.map { ExploreRules.tiles($0, titles: movies + visibility.items(genreShows)) },

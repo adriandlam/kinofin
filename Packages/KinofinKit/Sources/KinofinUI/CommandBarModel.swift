@@ -693,9 +693,8 @@ struct CommandSection: Identifiable {
     private var downloadActions: [CommandAction] {
         let library = library
         var rows = downloadCommands
-        if let first = library.keptShows.first {
-            let title = library.keptShows.allSatisfy { $0.count == first.count }
-                ? DownloadRules.stopKeepingTitle(first.count) : "Stop Keeping Episodes"
+        if !library.keptShows.isEmpty {
+            let title = DownloadRules.stopKeepingTitle
             rows.append(CommandAction(id: "stop-keeping", title: title, symbol: "minus.circle", keywords: ["downloads", "rule"], list: CommandList(title: title) {
                 library.keptShows.map { rule in
                     CommandAction(id: rule.id, title: rule.show.name, symbol: "") {

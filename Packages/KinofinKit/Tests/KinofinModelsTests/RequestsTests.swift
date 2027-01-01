@@ -179,6 +179,15 @@ private func server(_ name: String, profiles: [String] = ["HD-1080p"]) -> SeerrQ
         // Overdue: the word alone.
         let late = downloading(until: -60)
         #expect(late?.headline == "Downloading" && late?.detail == nil && late?.bar == 0.72)
+        // Paused, whatever time Seerr still has for it: the word alone, and how much of it is there over its menu.
+        let paused = RequestPagePresentation(
+            title: upcoming.with(
+                status: .downloading,
+                download: SeerrDownload(
+                    finishes: now.addingTimeInterval(720), fraction: 0.3, size: 7_800_000_000, paused: true)),
+            choices: [], options: nil, canRequest: false, now: now)
+        #expect(paused.status?.headline == "Paused" && paused.status?.detail == nil && paused.status?.bar == 0.3)
+        #expect(paused.amount == "2.3 of 7.8 GB" && page.amount == nil)
         // The approval wait has the Requests tile's name.
         let waiting = RequestPagePresentation(title: upcoming.with(status: .needsApproval), choices: [], options: nil, canRequest: false, now: now)
         #expect(waiting.status?.headline == "Requested" && waiting.status?.detail == "Needs Approval")
@@ -998,6 +1007,12 @@ private func title(_ id: Int, _ name: String, _ status: SeerrStatus, type: Seerr
     let down = title(3, "Down", .downloading, download: SeerrDownload(finishes: wordingDate.addingTimeInterval(20 * 60), fraction: 0.5))
     #expect(RequestsRules.tileLine(down, now: wordingDate) == "Ready in 20 min")
     #expect(RequestsRules.tileLine(title(3, "Down", .downloading, download: SeerrDownload(finishes: nil, fraction: 1)), now: wordingDate) == "2026")
+    let paused = title(
+        3, "Down", .downloading,
+        download: SeerrDownload(finishes: wordingDate.addingTimeInterval(20 * 60), fraction: 0.5, paused: true))
+    #expect(RequestsRules.tileLine(paused, now: wordingDate) == "Paused")
+    #expect(SeerrPoster(paused, now: wordingDate).line == "Paused")
+    #expect(SeerrPoster(paused, now: wordingDate).accessibilityLabel == "Down, 2026, Paused")
     #expect(RequestsRules.tileLine(title(1, "Soon", .comingSoon(soon)), now: wordingDate) == "In Theaters 18 Dec")
     #expect(RequestsRules.tileLine(title(1, "Soon", .comingSoon(nil)), now: wordingDate) == "2026")
     #expect(RequestsRules.tileLine(title(6, "Ask", .needsApproval), now: wordingDate) == "Needs Approval")

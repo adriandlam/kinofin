@@ -130,6 +130,7 @@ struct LibraryView: View {
         .task(id: library.session.serversRevision) { await library.sessionChanged() }
         .task(id: [AnyHashable(library.session.serversRevision), AnyHashable(library.browse.values.hiddenLibraries),
             AnyHashable(library.homeModel.failingIDs), AnyHashable(library.homeModel.revision)]) {
+            await library.homeModel.askForShown()
             await library.browse.loadVisibility(servers: library.detailServers, skipping: library.homeModel.failingIDs)
         }
         .task {

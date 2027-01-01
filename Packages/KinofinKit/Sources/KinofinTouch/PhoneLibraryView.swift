@@ -153,7 +153,7 @@ struct PhoneLibraryView: View {
         return VStack(alignment: .leading) {
             ShelfHeader(title: GridKind.recentlyAdded.title, open: openRecent)
             if let rows = values.recent {
-                ShelfRow {
+                ShelfRow(first: rows.first?.id) {
                     ForEach(rows.enumerated(), id: \.element.id) { index, row in
                         Button { openItem(row.item, Self.zoom(row.item)) } label: { poster(row).frame(width: tile.width) }
                             .buttonStyle(TilePress(title: row.item))

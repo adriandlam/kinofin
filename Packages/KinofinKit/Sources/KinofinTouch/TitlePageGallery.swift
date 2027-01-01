@@ -111,7 +111,8 @@ private struct TitleLoadingPage: View {
             action: { if case .season(let season) = $0 { model.season = season } }, playOn: { _ in }, retry: {}, tracksLoading: !values.loaded,
             download: show ? nil : { AnyView(TitleDownloadButton(symbolSize: $0, storage: nil, loading: false, start: { _ in })) },
             seasonDownloads: show ? TitleSeasonDownloadMenu(season: values.season, seasonServers: values.loaded ? [server] : [],
-                keepServers: [server], nextCount: 3, keeping: { _ in 0 }, download: { _ in }, keep: { _, _ in }) : nil,
+                    keepServers: [server], nextCount: 3, keeping: { _ in false }, download: { _ in },
+                    keep: { _, _ in }) : nil,
             menuGroups: TouchItemMenu.groups(for: values.merged, place: .page, facts: .init(
                 hasTrailer: model.extras.contains { $0.representative.type == .trailer },
                 showsFavoriteButton: true, showsDownloadButton: true, mark: values.seasonMark, away: kept)))
@@ -410,7 +411,7 @@ struct TitleGalleryPage: View {
         var lists = [DownloadSeasonServer(id: "bristol", name: "Bristol", picks: Self.seasonPicks)]
         if name == "show-download-seasons-servers" { lists.append(.init(id: "leeds", name: "Leeds", picks: Self.seasonPicks.suffix(2))) }
         return TitleSeasonDownloadMenu(season: values.season, seasonServers: [server], keepServers: [server],
-            nextCount: DownloadRules.nextCount(0), keeping: { _ in keeping ? 3 : 0 }, download: { _ in },
+            nextCount: DownloadRules.nextCount(0), keeping: { _ in keeping }, download: { _ in },
             keep: { _, on in keeping = on }, seasonHeld: done, seasonLists: lists,
             downloadSeasons: { _, _, _ in nil })
     }

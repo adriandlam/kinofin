@@ -141,10 +141,12 @@ struct DownloadsView: View {
                         id: rule.id, item: show, caption: rule.show.name, line: library.serverName(rule.serverID),
                         poster: rule.show.image(.primary, maxWidth: Int(RequestTile.width * 2)))
                     Button { library.open(show) } label: { DownloadPoster(tile: tile) }
-                        .buttonStyle(.plain)
-                        .contextMenu {
-                            Button(DownloadRules.stopKeepingTitle(rule.count)) { Task { await library.keepNext(show, serverID: nil) } }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button(DownloadRules.stopKeepingTitle) {
+                            Task { await library.keepNext(show, serverID: nil) }
                         }
+                    }
                 }
             }
         }
@@ -357,7 +359,7 @@ struct SeasonDownloadMenu: View {
             }
         }
         let rule = library.rule(for: show).flatMap { $0.count > 0 ? $0 : nil }
-        let title = DownloadRules.keepMenuTitle(rule?.count ?? DownloadRules.nextCount(keepCount))
+        let title = DownloadRules.keepMenuTitle(DownloadRules.nextCount(keepCount))
         let from = servers(show.copies.map(\.serverID))
         let keep = { (id: String?) in Task { await library.keepNext(show, serverID: id) } }
         if from.count > 1 {

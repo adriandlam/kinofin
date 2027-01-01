@@ -444,11 +444,8 @@ struct SeerrConnectSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { saving?.cancel(); dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if checking {
-                        LoadingIndicator(small: true)
-                    } else {
-                        Button("Connect", role: .confirm) { save() }.tint(.white).foregroundStyle(.black).disabled(!ready)
-                    }
+                    ConfirmButton(
+                        title: "Connect", enabled: ready, busy: checking, busyTitle: "Connecting", action: save)
                 }
             }
             // Only Connect itself sends an empty password: Return after the address came back as a wrong one.
@@ -619,46 +616,36 @@ struct DownloadsSettingsView: View {
     }
 }
 
-/// Settings › Downloads › Kept Shows: each show that keeps its next episodes, with how many; its menu changes the count,
-/// and a swipe stops keeping it after asking. Its downloads stay either way.
+/// Settings › Downloads › Kept Shows: a switch for each show that keeps its next episodes. What is here of a show stays
+/// when it is switched off.
 struct KeptShowsView: View {
-    @Bindable var model: TouchDownloads
-    @State private var question: DestructiveQuestion?
-    @State private var removed = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let model: TouchDownloads
+    /// From the first switch on: one switched off keeps its row, to be switched on again.
+    @State private var listed: [DownloadRule]?
 
     var body: some View {
-        let rules = model.keptShows
+        let rules = listed ?? model.keptShows
         // The server under each show only when they come from more than one.
         let servers = Set(rules.map(\.serverID)).count > 1
         Form {
             ForEach(rules) { rule in
-                Picker(selection: Binding(get: { rule.count }, set: { count in
-                    Task { await model.setKeep(count, show: rule.show, serverID: rule.serverID) }
-                })) {
-                    // No Off: stopping is the swipe's, which asks first.
-                    ForEach(DownloadRules.keepCounts.filter { $0 > 0 }, id: \.self) { Text(DownloadRules.keepTitle($0)).tag($0) }
-                } label: {
+                Toggle(isOn: keeps(rule, among: rules)) {
                     Text(rule.show.name)
                     if servers { Text(model.servers.first { $0.id == rule.serverID }?.name ?? rule.serverID) }
                 }
-                // Not the destructive role: the system would take the row away before the question is answered.
-                .swipeActions {
-                    Button("Stop Keeping", systemImage: "minus.circle") {
-                        question = DestructiveQuestion(.stopKeeping(rule.show.name, device: DeviceIdiom.current.name)) {
-                            removed += 1
-                            Task { await model.setKeep(0, show: rule.show, serverID: rule.serverID) }
-                        }
-                    }
-                    .tint(.red)
-                }
             }
         }
-        .overlay { if rules.isEmpty { ContentUnavailableView("No Kept Shows", systemImage: "arrow.down.circle") } }
-        .animation(reduceMotion ? nil : TouchMotion.move, value: rules.map(\.id))
         .modifier(SettingsNavigation(title: "Kept Shows"))
-        .asksFirst($question)
-        .touchHaptic(.warning, trigger: removed)
+    }
+
+    private func keeps(_ rule: DownloadRule, among rules: [DownloadRule]) -> Binding<Bool> {
+        Binding {
+            model.keeps(show: rule.show.id, serverID: rule.serverID)
+        } set: { on in
+            listed = rules
+            // Saved before the switch looks again, or it would jump back first.
+            Task.immediate { await model.toggleKeep(on, show: rule.show, serverID: rule.serverID) }
+        }
     }
 }
 

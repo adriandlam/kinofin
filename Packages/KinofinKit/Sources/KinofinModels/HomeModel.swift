@@ -87,6 +87,13 @@ import Observation
     @ObservationIgnored private var asks: [String: Int] = [:]
     /// What changed on each server since it was last asked for Home. Its next question answers for all of it.
     @ObservationIgnored private var unasked: [String: HomeSnapshotBuilder.Changed] = [:]
+    /// The libraries hidden in Settings, and those that were as their server was last asked.
+    @ObservationIgnored public var hidden: @MainActor () -> Set<LibraryID> = { [] }
+    @ObservationIgnored private var leftOut: Set<LibraryID> = []
+    /// The servers still at work on a shelf that Home went on without, and whether one has said since that titles were
+    /// added. That waits for the shelf: asked anew with each word, a server whose newest take it longer than its scan's
+    /// next word never had them shown.
+    @ObservationIgnored private var working: [String: Bool] = [:]
     @ObservationIgnored private var generation = UUID()
 
     /// `titles`: the log a library already keeps beside this cache (the Mac's); nil keeps one there.
@@ -383,6 +390,8 @@ import Observation
         self.servers = servers
         titles.replaceServers(servers)
         asked = nil; loadFailures = []; endedIDs = []; shutIDs = []; unasked = [:]
+        leftOut = []
+        working = [:]
         health.replaceServers(servers)
         if servers.isEmpty { snapshot = nil; homes = [:]; watchlist = []; disk.sync { cache.clear() }; return }
         let accounts = GridRules.accountIDs(servers)
@@ -459,10 +468,15 @@ import Observation
         unlessFresh: Bool, only recoveredID: String?, about changes: [String: HomeSnapshotBuilder.Changed] = [:]
     ) async -> Bool {
         guard !servers.isEmpty else { return false }
-        if unlessFresh, snapshot != nil, failingIDs.isEmpty, let asked, now().timeIntervalSince(asked) < HomeSnapshotBuilder.freshFor { return false }
+        // With a server away it is fresh for a moment only. iOS asks four times in a row for the titles Siri may name,
+        // and each time the other servers sent all of their Home.
+        let freshFor = failingIDs.isEmpty ? HomeSnapshotBuilder.freshFor : 5
+        if unlessFresh, snapshot != nil, unasked.isEmpty, let asked, now().timeIntervalSince(asked) < freshFor {
+            return false
+        }
         let changes = changes.filter { !failingIDs.contains($0.key) }
         let isMark = asked != nil && snapshot != nil && !changes.isEmpty && !changes.values.contains(where: \.isEmpty)
-        if isMark { unasked.merge(changes, uniquingKeysWith: +) }
+        if isMark { note(changes) }
         let isPartial = isMark || recoveredID != nil
         // A server that hasn't said who it is gets no request below. Try Again and a pull ask it that now, not at the next
         // check, and the sign-in it gets for its answer brings a refresh of its own.
@@ -474,7 +488,11 @@ import Observation
             let alreadyRefreshingAll = !refreshingPartially
             await refreshTask.value
             guard self.generation == generation, !Task.isCancelled else { return false }
-            if alreadyRefreshingAll && !isPartial { return false }
+            if alreadyRefreshingAll && !isPartial {
+                // What was noted since that one asked isn't in its answer.
+                let noted = unasked.filter { !failingIDs.contains($0.key) }
+                return noted.isEmpty ? false : await refresh(unlessFresh: false, only: nil, about: noted)
+            }
         }
         // Of several that waited the first asks for all, or a whole refresh has meanwhile.
         if isMark, unasked.isEmpty { return false }
@@ -486,10 +504,14 @@ import Observation
             self.showMeanwhile([rows], inPlace: true)
         }
         let serverIDs = servers.map(\.id)
+        let hidden = hidden()
         let unverified = health.unverified
+        /// Not for a mark, which asks at once.
+        func waits(_ id: String) -> Bool { working[id] != nil && changes[id]?.isAll != false }
+        if isMark { for id in unasked.keys where waits(id) { working[id] = true } }
         var inputs = servers.filter { !unverified.contains($0.id) && (recoveredID == nil || $0.id == recoveredID) }
-            .filter { !isMark || unasked[$0.id] != nil && !failingIDs.contains($0.id) }
-            .map { builder.asking($0, about: isMark ? unasked[$0.id] : nil, first: first) }
+            .filter { !isMark || unasked[$0.id] != nil && !failingIDs.contains($0.id) && !waits($0.id) }
+            .map { builder.asking($0, about: isMark ? unasked[$0.id] : nil, hidden: hidden, first: first) }
         // One known to be away held up what the others had for ten seconds. With every one away all are asked, or Try
         // Again would do nothing.
         let away = isPartial ? [] : health.recheckDown()
@@ -502,7 +524,9 @@ import Observation
         for id in checked {
             asks[id, default: 0] += 1
             unasked[id] = nil
+            working[id] = nil
         }
+        leftOut = leftOut.filter { !checked.contains($0.server) }.union(hidden.filter { checked.contains($0.server) })
         titles.asked(checked)
         let asks = asks
         let fetch = fetch
@@ -577,11 +601,18 @@ import Observation
             // A shelf its server needed longer for joins when it comes, unless that server has been asked again since.
             for result in results {
                 guard let rest = result.rest else { continue }
+                let id = result.serverID
+                self.working[id] = false
                 Task { [weak self] in
                     let late = await rest()
-                    guard let self, self.generation == generation, self.asks[result.serverID] == asks[result.serverID] else { return }
+                    guard let self, self.generation == generation, self.asks[id] == asks[id] else { return }
+                    let hasNews = self.working.removeValue(forKey: id) == true
                     self.showMeanwhile([late], last: true, inPlace: true)
                     if let snapshot = self.snapshot { self.save(snapshot) }
+                    // Behind another app it stays noted: the return asks.
+                    if hasNews, self.health.foreground, let news = self.unasked[id] {
+                        await self.refresh(unlessFresh: false, only: nil, about: [id: news])
+                    }
                 }
             }
         }
@@ -766,5 +797,21 @@ extension HomeModel {
         titlePages.expire()
         await settled()
         await refresh(unlessFresh: false, only: nil, about: changes)
+    }
+
+    /// The same, while nobody sees Home: its next return asks, however lately it was asked.
+    public func note(_ changes: [String: HomeSnapshotBuilder.Changed]) { unasked.merge(changes, uniquingKeysWith: +) }
+
+    /// A library was hidden as Home was asked, and shows now: its server is asked again. One that is away is asked for
+    /// all of it as it is back. Here the others would be, and every answer has Home's view come here again.
+    public func askForShown() async {
+        let back = leftOut.subtracting(hidden()).filter { !failingIDs.contains($0.server) }
+        guard !back.isEmpty else { return }
+        func changes(_ libraries: Set<LibraryID>) -> [String: HomeSnapshotBuilder.Changed] {
+            Dictionary(libraries.map { ($0.server, .all) }, uniquingKeysWith: +)
+        }
+        await titlesChanged(changes(back))
+        // One whose newest didn't come: once more at the next return or pull, however soon.
+        note(changes(back.filter { working[$0.server] == nil && builder.lacks($0) }))
     }
 }

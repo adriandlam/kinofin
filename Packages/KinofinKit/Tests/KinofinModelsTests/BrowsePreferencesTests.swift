@@ -394,6 +394,23 @@ import Testing
         }
     }
 
+    /// A server slow to list its hidden library, while films keep coming to another: each film put one more listing in
+    /// line. One waits, and whoever asks meanwhile shares it.
+    @Test func atMostOneListingWaits() async throws {
+        try await withHiddenLibrary(["one"]) { north, model in
+            let preferences = model()
+            north.gate.hold { $0.url?.path == "/Items" }
+            let first = Task { await preferences.loadVisibility(servers: [north.server], skipping: []) }
+            await north.gate.untilHeld()
+            let others = (0..<5).map { _ in
+                Task.immediate { await preferences.loadVisibility(servers: [north.server], skipping: []) }
+            }
+            north.gate.open()
+            for look in [first] + others { await look.value }
+            #expect(north.pages == 2)
+        }
+    }
+
     /// Listed today, a large library costs one request each time: its newest titles, and more only while there are new
     /// ones. After a day it is read to the end, for what came with an older date.
     @Test func aListedLibraryIsOnlyToppedUp() async throws {
@@ -486,20 +503,31 @@ import Testing
 
     /// Until what a server's hidden libraries hold is known, none of its titles may show: a genre's row read ten pages of
     /// twenty there, and threw them all away.
+    /// Once they are known, the libraries that show are asked and not the whole server: a film that had just come to
+    /// the hidden one, which nobody knew of yet, stood in the row.
     @Test func aServerWhoseHiddenTitlesAreUnknownIsNotAskedForAGenre() async {
         let hidden = LibraryID(server: "north", item: "private")
-        let film = #"{"Id":"f","Name":"Film","Type":"Movie","ServerId":"north"}"#
-        let north = server("north") { _ in
-            (200, Data(#"{"Items":[\#(film)],"TotalRecordCount":1}"#.utf8))
+        let north = server("north") { request in
+            let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let titles = query.contains(URLQueryItem(name: "parentId", value: "films")) ? ["old"] : ["new", "old"]
+            let items = titles.map { #"{"Id":"\#($0)","Name":"\#($0)","Type":"Movie","ServerId":"north"}"# }
+            let page = #"{"Items":[\#(items.joined(separator: ","))],"TotalRecordCount":\#(items.count)}"#
+            return (200, Data(page.utf8))
         }
         let drama = HomePin(.genre("Drama"), title: "Drama")
-        func titles(_ visibility: LibraryVisibility) async -> [MergedItem]? {
+        let libraries = ["films", "private"].map { id in
+            var library = BaseItem(id: id, name: id, serverID: "north", type: "CollectionFolder")
+            library.collectionType = "movies"
+            return ItemCopy(serverID: "north", item: library)
+        }
+        func titles(_ visibility: LibraryVisibility) async -> [String]? {
             await BrowseSources.titles(
-                of: [drama], servers: [north], skipping: [], visibility: visibility
-            ).rows[drama.id]
+                of: [drama], servers: [north], skipping: [], visibility: visibility, libraries: libraries
+            ).rows[drama.id]?.map(\.title)
         }
         #expect(await titles(LibraryVisibility(hidden: [hidden])) == nil)
-        #expect(await titles(LibraryVisibility(hidden: [hidden], members: [hidden: []]))?.count == 1)
+        #expect(await titles(LibraryVisibility(hidden: [hidden], members: [hidden: []])) == ["old"])
+        #expect(await titles(LibraryVisibility())?.sorted() == ["new", "old"])
     }
 
     /// One server that is asleep held every row added to Home up for ten seconds. The other's titles come without it, and

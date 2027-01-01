@@ -102,6 +102,7 @@ public struct DownloadRule: Codable, Hashable, Identifiable, Sendable {
     public var ownerUserID: String?
     /// The show as that server has it: its ID, and its name and poster for the Downloads page.
     public var show: BaseItem
+    /// 0 while Settings' count is Off. How many episodes it keeps is the setting's to say (`DownloadRules.nextCount`).
     public var count: Int
     /// "server/show", also each of its downloads' `ruleID`.
     public var id: String { Download.id(serverID: serverID, itemID: show.id) }

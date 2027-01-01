@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Observation
 
@@ -112,11 +113,16 @@ extension JellyfinClient {
     public func forget(_ server: String, _ client: JellyfinClient) {
         guard let path else { return }
         let key = Key(server: server, address: client.baseURL, path: path)
+        // A test under way read the line in that very spell, and would note it down.
+        _ = callOff(server, client)
         samples[key] = nil
         prefs?.noteTestedRate(nil, for: Self.name(key))
     }
 
-    private static func name(_ key: Key) -> String { "\(key.server) \(key.address.absoluteString) \(key.path)" }
+    /// Hashed: an address can hold a secret in its path, and this stays when its server is signed out.
+    private static func name(_ key: Key) -> String {
+        SHA256.hash(data: Data("\(key.server) \(key.address.absoluteString) \(key.path)".utf8)).description
+    }
 
     /// Stops the server's test, if one runs: true then, and the next `start` makes it anew.
     public func callOff(_ server: String, _ client: JellyfinClient) -> Bool {

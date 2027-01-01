@@ -43,6 +43,8 @@ public enum DownloadRules {
         episodes.map { var episode = $0; episode.seriesID = episode.seriesID ?? seriesID; return episode }
     }
 
+    /// How many episodes every kept show keeps: Settings' count (owner, 2027-01-01: no choice per show). One can be
+    /// kept with the setting Off too, and keeps as many as by default.
     public static func nextCount(_ setting: Int) -> Int { setting > 0 ? setting : Preferences.Default.keepDownloads }
 
     /// A season in Download Seasons: its episodes on the server, and whether every one is already downloaded.
@@ -434,7 +436,7 @@ public enum DownloadRules {
     /// The counts a show can keep, as Settings › Downloads offers them; 0 is Off.
     public static let keepCounts = [0, 3, 5, 10]
     public static func keepMenuTitle(_ count: Int) -> String { "Keep Next \(count) Episodes" }
-    public static func stopKeepingTitle(_ count: Int) -> String { "Stop Keeping Next \(count) Episodes" }
+    public static let stopKeepingTitle = "Stop Keeping Episodes"
     public static func keepTitle(_ count: Int) -> String { count == 0 ? "Off" : "Next \(count)" }
     /// One show's Keep choice: its rule from `serverID` replaced, or with 0 taken out. Its downloads stay.
     public static func keeping(_ rules: [DownloadRule], show: BaseItem, serverID: String, count: Int) -> [DownloadRule] {
@@ -443,15 +445,11 @@ public enum DownloadRules {
         if count > 0 { kept.append(DownloadRule(serverID: serverID, show: old?.show ?? show, count: count)) }
         return kept
     }
-    /// Each rule keeps its show's own count when one was picked there, else the setting's.
-    public static func keepCount(for ruleID: String, shows: [String: Int], fallback: Int) -> Int {
-        max(shows[ruleID] ?? fallback, 0)
-    }
-
-    public static func counts(_ rules: [DownloadRule], shows: [String: Int], default count: Int) -> [DownloadRule] {
+    /// Settings' count changed. With Off every rule rests, and goes on once there is a count again.
+    public static func counts(_ rules: [DownloadRule], setting count: Int) -> [DownloadRule] {
         rules.map { rule in
             var rule = rule
-            rule.count = keepCount(for: rule.id, shows: shows, fallback: count)
+            rule.count = count
             return rule
         }
     }

@@ -178,7 +178,7 @@ struct WatchlistShelf: View {
             }
             .contentMargins(.horizontal, 40, for: .scrollContent)
             .scrollTargetBehavior(.viewAligned)
-            .pagingArrows(artHeight: 148 * 3 / 2)
+            .pagingArrows(artHeight: 148 * 3 / 2, first: entries?.first?.id)
             .scrollClipDisabled()
         }
     }

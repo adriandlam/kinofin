@@ -282,7 +282,7 @@ struct TitleSeasonDownloadMenu: View {
     let seasonServers: [DownloadSeasonChoice]
     let keepServers: [DownloadSeasonChoice]
     let nextCount: Int
-    let keeping: (String) -> Int
+    let keeping: (String) -> Bool
     let download: (String) -> Void
     let keep: (String, Bool) -> Void
     /// Every episode of the season is already here or on its way (`TitlePageModel.holdsAll`).
@@ -328,9 +328,7 @@ struct TitleSeasonDownloadMenu: View {
                     .disabled(seasonServers.first?.disabled ?? true)
             }
         }
-        // This show's own count once it keeps some; Settings' number until then.
-        let kept = keepServers.lazy.map { keeping($0.id) }.first { $0 > 0 }
-        let title = DownloadRules.keepMenuTitle(kept ?? nextCount)
+        let title = DownloadRules.keepMenuTitle(nextCount)
         if keepServers.count > 1 {
             Menu(title) {
                 ForEach(keepServers) { server in
@@ -343,10 +341,12 @@ struct TitleSeasonDownloadMenu: View {
     }
 
     private func toggle(_ title: String, server: DownloadSeasonChoice?) -> some View {
-        Toggle(title, isOn: Binding(get: { server.map { keeping($0.id) > 0 } ?? false }, set: { enabled in
+        let kept = Binding {
+            server.map { keeping($0.id) } ?? false
+        } set: { enabled in
             if let server { keep(server.id, enabled) }
-        }))
-        .disabled(server == nil)
+        }
+        return Toggle(title, isOn: kept).disabled(server == nil)
     }
 }
 #endif

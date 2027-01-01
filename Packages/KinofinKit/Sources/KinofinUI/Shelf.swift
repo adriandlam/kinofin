@@ -43,7 +43,10 @@ struct Shelf<Tile: View>: View {
             }
             .contentMargins(.horizontal, 40, for: .scrollContent)
             .scrollTargetBehavior(.viewAligned)
-            .pagingArrows(artHeight: artHeight ?? (Tile.self == StillTile.self ? 280 * 9 / 16 : 148 * 3 / 2))
+            .pagingArrows(
+                artHeight: artHeight ?? (Tile.self == StillTile.self ? 280 * 9 / 16 : 148 * 3 / 2),
+                first: items?.first?.id
+            )
             .scrollClipDisabled()
         }
         // The first card of Continue Watching is what Home is mostly opened for. Home's own pictures go first.
@@ -87,6 +90,8 @@ struct PagingArrows: ViewModifier {
     /// The artwork's height, so the arrows sit on its middle.
     let artHeight: CGFloat
     let stand: EpisodeStand?
+    /// Its first title. A new one there brings the row back to its start, as the iPhone's `ShelfRow`.
+    let first: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var position: ScrollPosition
     /// Only what is drawn is state: written when an arrow appears or leaves, not on every frame of a scroll.
@@ -96,9 +101,10 @@ struct PagingArrows: ViewModifier {
 
     /// `stand`: a row of episodes is born showing its own first. Scrolled to once the row had appeared, a row coming in
     /// under an animation slid sideways as it did.
-    init(artHeight: CGFloat, stand: EpisodeStand? = nil) {
+    init(artHeight: CGFloat, stand: EpisodeStand? = nil, first: String? = nil) {
         self.artHeight = artHeight
         self.stand = stand
+        self.first = first
         let start = stand?.start.map { ScrollPosition(id: $0, anchor: .leading) }
         _position = State(initialValue: start ?? ScrollPosition())
     }
@@ -113,7 +119,10 @@ struct PagingArrows: ViewModifier {
         var back = false
         var forward = false
     }
-    final class Row { var geometry = RowGeometry() }
+    @MainActor final class Row {
+        var geometry = RowGeometry()
+        let wayBack = RowReturn()
+    }
 
     func body(content: Content) -> some View {
         content
@@ -123,6 +132,17 @@ struct PagingArrows: ViewModifier {
                 guard let old, let now, let id = old.moves(to: now) else { return }
                 withAnimation(old.opened != now.opened || reduceMotion ? nil : Motion.easeOut(0.3)) {
                     position.scrollTo(id: id, anchor: .leading)
+                }
+            }
+            .onScrollPhaseChange { last, phase in
+                if [last, phase].contains(where: { $0 != .idle && $0 != .animating }) { row.wayBack.use() }
+            }
+            .task(id: first) {
+                let isDue = await row.wayBack.isDue(for: first) {
+                    NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled
+                }
+                if isDue {
+                    withAnimation(reduceMotion ? nil : Motion.easeOut(0.3)) { position.scrollTo(edge: .leading) }
                 }
             }
             .onScrollGeometryChange(for: RowGeometry.self) { g in
@@ -135,6 +155,7 @@ struct PagingArrows: ViewModifier {
                     viewport: g.containerSize.width)
             } action: { _, new in
                 row.geometry = new
+                row.wayBack.isAway = new.offset > new.start + 1
                 let ends = Ends(back: new.offset > new.start + 1, forward: new.offset < new.end - 1)
                 if ends != more { more = ends }
             }
@@ -151,34 +172,35 @@ struct PagingArrows: ViewModifier {
     @ViewBuilder private func arrow(back: Bool) -> some View {
         // Inserted, not faded: glass doesn't fade with its view's opacity.
         if back ? more.back : more.forward {
-        Button {
-            // A page, less a tile's worth, so the last one seen stays in sight.
-            let row = row.geometry
-            let step = max(row.viewport - 160, 160)
-            let target = min(max(row.offset + (back ? -step : step), row.start), row.end)
-            withAnimation(reduceMotion ? nil : Motion.easeOut(0.3)) { position.scrollTo(x: target) }
-        } label: {
-            Hover { hovering in
-                Image(systemName: back ? "chevron.left" : "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Palette.onMedia)
-                    .frame(width: 28, height: 28)
-                    .glassEffect(.regular, in: .circle)
-                    .glassWash(Circle(), hovering: hovering)
-                    .contentShape(.circle)
+            Button {
+                self.row.wayBack.use()
+                // A page, less a tile's worth, so the last one seen stays in sight.
+                let row = row.geometry
+                let step = max(row.viewport - 160, 160)
+                let target = min(max(row.offset + (back ? -step : step), row.start), row.end)
+                withAnimation(reduceMotion ? nil : Motion.easeOut(0.3)) { position.scrollTo(x: target) }
+            } label: {
+                Hover { hovering in
+                    Image(systemName: back ? "chevron.left" : "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Palette.onMedia)
+                        .frame(width: 28, height: 28)
+                        .glassEffect(.regular, in: .circle)
+                        .glassWash(Circle(), hovering: hovering)
+                        .contentShape(.circle)
+                }
             }
-        }
-        .buttonStyle(.plain)
-        .padding(.top, max(artHeight / 2 - 14, 0))
-        .transition(.opacity)
-        .accessibilityLabel(back ? "Previous" : "Next")
+            .buttonStyle(.plain)
+            .padding(.top, max(artHeight / 2 - 14, 0))
+            .transition(.opacity)
+            .accessibilityLabel(back ? "Previous" : "Next")
         }
     }
 }
 
 extension View {
-    func pagingArrows(artHeight: CGFloat, stand: EpisodeStand? = nil) -> some View {
-        modifier(PagingArrows(artHeight: artHeight, stand: stand))
+    func pagingArrows(artHeight: CGFloat, stand: EpisodeStand? = nil, first: String? = nil) -> some View {
+        modifier(PagingArrows(artHeight: artHeight, stand: stand, first: first))
     }
 }
 

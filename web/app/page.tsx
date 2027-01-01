@@ -59,11 +59,11 @@ export default function Home() {
       <section className="wrap grid items-center gap-x-6 gap-y-10 pt-gap md:grid-cols-2" aria-labelledby="downloads-h">
         <div>
           <h2 id="downloads-h" className="text-title text-white">The next episodes are already downloaded.</h2>
-          <p className="mt-3.5 text-lead">Choose how many episodes of a show to keep, and Kinofin fetches the next ones over Wi-Fi. It can remove each one after you’ve watched it. They play with no connection at all.</p>
+          <p className="mt-3.5 text-lead">Choose how many episodes to keep, and Kinofin fetches the next ones over Wi-Fi. It can remove each one after you’ve watched it. They play with no connection at all.</p>
         </div>
         {/* The half of the screen that the words are about, large enough to read. */}
-        <div className="aspect-[1206/1680] min-h-0 max-w-[30rem] overflow-hidden px-1 mask-b-from-94% md:order-first">
-          <Phone src={show} alt="A show’s downloads on an iPhone: two episodes saved, one coming in, and Keep Unwatched Episodes set to Next 3" sizes="(max-width: 520px) 90vw, 480px" />
+        <div className="aspect-[1206/1280] min-h-0 max-w-[30rem] overflow-hidden px-1 mask-b-from-94% md:order-first">
+          <Phone src={show} alt="A show’s downloads on an iPhone: two episodes saved and one coming in" sizes="(max-width: 520px) 90vw, 480px" />
         </div>
       </section>
 

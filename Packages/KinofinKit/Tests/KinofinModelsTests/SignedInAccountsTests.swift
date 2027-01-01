@@ -234,6 +234,42 @@ private func account(_ server: String = "s1") -> Account {
         await named.value
     }
 
+    /// At home a router may not lead back to the server's https address: its http one has answered, and the other gets
+    /// its moment. Play went on without that server, to a friend's far away, as the moment ended.
+    @Test func aServerThatHasAnsweredIsWaitedFor() async throws {
+        struct Home: HTTPTransport {
+            let hasAnswered = Locked(false)
+            func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                let url = request.url!
+                if url.scheme == "https" { try await Task.sleep(for: .seconds(60)) }
+                let info = PublicSystemInfo(id: "s2", serverName: "Home", version: "12")
+                hasAnswered.value = true
+                return (
+                    try JSONEncoder().encode(info),
+                    HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                )
+            }
+        }
+        let folder = try scratchFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = AccountStore(
+            file: folder.appending(path: "accounts.json"), credentials: CredentialStore(keychain: FakeKeychain()))
+        for (id, addresses) in [
+            ("s1", ["https://friend.example.com"]), ("s2", ["http://home.local:8096", "https://home.example.com"]),
+        ] {
+            var server = account(id)
+            server.addresses = addresses.map { URL(string: $0)! }
+            server.baseURL = server.addresses[0]
+            await store.add(server, token: id)
+        }
+        let home = Home()
+        let state = model(store, transport: home) { nap in
+            repeat { try? await Task.sleep(for: nap) } while !home.hasAnswered.value
+        }
+        await state.start(for: ["s1", "s2"])
+        #expect(state.servers.map(\.client.token) == ["s1", "s2"] && state.pending.isEmpty)
+    }
+
     /// A page opened while a server had yet to say who it is was made without its copy, and stood so for a minute.
     @Test func pagesMadeWithoutAServerAskAgainOnceItHasItsSignIn() async throws {
         let folder = try scratchFolder()

@@ -86,7 +86,6 @@ struct DownloadsGalleryView: View {
     var issue: String?
     var listFilter = Preferences.Default.downloadsFilter
     var listSort = Preferences.Default.downloadsSort
-    private var keepCounts: [String: Int] = [:]
 
     static var images: TouchImageSource {
         var source = GalleryImages().source
@@ -115,8 +114,6 @@ struct DownloadsGalleryView: View {
     private func setState(_ state: DownloadState, id: String) {
         if let index = visible.firstIndex(where: { $0.id == id }) { visible[index].state = state }
     }
-    func keepCount(show seriesID: String, serverID: String) -> Int { keepCounts[seriesID, default: 0] }
-    func setKeep(_ count: Int, show: BaseItem, serverID: String) async { keepCounts[show.id] = count }
 
     init(empty: Bool, progressStates: Bool = false) {
         store = DownloadStore(root: FileManager.default.temporaryDirectory.appending(path: "kinofin-downloads-gallery-\(UUID())"), freeSpace: { 112_000_000_000 })

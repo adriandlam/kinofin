@@ -135,7 +135,7 @@ class RulesTest {
         val asked = mutableListOf<String>()
         ServerSocket(0, 0, InetAddress.getLoopbackAddress()).use { server ->
             val answers = thread {
-                repeat(3) {
+                repeat(4) {
                     server.accept().use { call ->
                         val lines = call.getInputStream().bufferedReader()
                         asked += lines.readLine()
@@ -146,11 +146,13 @@ class RulesTest {
             }
             val client = Jellyfin("http://127.0.0.1:${server.localPort}", Device("d", "TV", 1f), userId = "alex")
             client.items("Movie", Sort.Added, Filter.All, 0)
+            client.items("Movie", Sort.Added, Filter.All, 90)
             client.items(listOf("a"))
             client.search("silo")
             answers.join()
         }
         for (one in asked) assertTrue(one, one.startsWith("GET /Items?") && "&recursive=true&collapseBoxSetItems=false&" in one)
+        assertEquals("the second page needs no total", listOf(false, true, false, false), asked.map { "&enableTotalRecordCount=false" in it })
     }
 
     @Test fun backAfterAMinuteThePagesAskAgain() {

@@ -56,7 +56,7 @@ extension View {
     }
 }
 
-/// Try Again on a page that stays as it is while it asks: a spinner in its place until the answer, then the error tap
+/// Try Again on a page that stays as it is while it asks: a spinner for its words until the answer, then the error tap
 /// if the page is still there, as the answer was no (it goes when the answer is yes). Size it from outside: a page's
 /// empty state takes `.large`, as Play does.
 struct TryAgainButton: View {
@@ -66,14 +66,14 @@ struct TryAgainButton: View {
     @State private var failures = 0
 
     var body: some View {
-        Button("Try Again") {
+        Button {
             retrying = true
             Task { await retry(); retrying = false; failures += 1 }
+        } label: {
+            Text("Try Again").waits(retrying, tint: .black)
         }
-        .primaryButton(floating: floating)
-        // The button's own room, so that what stands under it doesn't move.
-        .opacity(retrying ? 0 : 1).disabled(retrying)
-        .overlay { if retrying { LoadingIndicator(small: true).accessibilityLabel("Trying Again") } }
+        .primaryButton(floating: floating).allowsHitTesting(!retrying)
+        .accessibilityLabel(retrying ? "Trying Again" : "Try Again")
         .touchHaptic(.error, trigger: failures)
     }
 }

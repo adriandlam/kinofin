@@ -54,6 +54,13 @@ private let titlesChanged = #"{"MessageType":"UserDataChanged","Data":{"UserId":
     #expect(SocketMessage(text: titlesChanged) == .command(.titlesChanged(["a"], folders: ["season"])))
     #expect(SocketMessage(text: #"{"MessageType":"UserDataChanged","Data":{}}"#) == .command(.titlesChanged([], folders: [])))
     #expect(message("socket-sessions.json") == nil)
+    // Three films put in a new library: they and its folder, and every library there is.
+    #expect(message("socket-librarychanged.json") == .command(.libraryChanged))
+    // Only looked at again, as a scan does with most of what it meets.
+    #expect(
+        SocketMessage(
+            text: #"{"MessageType":"LibraryChanged","Data":{"ItemsAdded":[],"ItemsRemoved":[],"ItemsUpdated":["a"]}}"#)
+            == nil)
     #expect(SocketMessage(text: #"{"MessageType":"LibraryChanged","Data":{}}"#) == nil)
     #expect(SocketMessage(text: "not json") == nil)
     // Queueing commands aren't this player's: only PlayNow plays.

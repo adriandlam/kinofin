@@ -115,8 +115,10 @@ private func settingsAccount(_ id: String) -> Account {
         h.defaults.set(true, forKey: Preferences.Key.nightAudio.rawValue)
         h.defaults.set(200, forKey: Preferences.Key.volumeBoost.rawValue)
         h.defaults.set(Data(), forKey: Preferences.Key.browsePrefix.rawValue + "another-person")
-        let retained = [Preferences.Key.currentPerson.rawValue, Preferences.Key.seerrAddress.rawValue, Preferences.Key.phoneKeepShows.rawValue,
-            "touchBrowseLibraries/alex", "unrelated"]
+        let retained = [
+            Preferences.Key.currentPerson.rawValue, Preferences.Key.seerrAddress.rawValue,
+            Preferences.Key.phoneKeepDeclined.rawValue, "touchBrowseLibraries/alex", "unrelated",
+        ]
         for key in retained { h.defaults.set("kept", forKey: key) }
         let browse = TouchBrowsePreferences(defaults: h.defaults)
         browse.select("alex")

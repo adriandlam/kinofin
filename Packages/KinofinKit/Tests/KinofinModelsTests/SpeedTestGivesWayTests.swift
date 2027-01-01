@@ -14,7 +14,7 @@ import Testing
 
     private func open(
         _ container: String, _ range: String = "SDR", over line: TestedLine, nightAudio: Bool = false,
-        speed: ServerSpeed? = nil
+        speed: ServerSpeed? = nil, listed: Int? = nil
     ) async throws -> (model: TouchPlayerModel, servers: [String: JellyfinClient]) {
         let speed = speed ?? self.speed
         line.film.withLock { $0 = (container, range) }
@@ -24,9 +24,10 @@ import Testing
         let defaults = testDefaults(suiteName: "gives-way-\(UUID())")!
         defaults.set(nightAudio, forKey: Preferences.Key.nightAudio.rawValue)
         let info = try JSONDecoder().decode(PlaybackInfo.self, from: line.answer(mpv: true))
+        var source = try #require(info.mediaSources.first)
+        source.bitrate = listed ?? source.bitrate
         let model = TouchPlayerModel(
-            copy: PlayableCopy(
-                serverID: "bristol", serverName: "Bristol", itemID: "i1", source: try #require(info.mediaSources.first)),
+            copy: PlayableCopy(serverID: "bristol", serverName: "Bristol", itemID: "i1", source: source),
             item: BaseItem(id: "i1", name: "Title", serverID: "bristol", type: "Movie"), client: client,
             start: .resume(nil), prefs: Preferences(defaults: defaults), makePlayer: { _ in AVPlayer() },
             makeMPV: { _ in FakeEngine(answers: true) })
@@ -102,6 +103,22 @@ import Testing
         await next.stop()
     }
 
+    /// A light film isn't tested. One that was replaced by a larger file since its page was read is.
+    @Test(arguments: [3_000_000, 8_000_000])
+    func aFilmGoesByWhatItsServerSaysItWeighs(bitrate: Int) async throws {
+        let line = TestedLine(bitrate: bitrate)
+        let (model, _) = try await open("mkv", over: line, listed: 3_000_000)
+        #expect(model.engineKind == .mpv && line.asked.withLock { $0 } == (bitrate > LinkSpeed.floor ? 1 : 0))
+        await model.stop()
+    }
+
+    /// Asked about for mpv alone, a film the server fails over there was given up on. AVPlayer plays it repackaged.
+    @Test func aFilmRefusedForMPVPlaysInAVPlayer() async throws {
+        let (model, _) = try await open("mkv", over: TestedLine(refusesMPV: true))
+        #expect(model.engineKind == .avPlayer && model.method != .directPlay && model.error == nil)
+        await model.stop()
+    }
+
     /// Night Audio is mpv's, so an MP4 goes by the test too.
     @Test func anMP4InMPVKeepsItsTest() async throws {
         let line = TestedLine(runsOn: true)
@@ -140,10 +157,13 @@ private final class TestedLine: BitrateTestTransport {
 
     /// Its server sends no film as it is over the internet.
     let isLimited: Bool
+    /// It fails over what is asked for mpv.
+    let refusesMPV: Bool
+    let bitrate: Int
 
-    init(runsOn: Bool = false, isLimited: Bool = false) {
+    init(runsOn: Bool = false, isLimited: Bool = false, refusesMPV: Bool = false, bitrate: Int = 8_000_000) {
         self.runsOn = Mutex(runsOn)
-        self.isLimited = isLimited
+        (self.isLimited, self.refusesMPV, self.bitrate) = (isLimited, refusesMPV, bitrate)
     }
 
     /// mpv gets the file; AVPlayer too, if it is an MP4 and the subtitle isn't on.
@@ -153,7 +173,7 @@ private final class TestedLine: BitrateTestTransport {
         let reason = isLimited ? "ContainerBitrateExceedsLimit" : unplayed
         return Data(
             #"""
-            {"MediaSources":[{"Id":"m1","Container":"\#(film.container)","Bitrate":8000000,
+            {"MediaSources":[{"Id":"m1","Container":"\#(film.container)","Bitrate":\#(bitrate),
             "SupportsDirectPlay":\#(!isLimited && (mpv || film.container == "mp4" && !subtitle)),
             "TranscodingUrl":"/Videos/m1/master.m3u8?TranscodeReasons=\#(reason)",
             "MediaStreams":[{"Type":"Video","Index":0,"Codec":"hevc","VideoRange":"\#(film.range)"},
@@ -166,10 +186,12 @@ private final class TestedLine: BitrateTestTransport {
         while runsOn.withLock({ $0 }), asked.withLock({ $0 }) == 0 { await Task.yield() }
         let said = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
         let known = Fixture.isPlaybackInfo(request)
+        // Only mpv's profile takes the subtitles inside a file.
+        let mpv = said.contains("Embed")
+        let status = !known ? 204 : refusesMPV && mpv ? 500 : 200
         return (
-            // Only mpv's profile takes the subtitles inside a file.
-            known ? answer(mpv: said.contains("Embed"), subtitle: said.contains(#""SubtitleStreamIndex":2"#)) : Data(),
-            HTTPURLResponse(url: request.url!, statusCode: known ? 200 : 204, httpVersion: nil, headerFields: nil)!
+            known ? answer(mpv: mpv, subtitle: said.contains(#""SubtitleStreamIndex":2"#)) : Data(),
+            HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
         )
     }
 

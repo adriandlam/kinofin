@@ -879,9 +879,15 @@ import VideoToolbox
         let speedDeadline = ContinuousClock.now + .seconds(5)
         // A film that plays untested goes on so when it is reopened, as for a subtitle only mpv draws: a test beside it
         // would read low, and it came lighter for nothing. Nor is one tested that the line carried twice over the last
-        // time: too heavy after all, it steps down by itself, as an MP4 does.
-        let carried = !standardFailed && serverSpeed?.carries(copy.source.bitrate, from: copy.serverID, client) == true
-        if canUseMPV, quality == .original, !untested && !carried || standardFailed { serverSpeed?.start(clients) }
+        // time: too heavy after all, it steps down by itself, as an MP4 does. From a server that may not convert it
+        // can't: with another that has the film, a slow line has to show before it plays.
+        func carried(_ bitrate: Int?) -> Bool {
+            !standardFailed && (converts || nextCopy == nil || (bitrate ?? .max) <= LinkSpeed.floor)
+                && serverSpeed?.carries(bitrate, from: copy.serverID, client) == true
+        }
+        if canUseMPV, quality == .original, !(untested || carried(copy.source.bitrate)) || standardFailed {
+            serverSpeed?.start(clients)
+        }
         // Picked in the menu, Original is the picture as it is, whatever the server's own limit says (owner, 2026-12-06:
         // the person's choice plays), also over AirPlay and with HDR, which are AVPlayer's.
         let original = choseQuality && quality == .original
@@ -927,9 +933,13 @@ import VideoToolbox
             // Picked in the menu, it is the file whatever the test read, too. So it is where the server may not convert
             // the picture: what it sends for a slow line is the same one, and was called lighter. Not once AVPlayer
             // couldn't play it: another server that has the film then comes first, below.
-            let asItIs = choseQuality || carried || av != nil && !standardFailed && !converts
+            // By what the server says the file is now, and by what a page's own test may have read meanwhile.
+            let asItIs =
+                choseQuality || carried(av?.source.bitrate ?? copy.source.bitrate)
+                || av != nil && !standardFailed && !converts
             var speed = serverSpeed?.rates(for: clients)[copy.serverID]
             if speed == nil, preferMPV, !asItIs {
+                if !untested { serverSpeed?.start(clients) }
                 speed = await serverSpeed?.rates(for: clients, waitingUntil: speedDeadline)[copy.serverID]
             }
             let probe = av == nil ? try await ask(.mpv) : asked
@@ -1025,7 +1035,10 @@ import VideoToolbox
                     if let mpv = try await originalQuality(over: asked, asked: asked, preferMPV: true) {
                         return .success(mpv)
                     }
-                } catch is OpeningError {}
+                } catch is OpeningError {
+                } catch let error as JellyfinError where error != .unreachable {
+                    // The server answered, only not for mpv: AVPlayer is asked about next.
+                }
             }
             var av = try await ask(.avPlayer)
             if let cap = PlayerPolicy.conversionLimit(quality: quality, method: av.decision.method) {

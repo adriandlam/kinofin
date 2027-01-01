@@ -22,6 +22,28 @@ extension View {
     }
 }
 
+/// A sheet's confirming button: white with a black label, as the app's main buttons (the white accent alone would draw
+/// it white on white). While it runs it stays that button, the ring in its words' place, as Request's own does (owner,
+/// 2027-01-01).
+struct ConfirmButton: View {
+    let title: String
+    var enabled = true
+    var busy = false
+    /// What VoiceOver says while it runs: "Signing In".
+    var busyTitle = "Loading"
+    let action: @MainActor () -> Void
+
+    var body: some View {
+        Button(role: .confirm) {
+            if !busy { action() }
+        } label: {
+            Text(title).waits(busy, tint: .black)
+        }
+        .tint(.white).foregroundStyle(.black).disabled(!enabled && !busy)
+        .accessibilityLabel(busy ? busyTitle : title)
+    }
+}
+
 /// A round button takes the room its circle does. The system's frame is wider than it is tall, so the gaps between
 /// round buttons were uneven and one at the edge stood inside the page's margin.
 private struct CircleFrame: Layout {

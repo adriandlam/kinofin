@@ -72,7 +72,7 @@ import Testing
     }
 
     /// These two go from page to page by the total: without one a hidden library ended at its first page, and what was on the
-    /// others showed.
+    /// others showed. Each page is one more wait for who just hid a library, so there are few.
     @Test func aHiddenLibraryAndAPinnedRowAreReadToTheirEnd() async throws {
         let folder = try scratchFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -84,7 +84,7 @@ import Testing
         await preferences.loadVisibility(servers: [server], skipping: [])
         func film(_ number: Int) -> ItemCopy { ItemCopy(serverID: "s1", item: BaseItem(id: "f\(number)", name: "Film", serverID: "s1", type: .movie)) }
         #expect([0, 500, 1_049].allSatisfy { !preferences.visibility.shows(film($0)) } && preferences.visibility.shows(film(1_050)))
-        #expect(lists().map(\.start) == [0, 500, 1_000] && lists().allSatisfy { $0.counted })
+        #expect(lists().map(\.start) == [0, 500] && lists().allSatisfy { $0.counted })
 
         // The row's first twenty are a hidden library's.
         let hidden = LibraryID(server: "s1", item: "private")

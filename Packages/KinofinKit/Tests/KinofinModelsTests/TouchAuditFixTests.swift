@@ -41,14 +41,13 @@ import Testing
         let model = downloads(defaults)
         let show = BaseItem(id: "show", name: "Harbour Lights", serverID: "s", type: "Series")
         let other = BaseItem(id: "other", name: "Field Notes", serverID: "t", type: "Series")
-        await model.setKeep(5, show: show, serverID: "s")
-        await model.setKeep(3, show: other, serverID: "t")
-        #expect(model.keptShows.map(\.id) == ["s/show", "t/other"] && model.keptShows.map(\.count) == [5, 3])
+        await model.toggleKeep(true, show: show, serverID: "s")
+        await model.toggleKeep(true, show: other, serverID: "t")
+        #expect(model.keptShows.map(\.id) == ["s/show", "t/other"])
         model.add(items: [episode(1)], serverID: "s", ruleID: "s/show")
         model.signedOut(serverID: "s")
         #expect(model.downloads.isEmpty && model.keptShows.map(\.id) == ["t/other"])
         #expect((defaults.stringArray(forKey: Preferences.Key.phoneKeepDeclined.rawValue) ?? []).isEmpty)
-        #expect(defaults.dictionary(forKey: Preferences.Key.phoneKeepShows.rawValue) as? [String: Int] == ["t/other": 3])
     }
 
     /// One person signing out takes what they keep and downloaded, and leaves everybody else's as it was: also on
@@ -63,16 +62,15 @@ import Testing
         func show(_ server: String) -> BaseItem { BaseItem(id: "show", name: "Harbour Lights", serverID: server, type: "Series") }
         for (user, server) in [("sam", "s"), ("sam", "t"), ("alex", "s")] {
             model.servers = [signedIn(server, as: user)]
-            await model.setKeep(3, show: show(server), serverID: server)
+            await model.toggleKeep(true, show: show(server), serverID: server)
         }
         func kept() -> [String] { model.store.rules().map { "\($0.ownerUserID ?? "nobody"): \($0.id)" } }
         #expect(kept() == ["sam: s/show", "sam: t/show", "alex: s/show"])
         model.signedOut(serverID: "s", userID: "alex")
         #expect(kept() == ["sam: s/show", "sam: t/show"])
-        #expect(Set(Preferences(defaults: defaults).keepShowCounts.keys) == ["sam/s/show", "sam/t/show"])
         // The whole server, with Alex in use: everybody's there, and only there.
         model.signedOut(serverID: "s")
-        #expect(kept() == ["sam: t/show"] && Array(Preferences(defaults: defaults).keepShowCounts.keys) == ["sam/t/show"])
+        #expect(kept() == ["sam: t/show"])
     }
 
     /// Launch, a sign-in and the foreground each update at once: the calls that land while one runs make one more pass.

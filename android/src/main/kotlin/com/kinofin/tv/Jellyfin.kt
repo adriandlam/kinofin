@@ -109,10 +109,11 @@ class Jellyfin(val base: String, private val device: Device, val token: String? 
         (unwatched.await() + watched.await()).distinctBy { it.id }.sortedByDescending { it.dateCreated.orEmpty() }.take(20)
     }
 
+    /** The total comes with the first page alone, where it is read: the server goes through the library once more to count. */
     suspend fun items(type: String, sort: Sort, filter: Filter, start: Int, count: Int = PAGE): Page = get(
         "/Items", *titles, "includeItemTypes" to type, "sortBy" to sort.field,
         "sortOrder" to if (sort.ascending) "Ascending" else "Descending", "startIndex" to "$start", "limit" to "$count",
-        "filters" to filter.field, patient = true)
+        "filters" to filter.field, "enableTotalRecordCount" to if (start > 0) "false" else null, patient = true)
 
     suspend fun items(ids: List<String>): List<Item> =
         if (ids.isEmpty()) emptyList() else get<Page>("/Items", *titles, "ids" to ids.joinToString(",")).items

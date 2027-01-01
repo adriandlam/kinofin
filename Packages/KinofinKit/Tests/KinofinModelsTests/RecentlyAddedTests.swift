@@ -70,6 +70,29 @@ import Testing
         #expect(short.recentShows.map(\.title).suffix(2) == ["March", "February"] && short.recentShows.count == 23)
     }
 
+    /// Library went by the first server's copy: a film that server has had for a year was missing from what is new on
+    /// the day it came to another, where Home had it first.
+    @Test func aTitleIsAsNewAsItsNewestCopy() {
+        func film(_ name: String, _ days: Double...) -> MergedItem {
+            let copies = days.enumerated().map { server, day in
+                var item = BaseItem(id: name, name: name, serverID: "s\(server)", type: .movie)
+                item.dateCreated = Date(timeIntervalSince1970: day * 86_400)
+                return ItemCopy(serverID: "s\(server)", item: item)
+            }
+            return MergedItem(id: name, copies: copies)
+        }
+        let home = HomeSnapshot(
+            hero: [], continueWatching: [], nextUp: [],
+            recentMovies: [film("Low Tide", 1, 365), film("Slack Water", 360)], recentShows: [], savedAt: .now)
+        let shelf = LibraryPresentation(snapshot: home, servers: [], down: []).recent ?? []
+        #expect(shelf.map(\.title) == ["Low Tide", "Slack Water"])
+        let page = LibraryPresentation.recentItems(shelf, choice: GridChoice())
+        #expect(page.map(\.title) == ["Low Tide", "Slack Water"])
+        // Oldest first it is the older one: at the front either way, as where two servers' own lists are merged.
+        let oldest = LibraryPresentation.recentItems(shelf, choice: GridChoice(ascending: true))
+        #expect(oldest.map(\.title) == ["Low Tide", "Slack Water"])
+    }
+
     /// Jellyfin 10.10 is late in noting a show's newest episode: the order of its list says the rest. A show it saw
     /// before there was an episode has the year 1, which would put it last. The day another show gives itself is no
     /// such word: with its newest episode watched, one from long ago is what put it here.

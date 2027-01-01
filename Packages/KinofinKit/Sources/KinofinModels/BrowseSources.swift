@@ -65,26 +65,41 @@ public enum BrowseSources {
 
     /// What the rows added to Home show: the newest of each. Their own pages are Library's. One server that is asleep held
     /// all of them up for ten seconds: `late` is told what is in once the rest have had `PageBuilder.patience`.
-    /// `isWhole`: every server asked has answered for each row.
+    /// `isWhole`: every server asked has answered for each row. `libraries`: every server's, as it last told Home.
     @MainActor public static func titles(
         of pins: [HomePin], servers: [SignedInServer], skipping down: Set<String>, visibility: LibraryVisibility,
+        libraries: [ItemCopy] = [],
         late: (@MainActor ([HomePin.Source: [MergedItem]]) -> Void)? = nil
     ) async -> (rows: [HomePin.Source: [MergedItem]], isWhole: Bool) {
         let shown = pins.filter(visibility.shows)
+        /// A genre is all of a server's. With a library hidden there each of the others is asked instead: what had just
+        /// come to the hidden one stood in the row until the list of what to hide was read again.
+        func queries(_ pin: HomePin, on server: String) -> [ItemQuery] {
+            guard let query = pin.libraryQuery else { return [] }
+            guard pin.id.location == nil, visibility.hidden.contains(where: { $0.server == server }) else {
+                return [query]
+            }
+            return libraries.filter {
+                $0.serverID == server && ServerLibraries.plays($0.item.collectionType)
+                    && visibility.shows(LibraryID(server: server, item: $0.item.id))
+            }.map { library in
+                var query = query
+                query.parentID = library.item.id
+                return query
+            }
+        }
         let questions = shown.flatMap { pin in
             servers.filter {
                 !down.contains($0.id) && visibility.canShowTitles(of: $0.id)
                     && (pin.id.location?.server ?? $0.id) == $0.id
             }
-                .compactMap { server in pin.libraryQuery.map { (pin: pin.id, query: $0, server: server) } }
+            .flatMap { server in queries(pin, on: server.id).map { (pin: pin.id, query: $0, server: server) } }
         }
         func rows(_ found: [(place: Int, answer: [ItemCopy]?)]) -> [HomePin.Source: [MergedItem]] {
             // In the order of the servers: it says whose copy of a title comes first.
             Dictionary(grouping: found.sorted { $0.place < $1.place }) { questions[$0.place].pin }.mapValues {
-                Array(
-                    LibraryMerger.merge($0.compactMap(\.answer))
-                        .sorted { ($0.newestAdded ?? .distantPast) > ($1.newestAdded ?? .distantPast) }
-                        .prefix(previewCount))
+                let merged = LibraryMerger.merge($0.compactMap(\.answer))
+                return Array(GridRules.sorted(merged, by: .dateAdded, ascending: false).prefix(previewCount))
             }
         }
         let found = await answers(
@@ -122,6 +137,8 @@ public struct HomePinLoad: Equatable, Sendable {
     let down: Set<String>
     let revision: Int
     let visibility: LibraryVisibility
+    /// Only a genre's row needs them, and only with a library hidden.
+    let libraries: [ItemCopy]
 
     @MainActor public init(person: String?, preferences: TouchBrowsePreferences, home: HomeModel) {
         self.person = person
@@ -130,13 +147,15 @@ public struct HomePinLoad: Equatable, Sendable {
         down = home.failingIDs
         revision = home.revision
         visibility = preferences.visibility
+        libraries = visibility.hidden.isEmpty ? [] : home.libraries
     }
 
     /// `late`: as in `BrowseSources.titles`. What is on screen is kept by `early`.
     @MainActor public func titles(
         servers: [SignedInServer], late: @escaping @MainActor ([HomePin.Source: [MergedItem]]) -> Void
     ) async -> (rows: [HomePin.Source: [MergedItem]], isWhole: Bool) {
-        await BrowseSources.titles(of: pins, servers: servers, skipping: down, visibility: visibility, late: late)
+        await BrowseSources.titles(
+            of: pins, servers: servers, skipping: down, visibility: visibility, libraries: libraries, late: late)
     }
 
     /// The rows until every server has answered: one on screen keeps its `old` titles. One that shows none takes what

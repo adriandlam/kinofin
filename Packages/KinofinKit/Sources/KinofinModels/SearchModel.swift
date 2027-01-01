@@ -7,7 +7,8 @@ import Observation
 /// isn't in the library. Until it answers, what it found for the text before stays where it still answers.
 @MainActor @Observable public final class SearchModel {
     public var text = "" {
-        didSet { if text != oldValue { schedule() } }
+        // A term that comes whole, from Recent or pasted, has no next keystroke to wait for.
+        didSet { if text != oldValue { schedule(waits: !oldValue.isEmpty || text.count < 2) } }
     }
     /// ⌘F: how many times the field has been asked for. It takes the keys each time.
     public private(set) var asks = 0
@@ -85,7 +86,7 @@ import Observation
         await task?.value
     }
 
-    private func schedule(again: Bool = false) {
+    private func schedule(again: Bool = false, waits: Bool = true) {
         task?.cancel()
         let term = term
         guard !term.isEmpty else {
@@ -99,7 +100,7 @@ import Observation
         // With nothing found yet the results page waits for the held titles' match: up before it, it was blank.
         let upNow = found != nil || titles == nil
         if upNow, !again { termChanged(term) }
-        let asked = ContinuousClock.now + Self.debounce
+        let asked = ContinuousClock.now + (waits ? Self.debounce * Waits.pace : .zero)
         // The typed letter draws first: what was found for the text before stays until the held titles are matched.
         task = Task { [weak self] in
             if let titles {

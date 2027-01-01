@@ -89,7 +89,8 @@ import UserNotifications
         didSet {
             guard !restoringSettings else { return }
             prefs.keepDownloads = keepCount
-            updateRuleCounts()
+            saveRules(DownloadRules.counts(ownedRules, setting: keepCount))
+            Task { await refill() }
         }
     }
     public var removeWatched: Bool {
@@ -710,22 +711,21 @@ import UserNotifications
         let hasVPN = network?.look()?.hasVPN != false
         for (track, (id, isHeld)) in pictureTracks where isKeptToWiFi(id) && (hasVPN || !isHeld) { track.cancel() }
     }
+    /// The switch on a show's page, and in Settings' Kept Shows. One server keeps a show: `copies` names its others.
+    /// What is here stays when it is switched off.
     public func toggleKeep(_ enabled: Bool, show: BaseItem, serverID: String, copies: [ItemCopy] = []) async {
-        if !enabled {
-            await setKeep(0, show: show, serverID: serverID)
+        var rules = ownedRules
+        if enabled {
+            let others = copies.filter { $0.serverID != serverID }
+                .map { Download.id(serverID: $0.serverID, itemID: $0.item.id) }
+            rules.removeAll { others.contains($0.id) }
         } else {
-            let otherIDs = Set(copies.filter { $0.serverID != serverID }.map {
-                Download.id(serverID: $0.serverID, itemID: $0.item.id)
-            })
-            var overrides = showCounts
-            for id in otherIDs { overrides[personal(id)] = nil }
-            showCounts = overrides
-            let rules = ownedRules.filter { !otherIDs.contains($0.id) }
-            let id = personal(Download.id(serverID: serverID, itemID: show.id))
-            let count = DownloadRules.keepCount(for: id, shows: overrides, fallback: DownloadRules.nextCount(keepCount))
-            saveRules(DownloadRules.keeping(rules, show: show, serverID: serverID, count: count))
-            await refill()
+            let key = personal(Download.id(serverID: serverID, itemID: show.id)) + "/"
+            declined = declined.filter { !$0.hasPrefix(key) }
         }
+        let count = enabled ? DownloadRules.nextCount(keepCount) : 0
+        saveRules(DownloadRules.keeping(rules, show: show, serverID: serverID, count: count))
+        await refill()
     }
     /// Older rules only recorded the owner on their episodes.
     private func owner(of rule: DownloadRule) -> String? {
@@ -744,35 +744,14 @@ import UserNotifications
         })
         rulesRevision += 1
     }
-    private func updateRuleCounts() {
-        let rules = ownedRules, overrides = showCounts
-        var counts: [String: Int] = [:]
-        for rule in rules { counts[rule.id] = overrides[personal(rule.id)] }
-        saveRules(DownloadRules.counts(rules, shows: counts, default: keepCount))
-        Task { await refill() }
-    }
-    /// A show's own Keep count, set on its page in Downloads; the setting stays the default for the rest.
-    private var showCounts: [String: Int] {
-        get { prefs.keepShowCounts }
-        set { prefs.keepShowCounts = newValue }
-    }
-    /// What a show keeps from `serverID`: its rule's count, 0 when none.
-    public func keepCount(show seriesID: String, serverID: String) -> Int {
-        _ = rulesRevision
-        let id = Download.id(serverID: serverID, itemID: seriesID)
-        guard let rule = ownedRules.first(where: { $0.id == id }) else { return 0 }
-        return DownloadRules.keepCount(for: personal(id), shows: showCounts, fallback: rule.count)
+    /// Whether a show's next episodes are kept from `serverID`.
+    public func keeps(show seriesID: String, serverID: String) -> Bool {
+        keptShows.contains { $0.id == Download.id(serverID: serverID, itemID: seriesID) }
     }
     /// Settings › Downloads' Kept Shows: every show with a rule, whether or not it has a download yet.
     public var keptShows: [DownloadRule] {
         _ = rulesRevision
         return ownedRules.filter { $0.count > 0 }
-    }
-    public func setKeep(_ count: Int, show: BaseItem, serverID: String) async {
-        let id = personal(DownloadRule(serverID: serverID, show: show).id)
-        if count > 0 { showCounts[id] = count } else { showCounts[id] = nil; declined = declined.filter { !$0.hasPrefix(id + "/") } }
-        saveRules(DownloadRules.keeping(ownedRules, show: show, serverID: serverID, count: count))
-        await refill()
     }
     /// Whether Download Now helps it. What is here of one for home can't go on over cellular: the tap only took it from
     /// the system, and then it didn't go on by itself at home either.
@@ -804,8 +783,8 @@ import UserNotifications
     /// Remove All Downloads, and the shows kept with them: Settings › Downloads.
     public func removeAll() {
         for rule in ownedRules {
-            let id = personal(rule.id)
-            showCounts[id] = nil; declined = declined.filter { !$0.hasPrefix(id + "/") }
+            let key = personal(rule.id) + "/"
+            declined = declined.filter { !$0.hasPrefix(key) }
         }
         saveRules([])
         for d in visible { drop(d.id) }
@@ -822,7 +801,6 @@ import UserNotifications
         func stays(_ key: String) -> Bool {
             userID.map { !key.hasPrefix("\($0)/\(serverID)/") } ?? !key.split(separator: "/").prefix(2).contains(Substring(serverID))
         }
-        showCounts = showCounts.filter { stays($0.key) }
         declined = declined.filter(stays)
         note(refusals.filter { said in
             userID.map { said != Download.id(serverID: serverID, itemID: $0) } ?? !said.hasPrefix("\(serverID)/")
@@ -852,8 +830,8 @@ import UserNotifications
             let waiting = pendingChanges()
             guard owns(rule), !away.contains(rule.serverID), let client = client(rule.serverID), let episodes = try? await client.episodes(seriesID: rule.show.id, files: true),
                 self.client(rule.serverID)?.userID == client.userID else { continue }
-            let count = keepCount(show: rule.show.id, serverID: rule.serverID)
-            guard count > 0 else { continue }
+            guard keeps(show: rule.show.id, serverID: rule.serverID) else { continue }
+            let count = DownloadRules.nextCount(keepCount)
             let declined = declined, key = personal(rule.id)
             var watched = DownloadRules.watched(waiting + pendingChanges(), on: rule.serverID)
             var blocked: Set<Download.ID> = []

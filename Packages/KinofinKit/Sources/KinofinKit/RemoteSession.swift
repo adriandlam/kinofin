@@ -67,6 +67,8 @@ public enum RemoteCommand: Equatable, Sendable {
     /// Nor a request: something of this person's was watched, marked or made a favourite, on this device or another.
     /// `folders`: the season or folder each of them is in, which the server names with it, and a show made a favourite.
     case titlesChanged(Set<String>, folders: Set<String>)
+    /// Nor a request: titles were added to the server, or taken out.
+    case libraryChanged
 }
 
 /// A Play: the items in the sending server's IDs, where to start, and an explicit copy and tracks only when the
@@ -105,7 +107,7 @@ public struct RemotePlay: Equatable, Sendable {
     public var isPicked: Bool { startIndex != nil && mediaSourceID != nil }
 }
 
-/// A message from the server's socket that this Mac acts on; everything else (Sessions, LibraryChanged…) decodes to
+/// A message from the server's socket that this Mac acts on; everything else (Sessions, RefreshProgress…) decodes to
 /// nil and is ignored.
 public enum SocketMessage: Equatable, Sendable {
     case command(RemoteCommand)
@@ -127,6 +129,12 @@ public enum SocketMessage: Equatable, Sendable {
                 Set(named.filter { ($0["UnplayedItemCount"] != nil) == folders }.compactMap { $0["ItemId"] as? String })
             }
             self = .command(.titlesChanged(ids(folders: false), folders: ids(folders: true)))
+        case "LibraryChanged":
+            // What a scan only looked at again is no news. Which library it is about isn't said: `CollectionFolders`
+            // names them all (as 10.11 and 12.4 sent it, half a minute after the last file).
+            let isNews = ["ItemsAdded", "ItemsRemoved"].contains { (data[$0] as? [String])?.isEmpty == false }
+            guard isNews else { return nil }
+            self = .command(.libraryChanged)
         case "Play":
             // PlayNext, PlayLast and the mixes queue on a player with a queue of its own; this one plays now only.
             guard data["PlayCommand"] as? String ?? "PlayNow" == "PlayNow",

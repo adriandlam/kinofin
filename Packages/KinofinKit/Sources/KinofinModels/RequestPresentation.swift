@@ -42,7 +42,7 @@ public struct SeerrPoster: Identifiable, Equatable, Sendable {
         if onRequests {
             line = RequestsRules.tileLine(title, now: now)
         } else if title.status == .downloading {
-            line = "Downloading"
+            line = RequestsRules.downloadWord(title)
         } else if foot == .requested {
             line = "Requested"
         } else if title.status == .available {
@@ -64,7 +64,9 @@ public struct SeerrPoster: Identifiable, Equatable, Sendable {
     static func spoken(_ title: SeerrTitle, now: Date, line: String?) -> String? {
         switch title.status {
         case .downloading:
-            guard let finishes = title.download?.finishes, finishes > now else { return "Downloading" }
+            guard RequestsRules.left(title, now: now) != nil, let finishes = title.download?.finishes else {
+                return RequestsRules.downloadWord(title)
+            }
             return "Downloading, ready in \(RequestsRules.spokenSpan(finishes.timeIntervalSince(now)))"
         case .available: return inLibrary(title)
         case .notRequested: return line
@@ -154,6 +156,11 @@ public struct RequestPagePresentation: Equatable, Sendable {
     public let cast: [RequestCast]
     /// Once asked for: "Downloading", with "12 min left" and how much of it is there.
     public let status: (headline: String, detail: String?, bar: Double?)?
+    /// Over what its status opens: "2.3 of 7.8 GB", as a download to this device has it.
+    public var amount: String? {
+        guard title.status == .downloading, let download = title.download, let size = download.size else { return nil }
+        return DownloadRules.progressSize(Int64(size * download.fraction), of: Int64(size))
+    }
     public let canRequest: Bool
     public let choices: [RequestChoiceRow]
     public let accessibilityLabel: String
@@ -176,7 +183,9 @@ public struct RequestPagePresentation: Equatable, Sendable {
         } else if title.status == .available {
             status = ("In Library", nil, nil)
         } else {
-            let headline = RequestRules.statusLabel(title.status) ?? "Requested"
+            let headline =
+                title.status == .downloading
+                ? RequestsRules.downloadWord(title) : RequestRules.statusLabel(title.status) ?? "Requested"
             // Short, to stand under "Downloading" with the other buttons beside it.
             let left = title.status == .downloading ? RequestsRules.left(title, now: now).map { "\($0) left" } : nil
             let line = left ?? RequestsRules.line(title, now: now)

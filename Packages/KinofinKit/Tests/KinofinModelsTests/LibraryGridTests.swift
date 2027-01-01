@@ -141,8 +141,14 @@ private func gridServer(_ id: String, items: [BaseItem]? = nil) -> SignedInServe
                 MergedItem(id: "\(n)", copies: (0...dice(3)).map { ItemCopy(serverID: "s\($0)", item: item("s\($0)")) })
             }
             for ascending in [true, false] {
+                /// The first copy, with the day of whichever copy comes first that way.
+                func stands(_ title: MergedItem) -> BaseItem {
+                    var item = title.representative
+                    item.dateCreated = ascending ? title.oldestAdded : title.newestAdded
+                    return item
+                }
                 let expected = titles.enumerated().sorted { a, b in
-                    let (one, other) = (a.element.representative, b.element.representative)
+                    let (one, other) = (stands(a.element), stands(b.element))
                     if GridRules.precedes(one, other, field, ascending) { return true }
                     return !GridRules.precedes(other, one, field, ascending) && a.offset < b.offset
                 }

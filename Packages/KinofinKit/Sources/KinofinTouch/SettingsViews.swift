@@ -684,11 +684,10 @@ struct AddAddressSettingsSheet: View {
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    if checking {
-                        LoadingIndicator(small: true).accessibilityLabel("Checking Address")
-                    } else {
-                        // White with a black label, as the other sheets' (`SeasonSelectionSheet`).
-                        Button("Add", role: .confirm) { submit() }.tint(.white).foregroundStyle(.black).disabled(!model.canContinue)
+                    ConfirmButton(
+                        title: "Add", enabled: model.canContinue, busy: checking, busyTitle: "Checking Address"
+                    ) {
+                        submit()
                     }
                 }
             }

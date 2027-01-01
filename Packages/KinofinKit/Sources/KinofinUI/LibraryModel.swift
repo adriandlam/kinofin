@@ -25,12 +25,14 @@ import SwiftUI
         try? FileManager.default.copyItem(at: cache.folder.appending(path: "continue-watching/\(resets)"), to: cache.folder.appending(path: resets))
         // A server back: Home asks it alone, the Mac's playlists and keep rules follow as after any refresh, and what
         // waits for it downloads. Not from one that refuses the account for now: it comes here again every 30 seconds.
-        return HomeModel(
+        let model = HomeModel(
             cache: cache, now: { [weak self] in MainActor.assumeIsolated { self?.now() ?? Date() } }, health: health, titles: titles,
             recovered: { [weak self] id in
                 await self?.refreshHome(only: id)
                 if self?.homeModel.refusedIDs.contains(id) == false { self?.downloads.retryWaiting(only: id) }
             })
+        model.hidden = { [weak self] in self?.browse.values.hiddenLibraries ?? [] }
+        return model
     }()
     /// What Home shows, with the changes made here and the positions waiting for a server on it.
     var home: HomeSnapshot? { homeModel.projectedSnapshot }
@@ -1085,8 +1087,11 @@ import SwiftUI
     func asPlayed(_ copy: PlayableCopy, audio: Int?, onlyFile: Bool) -> PlayableCopy {
         file(for: copy, audio: audio, onlyFile: onlyFile)?.asSaved(copy) ?? copy
     }
-    /// The player left for Picture in Picture: the library is back while the floating window plays.
-    var playerMinimized = false
+    /// The player left for Picture in Picture: the library is back while the floating window plays. Home asks again, as
+    /// on the iPhone: what was added under the player was only noted.
+    var playerMinimized = false {
+        didSet { if playerMinimized, !oldValue { Task { await refreshHome(unlessFresh: true) } } }
+    }
 
     /// `fresh`: picked by hand, it takes over nothing of a title that played on in Picture in Picture. `picks`: the tracks
     /// chosen before Play, which are the defaults from now on, as ones chosen in the player are.

@@ -244,12 +244,16 @@ import Testing
     }
 
     /// With an episode here, Play goes on without a server that says nothing. One that answers and is only slow with
-    /// its list is waited for: it knows of a later one.
-    @Test func aDownloadWaitsForAServerThatIsOnlySlowWithItsList() async throws {
+    /// its list, or with all but who it is, is waited for: it knows of a later one.
+    @Test(arguments: [false, true]) func aDownloadWaitsForAServerThatIsOnlySlow(isWaking: Bool) async throws {
         let shelf = try Shelf()
         try shelf.download(Shelf.episodes[0])
         try shelf.answer()
-        shelf.gate.hold { $0.url?.path.hasSuffix("/Episodes") == true }
+        let info = PublicSystemInfo(id: "bristol", serverName: "Bristol", version: "12")
+        shelf.answers.value["/System/Info/Public"] = (200, try JSONEncoder().encode(info))
+        shelf.gate.hold {
+            $0.url?.path.hasSuffix("/Episodes") == true || isWaking && $0.url?.path.hasSuffix("/Public") != true
+        }
         let asking = Task {
             await Waits.$pace.withValue(0.25) {
                 await PageBuilder.nextEpisode(
