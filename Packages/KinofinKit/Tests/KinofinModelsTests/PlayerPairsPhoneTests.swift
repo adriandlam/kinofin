@@ -28,12 +28,13 @@ import Testing
 
     /// A 50 minute film, sent at 70 Mbps.
     private func copy(
-        hdr: Bool = false, server: String = "s1", named: String = "Server", bitrate: Int = PlaybackAnswer.limitedBitrate
+        hdr: Bool = false, server: String = "s1", named: String = "Server",
+        bitrate: Int = PlaybackAnswer.limitedBitrate, container: String = "mkv"
     ) -> PlayableCopy {
         let video = MediaStream(
             type: "Video", index: 0, codec: hdr ? "hevc" : "h264", videoRange: hdr ? "HDR" : "SDR", videoRangeType: hdr ? "HDR10" : "SDR",
             width: hdr ? 3840 : 1920, height: hdr ? 2160 : 1080)
-        var source = MediaSource(id: "m1", container: "mkv", mediaStreams: [video], bitrate: bitrate)
+        var source = MediaSource(id: "m1", container: container, mediaStreams: [video], bitrate: bitrate)
         source.runTimeTicks = 3_000 * second
         return PlayableCopy(serverID: server, serverName: named, itemID: "i1", source: source)
     }
@@ -335,8 +336,8 @@ import Testing
         let engines = Engines()
         engines.holdsLanding = true
         let model = TouchPlayerModel(
-            copy: copy(), item: film, client: client(transport), start: .resume(nil), prefs: try prefs(), sleep: parked,
-            makePlayer: { _ in NeverLands() }, makeMPV: { engines.make($0) })
+            copy: copy(container: "mp4"), item: film, client: client(transport), start: .resume(nil),
+            prefs: try prefs(), sleep: parked, makePlayer: { _ in NeverLands() }, makeMPV: { engines.make($0) })
         await model.start()
         #expect(model.engineKind == .avPlayer && asks(transport) == 1)
         model.streamFailed()
@@ -1312,7 +1313,8 @@ import Testing
         await lowered.stop()
 
         let plays = Fixture.playbackServer(.direct)
-        let (direct, _) = try onFakeEngine(plays, copy: copy(bitrate: 5_000_000), prefs: prefs)
+        let (direct, _) = try onFakeEngine(
+            plays, copy: copy(bitrate: 5_000_000, container: "mp4"), prefs: prefs)
         await direct.start()
         await direct.networkChanged(onCellular: true)
         #expect(direct.quality == .limit(8_000_000))
@@ -1360,7 +1362,9 @@ import Testing
     func aStreamAlreadyAskedForAsTheNetworkChangesStillComes(picked: Bool) async throws {
         let server = Fixture.playbackServer(.direct)
         let transport = GatedTransport(server)
-        let (model, _) = try onFakeEngine(transport, copy: copy(bitrate: 5_000_000), prefs: try savesCellularData(), sleep: retrying)
+        let (model, _) = try onFakeEngine(
+            transport, copy: copy(bitrate: 5_000_000, container: "mp4"), prefs: try savesCellularData(),
+            sleep: retrying)
         await model.start()
         await waitUntil { model.isPlaying }
         transport.hold(Fixture.isPlaybackInfo)

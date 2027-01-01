@@ -385,6 +385,8 @@ import Testing
             })
         await model.start()
         #expect(media?.isMP4 == mp4)
+        // An MKV is mpv's whatever the server would make of it for AVPlayer, so that isn't asked.
+        #expect(transport.requests.count(where: Fixture.isPlaybackInfo) == (mp4 ? 2 : 1))
         // A converted stream's segments come from the film's own server.
         let converted = base.appending(path: "Videos/m1/master.m3u8")
         _ = await media?.segments?(converted, 0, URL.temporaryDirectory)
@@ -785,7 +787,7 @@ import Testing
         #expect(model.quality == .limit(40_000_000))
         #expect(model.notice == "Lowered quality for a slow connection")
         let opens = transport.requests.filter { $0.url?.path.hasSuffix("/PlaybackInfo") == true }
-        #expect(opens.count == 3)
+        #expect(opens.count == 2)
         let body = try #require(opens.last?.httpBody)
         let payload = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
         #expect(payload["StartTimeTicks"] as? Int64 == 700 * PlaybackClock.tick)

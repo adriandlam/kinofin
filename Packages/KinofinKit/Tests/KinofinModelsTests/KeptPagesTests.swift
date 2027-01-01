@@ -243,6 +243,25 @@ import Testing
             page.next?.representative.id == "s1e2" && !shelf.values(page, down: []).episodes.contains(where: \.dimmed))
     }
 
+    /// With an episode here, Play goes on without a server that says nothing. One that answers and is only slow with
+    /// its list is waited for: it knows of a later one.
+    @Test func aDownloadWaitsForAServerThatIsOnlySlowWithItsList() async throws {
+        let shelf = try Shelf()
+        try shelf.download(Shelf.episodes[0])
+        try shelf.answer()
+        shelf.gate.hold { $0.url?.path.hasSuffix("/Episodes") == true }
+        let asking = Task {
+            await Waits.$pace.withValue(0.25) {
+                await PageBuilder.nextEpisode(
+                    of: Shelf.tile(true), servers: shelf.servers, down: [], saved: shelf.forPlay)
+            }
+        }
+        await shelf.gate.untilHeld()
+        try await Task.sleep(for: PageBuilder.showPatience * 0.3)
+        shelf.gate.open()
+        #expect(await asking.value.episode?.representative.id == "s1e2")
+    }
+
     /// One of a show's two servers is away: what only that one has is there to read, and the other's leads and plays.
     @Test func aServerAwayAddsWhatOnlyItHas() async throws {
         let shelf = try Shelf()

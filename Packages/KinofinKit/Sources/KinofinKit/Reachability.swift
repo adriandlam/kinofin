@@ -69,13 +69,17 @@ public func networkStates(settle: TimeInterval = 2) -> AsyncStream<NetworkState>
 }
 
 #if os(iOS)
-/// The active interface and any routers Network already knows about. No Wi-Fi permissions are needed.
+/// The active interface, any routers Network already knows about, and this device's own address there, as many a router
+/// is 192.168.1.1. Not the one on the mobile network, which changes on the way. No Wi-Fi permissions are needed.
 public func bitrateNetworkPaths() -> AsyncStream<String?> {
     networkUpdates(settle: 0) { path in
         guard path.status == .satisfied else { return nil }
         let type = [NWInterface.InterfaceType.wifi, .cellular, .wiredEthernet, .loopback, .other]
             .first { path.isOver($0) } ?? .other
-        return ([String(describing: type)] + path.gateways.map { "\($0)" }.sorted()).joined(separator: ",")
+        let names = Set(path.availableInterfaces.filter { $0.type == type && type != .cellular }.map(\.name))
+        let own = ipv4Interfaces { names.contains(String(cString: $0.ifa_name)) ? $0.ifa_addr.map(ipv4Number) : nil }
+        return ([String(describing: type)] + path.gateways.map { "\($0)" }.sorted() + own.map { "\($0)" })
+            .joined(separator: ",")
     }
 }
 

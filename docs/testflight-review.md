@@ -79,6 +79,9 @@ A Seerr request asks the owner of your own Seerr server for a title; the app fet
 Live TV shows the channels of a tuner or channel list that the owner of the Jellyfin server has set up there. Kinofin
 brings no channels and has no place to add any. The demo server has none, so Live TV doesn't appear with it.
 
+Where the law has every app ask for an age range, such as in California and Texas, Kinofin asks for it once through
+Apple's Declared Age Range. It doesn't use, keep or send the answer.
+
 People run their own servers, most of them at home at an address without https, so the app allows plain http and asks for
 the local network, to list the servers there while one is being added and to connect to them. The audio background mode
 plays a film's sound on behind the Lock Screen and in Picture in Picture. The processing mode shows the progress of

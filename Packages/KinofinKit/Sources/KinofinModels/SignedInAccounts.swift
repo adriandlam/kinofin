@@ -25,7 +25,8 @@ import Observation
     /// Servers whose address in use hasn't answered with their ID: whatever sits at it gets no token.
     public private(set) var unverified: Set<String> = []
     /// Those of them whose first check since they came into use isn't back: nothing says yet that they are away.
-    public private(set) var pending: Set<String> = []
+    public private(set) var pending: Set<String> = [] { didSet { if pending != oldValue { pendingSince = .now } } }
+    @ObservationIgnored private var pendingSince = ContinuousClock.now
     /// What stood in the way of each server in use when none of its addresses answered, where the person gave it
     /// headers or trusted its certificate: only they can say what to do about it, so its row in Settings offers that.
     public private(set) var trouble: [String: (url: URL, what: ServerTrouble)] = [:]
@@ -113,8 +114,9 @@ import Observation
         if !pending.isEmpty { await checkUnverified() }
     }
 
-    /// `start`, for a title: over once one of its `servers` has said who it is and the rest have had `PageBuilder.patience`.
-    /// One that is asleep held up every title opened or played in the first seconds of a launch, those it doesn't have too.
+    /// `start`, for a title: over once one of its `servers` has said who it is and the rest have had
+    /// `PageBuilder.patience` since a server last did, not since the tap. One that is asleep held up every title opened
+    /// or played in the first seconds of a launch, those it doesn't have too.
     /// `preferred`: it is to play from there, so only that one is waited for, if it is among them.
     public func start(for servers: some Sequence<String>, preferring preferred: String? = nil) async {
         await load()
@@ -122,11 +124,9 @@ import Observation
         if let preferred, own.contains(preferred) { own = [preferred] }
         guard !pending.isDisjoint(with: own) else { return }
         Task { await start() }
-        var patience = PageBuilder.patience
-        while !pending.isDisjoint(with: own), patience > .zero, !Task.isCancelled {
-            await sleep(.milliseconds(20))
-            if !own.isSubset(of: unverified) { patience -= .milliseconds(20) }
-        }
+        while !pending.isDisjoint(with: own), !Task.isCancelled,
+            own.isSubset(of: unverified) || .now - pendingSince < PageBuilder.patience * Waits.pace
+        { await sleep(.milliseconds(20)) }
     }
 
     /// Every server that has yet to say who it is, asked at once.

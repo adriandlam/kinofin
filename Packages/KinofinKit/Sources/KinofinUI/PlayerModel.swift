@@ -1473,7 +1473,7 @@ import VideoToolbox
         let servedSame = engineKind == .avPlayer && (subtitleIndex == nil || isPGS(subtitleIndex)) && (index == nil || isPGS(index))
         stageSubtitle(index)
         if servedSame {
-            rememberTrackPreferences()
+            if trackChanges.commitSubtitle(.init(audio: audioIndex, subtitle: subtitleIndex)) { rememberSubtitle() }
             Task { await reporter.progress() }
             return
         }
@@ -1627,11 +1627,13 @@ import VideoToolbox
     private func rememberTrackPreferences() {
         let changed = trackChanges.commit(.init(audio: audioIndex, subtitle: subtitleIndex))
         if changed.audio { rememberAudio() }
-        if changed.subtitle {
-            TrackDefaults.remember(
-                subtitle: PlayerPolicy.track(subtitleIndex, type: .subtitle, in: streams), among: streams, forShow: showKey,
-                film: syncKey, in: prefs)
-        }
+        if changed.subtitle { rememberSubtitle() }
+    }
+
+    private func rememberSubtitle() {
+        TrackDefaults.remember(
+            subtitle: PlayerPolicy.track(subtitleIndex, type: .subtitle, in: streams), among: streams, forShow: showKey,
+            film: syncKey, in: prefs)
     }
 
     private func restoreTracks() {

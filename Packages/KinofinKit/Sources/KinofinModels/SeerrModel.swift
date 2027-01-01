@@ -423,14 +423,17 @@ public struct RequestRefusal: Equatable, Sendable {
             // Not the caller's task: the Mac's starts over when Trakt has taken a title just added, and asked for its
             // page a second time.
             let task = Task {
-                // Each page, and whether Seerr answered at all: it has none for a title that TMDB dropped.
+                // Each page, and whether Seerr answered at all: it has none (500) for a title that TMDB dropped. A
+                // proxy's "too many requests", or "Seerr is off", is no answer: it was asked for all sixty.
                 let pages = await withTaskGroup(of: (SeerrTitle?, Bool).self) { group in
                     for title in six {
                         group.addTask {
                             do {
                                 let page = try await client.title(title.mediaType, tmdbID: title.tmdbID)
                                 return (page, true)
-                            } catch SeerrError.server { return (nil, true) } catch { return (nil, false) }
+                            } catch SeerrError.server(let status) {
+                                return (nil, status == 500 || !HTTPStatus.isTemporary(status))
+                            } catch { return (nil, false) }
                         }
                     }
                     var pages: [(SeerrTitle?, Bool)] = []

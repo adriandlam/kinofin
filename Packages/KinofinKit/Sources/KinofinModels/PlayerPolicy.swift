@@ -40,6 +40,14 @@ public enum PlayerPolicy {
             guard let previous = takePrevious() else { return (false, false) }
             return (previous.audio != current.audio, previous.subtitle != current.subtitle)
         }
+
+        /// A subtitle that shows at once, while another sound can still be on its way: that one may never come, and the
+        /// sound that plays stays the one to go back to. Whether the subtitle is another one.
+        public mutating func commitSubtitle(_ current: TrackChoice) -> Bool {
+            guard let before = takePrevious() else { return false }
+            if before.audio != current.audio { previous = .init(audio: before.audio, subtitle: current.subtitle) }
+            return before.subtitle != current.subtitle
+        }
     }
 
     /// A track picked on one copy, found on another copy's file: indices differ between files, so the same language

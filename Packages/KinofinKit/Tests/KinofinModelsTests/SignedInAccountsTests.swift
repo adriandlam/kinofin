@@ -15,10 +15,13 @@ private func account(_ server: String = "s1") -> Account {
     func close() { isOpen = false }
 }
 
-@MainActor private func model(_ store: AccountStore, transport: any HTTPTransport = FakeTransport { _ in (404, Data()) }) -> SignedInAccounts {
+@MainActor private func model(
+    _ store: AccountStore, transport: any HTTPTransport = FakeTransport { _ in (404, Data()) },
+    sleep: @escaping @Sendable (Duration) async -> Void = { _ in await Task.yield() }
+) -> SignedInAccounts {
     SignedInAccounts(
         accounts: store, identity: ClientIdentity(deviceID: "phone", deviceName: "Phone"), transport: transport,
-        discover: nil, sleep: { _ in await Task.yield() })
+        discover: nil, sleep: sleep)
 }
 
 @MainActor @Suite struct SignedInAccountsTests {
@@ -198,12 +201,20 @@ private func account(_ server: String = "s1") -> Account {
                 return (200, try JSONEncoder().encode(PublicSystemInfo(id: id, serverName: "Home", version: "12")))
             })
         gate.hold { $0.url?.host() == "asleep.local" }
-        let state = model(store, transport: gate)
+        let naps = Locked(0)
+        let state = model(store, transport: gate) {
+            naps.value += 1
+            try? await Task.sleep(for: $0)
+        }
+        let opened = ContinuousClock.now
         await state.start(for: ["s2"])
         #expect(state.servers.map(\.client.token) == [nil, "awake"] && state.pending == ["s1"])
-        // On both: the other gets its moment, and no more.
+        // On both: the other gets its moment once this one has answered, and no more: the next title doesn't wait.
         await state.start(for: ["s1", "s2"])
-        #expect(state.pending == ["s1"])
+        #expect(ContinuousClock.now - opened >= PageBuilder.patience)
+        let slept = naps.value
+        await state.start(for: ["s1", "s2"])
+        #expect(naps.value == slept && state.pending == ["s1"])
         // To play from the one that is asleep isn't settled by the other.
         var isOver = false
         let named = Task {

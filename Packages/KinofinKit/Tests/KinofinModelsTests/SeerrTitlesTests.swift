@@ -77,12 +77,14 @@ import os
         #expect(seerr.requests.count == 34)
     }
 
-    /// Each six would wait ten seconds for a Seerr that isn't there: a hundred for a watchlist of sixty.
-    @Test func whileSeerrIsAwayOnlySixWaitForIt() async {
+    /// Each six would wait ten seconds for a Seerr that isn't there: a hundred for a watchlist of sixty. A proxy that
+    /// says "too many requests", or that Seerr is off, was asked for every title all the same.
+    @Test(arguments: [nil, 429, 502]) func whileSeerrIsAwayOnlySixWaitForIt(status: Int?) async {
         let away = OSAllocatedUnfairLock(initialState: true)
         let seerr = FakeTransport { request in
-            if away.withLock({ $0 }) { throw JellyfinError.unreachable }
-            return Self.page(request)
+            guard away.withLock({ $0 }) else { return Self.page(request) }
+            guard let status else { throw JellyfinError.unreachable }
+            return (status, Data())
         }
         let model = model(seerr)
         await model.learn(list(14))

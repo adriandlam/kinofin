@@ -1,4 +1,5 @@
 import Foundation
+import KinofinTestSupport
 import Synchronization
 import Testing
 @testable import KinofinKit
@@ -108,6 +109,37 @@ private func client(
     speed.start(servers.filter { $0.key == "home" })
     #expect(!(await speed.rates(for: servers, waitingUntil: .now + .seconds(30))).isEmpty)
     #expect(transport.requests.count == 3)
+}
+
+/// What the last test read is kept for each server and network, over launches, and half of it counts. Not on a mobile
+/// network, which is another one in every street, nor once a film had to step down.
+@MainActor @Test func theLastReadingStands() async throws {
+    let prefs = Preferences(defaults: testDefaults(suiteName: "last-reading-\(UUID())")!)
+    let film = LinkSpeed.floor + 1
+    let (home, away) = (client(SampleTransport()), client(SampleTransport(), host: "away.example.test"))
+    func launch(_ path: String) -> ServerSpeed {
+        let speed = ServerSpeed(prefs: prefs)
+        speed.path = path
+        return speed
+    }
+    var read = 0
+    for path in ["wifi,router-a", "cellular"] {
+        let speed = launch(path)
+        #expect(!speed.carries(film, from: "home", home))
+        #expect(speed.carries(film - 1, from: "home", home), "no test would make it lighter")
+        speed.start(["home": home])
+        read = try #require(await speed.rates(for: ["home": home], waitingUntil: .now + .seconds(30))["home"])
+        #expect(speed.carries(film, from: "home", home) == (path != "cellular"))
+    }
+    let speed = launch("wifi,router-a")
+    #expect(speed.carries(film, from: "home", home) && !speed.carries(nil, from: "home", home))
+    #expect(!speed.carries(read * 100, from: "home", home))
+    #expect(!speed.carries(film, from: "home", away) && !speed.carries(film, from: "away", home))
+    #expect(!launch("wifi,router-b").carries(film, from: "home", home))
+    speed.start(["home": home])
+    #expect(await !speed.rates(for: ["home": home], waitingUntil: .now + .seconds(30)).isEmpty)
+    speed.forget("home", home)
+    #expect(!speed.carries(film, from: "home", home) && speed.rates(for: ["home": home]).isEmpty)
 }
 
 /// Read in a slow minute, the speed stood for ten, and films came lighter over a line that was fast again. What a

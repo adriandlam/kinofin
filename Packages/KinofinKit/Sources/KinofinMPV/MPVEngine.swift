@@ -289,7 +289,12 @@ import QuartzCore
         // too, so a server that could not be reached, or failed its certificate check, was retried in silence
         // for 17 minutes behind a spinner. A drop mid-file redials without them (http.c's read loop, n9.1).
         let patience = media.isLive ? 1 : 600
-        set("stream-lavf-o", streamed ? "reconnect=1,reconnect_streamed=1,reconnect_delay_max=\(patience)" : "")
+        // What a film reads before it plays (its beginning, its index, the place) comes in pieces of 64 KB, which one
+        // connection carries. Asked for without an end, each took a new one, and that three trips to the server: an MKV
+        // went on from its middle 0.8 s later at 200 ms. One that needs only its beginning waits a trip longer now.
+        let pieces = media.isLive || converted ? "" : ",initial_request_size=65536"
+        let redials = "reconnect=1,reconnect_streamed=1,reconnect_delay_max=\(patience)"
+        set("stream-lavf-o", streamed ? redials + pieces : "")
         set("network-timeout", streamed && converted ? "20" : "60")
         // http_multiple asks for a segment while the one before it is still coming. FFmpeg did so by itself until mpv 0.42
         // took over opening the list; without it 40 s of a stream from 150 ms away took 25 s to fetch, with it 19.

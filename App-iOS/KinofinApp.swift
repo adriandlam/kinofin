@@ -1,4 +1,5 @@
 import CoreSpotlight
+@preconcurrency import DeclaredAgeRange
 import Foundation
 import KinofinKit
 import KinofinModels
@@ -83,7 +84,7 @@ struct KinofinApp: App {
         trakt.onSignOut = { [weak home] in home?.showWatchlist(nil, held: []) }
         _watchlistRequests = State(initialValue: watchlistRequests)
         _library = State(initialValue: library)
-        let playback = TouchPlayback(serverSpeed: ServerSpeed())
+        let playback = TouchPlayback(serverSpeed: ServerSpeed(prefs: .shared))
         playback.whyItCantPlay = { [weak home] item in
             let ids = item.copies.map(\.serverID)
             guard let home, let why = await home.whyItCantPlay(on: ids) else { return nil }
@@ -193,6 +194,7 @@ struct KinofinApp: App {
             .environment(away)
             .onChange(of: signedInAccounts.phase) { _, _ in Task { await away.sync() } }
             .modifier(DeviceReports(remote: remote, changed: targetsChanged))
+            .modifier(AgeRangeQuestion())
             .modifier(
                 RemoteListening(
                     remote: remote, playback: playback, inFront: inFront, inBackground: scenePhase == .background)
@@ -361,4 +363,29 @@ private struct DeviceReports: ViewModifier {
     let changed: @MainActor ([RememberedTargetEntry], [RememberedTargetEntry]) -> Void
 
     func body(content: Content) -> some View { content.onChange(of: remote.targets) { changed($0, $1) } }
+}
+
+/// California (from 1 January 2027, Civil Code 1798.501) and Texas have every app ask for the age range of whoever
+/// opens it there, and California forbids asking where no law does: iOS knows where. Nothing in Kinofin goes by an
+/// age, so the answer is dropped, and only that there was one is kept.
+private struct AgeRangeQuestion: ViewModifier {
+    @Environment(\.requestAgeRange) private var request
+    @AppStorage(Preferences.Key.askedAgeRange.rawValue) private var asked = false
+
+    func body(content: Content) -> some View {
+        content.task {
+            guard !asked, #available(iOS 26.4, *),
+                let features = try? await AgeRangeService.shared.requiredRegulatoryFeatures,
+                features.contains(.declaredAgeRangeRequired)
+            else { return }
+            do {
+                // California's four brackets.
+                _ = try await request(ageGates: 13, 16, 18)
+                asked = true
+            } catch {
+                // A No is an answer. Anything else, such as no connection, is asked again at the next launch.
+                if #available(iOS 27, *), error as? AgeRangeService.Error == .declinedOnboarding { asked = true }
+            }
+        }
+    }
 }

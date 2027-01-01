@@ -71,9 +71,13 @@ extension JellyfinClient {
 
     private var samples: [Key: Sample] = [:]
     @ObservationIgnored private var pending: [Key: Task<Void, Never>] = [:]
+    @ObservationIgnored private let prefs: Preferences?
     @ObservationIgnored private let now: @Sendable () -> ContinuousClock.Instant
 
-    public init(now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) { self.now = now }
+    /// `prefs`: where the last reading of each network is kept (`carries`).
+    public init(prefs: Preferences? = nil, now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
+        (self.prefs, self.now) = (prefs, now)
+    }
 
     public func start(_ servers: [String: JellyfinClient]) {
         guard let path, !servers.isEmpty else { return }
@@ -89,9 +93,30 @@ extension JellyfinClient {
                 // It takes five seconds at most. The app slept meanwhile, and what came says nothing of the line.
                 guard self.now() < current + .seconds(6) else { return }
                 self.samples[key] = Sample(rate: rate, expires: self.now() + .seconds(600))
+                if let rate { self.prefs?.noteTestedRate(rate, for: Self.name(key)) }
             }
         }
     }
+
+    /// Whether a film of this bitrate starts as it is without a test: an MKV waited 1.9 s for one at 10 Mbit/s and
+    /// 200 ms (2026-12-31). Up to the floor it does whatever a test reads. Above it, where it needs at most half of
+    /// what the server's last test read on this network, however long ago. Not on a mobile one: each street is another.
+    public func carries(_ bitrate: Int?, from server: String, _ client: JellyfinClient) -> Bool {
+        guard let path, let bitrate, bitrate > 0 else { return false }
+        if bitrate <= LinkSpeed.floor { return true }
+        let read = prefs?.testedRates[Self.name(Key(server: server, address: client.baseURL, path: path))]
+        return !path.hasPrefix("cellular") && bitrate <= LinkSpeed.budget((read ?? 0) / 2)
+    }
+
+    /// A film had to step down: the line isn't what it was, and the next one is tested.
+    public func forget(_ server: String, _ client: JellyfinClient) {
+        guard let path else { return }
+        let key = Key(server: server, address: client.baseURL, path: path)
+        samples[key] = nil
+        prefs?.noteTestedRate(nil, for: Self.name(key))
+    }
+
+    private static func name(_ key: Key) -> String { "\(key.server) \(key.address.absoluteString) \(key.path)" }
 
     /// Stops the server's test, if one runs: true then, and the next `start` makes it anew.
     public func callOff(_ server: String, _ client: JellyfinClient) -> Bool {

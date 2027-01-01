@@ -96,6 +96,34 @@ private let episodes: [BaseItem] = ["bristol", "edinburgh"].flatMap { server in 
         await playback.close()
     }
 
+    /// Bristol is off, and an episode of its show is on this iPhone. Asked for the show and then for the episode, it
+    /// held Play up for ten seconds and three more. `says`: it fails at once, and isn't asked twice either.
+    /// `alone`: no other server says that it doesn't have the show, which passed for a word from Bristol.
+    @Test(arguments: [(false, true), (true, true), (false, false)])
+    func aDownloadedShowPlaysWithoutItsServer(says: Bool, alone: Bool) async throws {
+        playback.downloads = try downloaded(episodes.filter { $0.id == "e2-bristol" })
+        let (off, gone) = (SilentTransport(for: .seconds(30)), FakeTransport { _ in throw JellyfinError.unreachable })
+        let bristol = SignedInServer(
+            id: "bristol", name: "Bristol",
+            client: JellyfinClient(
+                baseURL: URL(string: "https://bristol.example.com")!,
+                identity: ClientIdentity(deviceID: "p", deviceName: "Phone"), token: "t", userID: "u",
+                transport: says ? gone : off))
+        var show = BaseItem(id: "show-bristol", name: "Harbour Lights", serverID: "bristol", type: .series)
+        show.productionYear = 2021
+        await Waits.$pace.withValue(0.1) {
+            await playback.play(
+                MergedItem(serverID: "bristol", item: show), explicit: nil, start: .resume(nil),
+                servers: alone ? [bristol] : [bristol, servers[1]], down: [], display: display, prefs: prefs)
+        }
+        #expect(playback.player?.item.id == "e2-bristol" && playback.player?.localManifest != nil)
+        // Asked for the show and for its episodes, and not for the one that plays.
+        #expect(off.waitedOut == 0 && !off.paths.contains("/Items/e2-bristol"))
+        #expect(!gone.requests.contains { $0.url?.path == "/Items/e2-bristol" })
+        // Closing waits for the last report, and the silent one is as long over that.
+        if says { await playback.close() }
+    }
+
     /// `items`, each downloaded whole from its server.
     private func downloaded(_ items: [BaseItem]) throws -> TouchDownloads {
         let store = DownloadStore(root: temporaryDirectory(), freeSpace: { 1_000_000_000_000 })
