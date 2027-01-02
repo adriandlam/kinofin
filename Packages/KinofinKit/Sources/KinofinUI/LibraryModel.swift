@@ -1142,12 +1142,15 @@ import SwiftUI
     }
 
     /// A show's episodes, for Play and Shuffle: its page's, or, when that is still waiting for a server, those of the
-    /// servers that answer.
-    private func episodesToPlay(_ show: MergedItem) async -> [MergedItem] {
-        let page = detail(show)
-        if await loaded(page) { return page.playable }
-        let title = await PageBuilder.title(page.merged, servers: detailServers, down: failingIDs, saved: savedTitles(), forPlay: true)
-        return shown(title?.episodes ?? [])
+    /// servers that answer. `here`: none did, and these are on this Mac.
+    private func episodesToPlay(_ show: MergedItem) async -> (episodes: [MergedItem], here: Bool) {
+        let (page, saved) = (detail(show), savedTitles())
+        // Its page waits ten seconds for a server that is off: a show that is on this Mac plays without it, as on the
+        // iPhone.
+        if page.isFresh || !saved.holds(page.merged), await loaded(page) { return (page.playable, false) }
+        let title = await PageBuilder.title(
+            page.merged, servers: detailServers, down: failingIDs, saved: saved, forPlay: true)
+        return (shown(title?.episodes ?? []), title?.isHere == true)
     }
 
     /// The copies Play chooses between, from `details`.
@@ -1261,10 +1264,11 @@ import SwiftUI
     /// Downloads, so its file plays; the servers are asked only where it was left. `page`: its own, when Play was pressed
     /// there: the copy and tracks chosen under it go along, for a show those of its next episode. `picks`: tracks another
     /// device sent with it. `playFrom`: the server whose own library it is pressed in, which its page knows (`openedFrom`).
+    /// `here`: no server answered for its show a moment ago, so none is waited for again.
     func play(
         _ merged: MergedItem, fromStart: Bool = false, startTicks: Int64? = nil, queue: [MergedItem]? = nil,
         continuing: Bool = false, preferDownload: Bool = false, page: TitlePageModel? = nil, picks: TrackPicks? = nil,
-        playFrom: String? = nil
+        playFrom: String? = nil, here: Bool = false
     ) async {
         let playFrom = playFrom ?? (page == nil ? nil : openedFrom)
         if merged.representative.type == .playlist { return await playPlaylist(heldKey(merged.copies[0])) }
@@ -1288,11 +1292,14 @@ import SwiftUI
         let timer = sleepTimer
         await ready(for: merged, preferring: page?.selected?.serverID ?? playFrom ?? CopyRule.playFromServer())
         if merged.representative.type == .series {
-            let next = PageRules.next(in: await episodesToPlay(merged), fromBeginning: fromStart)
+            let (episodes, here) = await episodesToPlay(merged)
             guard ticket == playTicket else { return }
+            let next = PageRules.next(in: episodes, fromBeginning: fromStart)
             guard let next else { return await cannotPlay(merged) }
-            return await play(next, fromStart: fromStart, startTicks: startTicks, queue: queue, continuing: continuing,
-                preferDownload: preferDownload, page: page == nil ? nil : detail(next).model, playFrom: playFrom)
+            return await play(
+                next, fromStart: fromStart, startTicks: startTicks, queue: queue, continuing: continuing,
+                preferDownload: preferDownload, page: page == nil ? nil : detail(next).model, playFrom: playFrom,
+                here: here)
         }
         let (picked, picks) = (page?.selected, page?.takePicks(prefs: remembers ?? .shared) ?? picks)
         // A page can show what it saved, but only the server can play: never one that's down, or whose address
@@ -1303,7 +1310,9 @@ import SwiftUI
         let found: [(serverID: String, item: BaseItem)]
         // For a file from Downloads: where the title was left on any device, not only on this one.
         var left: [(serverID: String, item: BaseItem)] = []
-        if preferDownload, !saved.isEmpty {
+        if here {
+            found = []
+        } else if preferDownload, !saved.isEmpty {
             found = []
             left = await Task { await details(merged) }.value(within: savedWait) ?? []
         } else if let page = loadedDetail(merged), let told = homeModel.answersForPlay(merged, down: failingIDs),
@@ -1600,9 +1609,19 @@ import SwiftUI
     /// The server whose own library it was started in: what follows it plays from there too.
     @ObservationIgnored private(set) var playsFrom: String?
 
-    /// A collection's titles, whatever its grid's filter.
+    /// A collection's titles, whatever its grid's filter: its page's. That waits ten seconds for a server that is off.
+    /// So one that several hold is looked for as on the iPhone, unless its page has just come: Play goes on without it.
     private func collectionTitles(_ collection: MergedItem) async -> [MergedItem] {
+        await ready(for: collection)
         let members = grid(.collection(collection))
+        let there = Set(collection.copies.map(\.serverID)).subtracting(failingIDs)
+        if there.count > 1, !members.isFresh(servers: detailServers, failing: failingIDs),
+            let found = await PageBuilder.titles(
+                in: collection, servers: detailServers, down: failingIDs,
+                shown: { self.shown(self.visibility.items($0)) })
+        {
+            return found
+        }
         await load(members)
         return everything(in: members)
     }
@@ -1612,17 +1631,19 @@ import SwiftUI
     func shuffle(_ merged: MergedItem, playFrom: String? = nil) async {
         if merged.representative.type == .playlist { return await playPlaylist(heldKey(merged.copies[0]), shuffled: true) }
         let titles: [MergedItem]
+        var here = false
         if merged.representative.type == .boxSet {
             // ponytail: a show in a collection is left out; shuffling its episodes in too waits until it's wanted.
             titles = await collectionTitles(merged).filter { [ItemKind.movie, .episode].contains($0.representative.type) }
         } else {
             // Every season but the specials; a season alone isn't offered (owner, 2026-12-05).
-            titles = PageRules.regularEpisodes(await episodesToPlay(merged))
+            let found = await episodesToPlay(merged)
+            (titles, here) = (PageRules.regularEpisodes(found.episodes), found.here)
         }
         var order = titles.shuffled()
         guard !order.isEmpty else { return await cannotPlay(merged) }
         let first = order.removeFirst()
-        await play(first, fromStart: true, queue: order, playFrom: playFrom)
+        await play(first, fromStart: true, queue: order, playFrom: playFrom, here: here)
     }
 
     /// What the player asks for next: Up Next's title, or an episode picked in it. One of the queue's leaves the queue

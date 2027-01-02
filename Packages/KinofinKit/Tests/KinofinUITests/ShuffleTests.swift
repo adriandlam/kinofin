@@ -33,7 +33,17 @@ private let server = FakeTransport { request in
     return try homeServer.handle(request)
 }
 
-@MainActor private func library() async throws -> LibraryModel {
+/// Home's server, and in Edinburgh another that holds the collection too.
+private struct TwoServers: HTTPTransport {
+    let home = FakeTransport { try server.handle($0) }
+    let edinburgh: any HTTPTransport
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        try await (request.url?.host() == "edinburgh.example.com" ? edinburgh : home).send(request)
+    }
+}
+
+@MainActor private func library(_ two: TwoServers? = nil) async throws -> LibraryModel {
     let folder = try scratchFolder()
     let store = AccountStore(
         file: folder.appending(path: "accounts.json"), credentials: CredentialStore(keychain: FakeKeychain(), service: "t"))
@@ -41,11 +51,17 @@ private let server = FakeTransport { request in
         Account(
             serverID: "s1", serverName: "home", baseURL: URL(string: "https://jellyfin.example.com")!, userID: "u1",
             userName: "alex", primaryImageTag: nil), token: "T1")
+    if two != nil {
+        await store.add(
+            Account(
+                serverID: "s2", serverName: "edinburgh", baseURL: URL(string: "https://edinburgh.example.com")!,
+                userID: "u1", userName: "alex", primaryImageTag: nil), token: "T2")
+    }
     let library = makeLibrary(
-        accounts: store, identity: ClientIdentity(deviceID: "D1", deviceName: "Mac"), transport: server,
+        accounts: store, identity: ClientIdentity(deviceID: "D1", deviceName: "Mac"), transport: two ?? server,
         cache: HomeCache(file: folder.appending(path: "home.json")),
         imageCache: DiskImageCache(directory: folder.appending(path: "images")))
-    await library.refreshHome()
+    if two == nil { await library.refreshHome() }
     return library
 }
 
@@ -102,6 +118,34 @@ private func ids(_ items: [MergedItem]) -> [String] { items.map(\.representative
     let box = MergedItem(serverID: "s1", item: BaseItem(id: "box1", name: "Lighthouse Films", serverID: "s1", type: "BoxSet"))
     await library.play(box)
     #expect(library.playing?.item.id == "m3" && library.queue.map(ids) == ["m2", "m1"])
+}
+
+/// Edinburgh has the collection too, and is off: Play and Shuffle waited its ten seconds out, though home had every
+/// film at once. From a page that has just come, nothing is asked again.
+@MainActor @Test func aCollectionStartsWithoutAServerThatDoesNotAnswer() async throws {
+    let box = MergedItem(
+        id: "box",
+        copies: ["s1", "s2"].map {
+            ItemCopy(serverID: $0, item: BaseItem(id: "box1", name: "Lighthouse Films", serverID: $0, type: "BoxSet"))
+        })
+    let asleep = SilentTransport(for: .seconds(30))
+    let model = try await library(TwoServers(edinburgh: asleep))
+    await Waits.$pace.withValue(0.1) {
+        await model.play(box)
+        #expect(model.playing?.item.id == "m3" && model.queue.map(ids) == ["m2", "m1"])
+        model.playing = nil
+        await model.shuffle(box)
+        #expect(Set([model.playing?.item.id ?? ""] + ids(model.queue ?? [])) == ["m1", "m2", "m3"])
+    }
+    #expect(asleep.waitedOut == 0)
+
+    let both = TwoServers(edinburgh: FakeTransport { try server.handle($0) })
+    let opened = try await library(both)
+    await opened.load(opened.grid(.collection(box)))
+    func lists() -> Int { both.home.requests.count { $0.url?.query()?.contains("parentId=box1") == true } }
+    let asked = lists()
+    await opened.play(box)
+    #expect(asked > 0 && lists() == asked && opened.playing?.item.id == "m3")
 }
 
 /// A collection with nothing in it says that, not that its files can't be played.
