@@ -389,7 +389,8 @@ private struct AddServerSheet: View {
                             Image(decorative: qr, scale: 1).interpolation(.none).resizable()
                                 .accessibilityLabel(FirstRunPresentation.qrCodeLabel)
                         } else {
-                            ProgressView().controlSize(.small).tint(.black)
+                            // On white, where the dark window's own spinner is white too (`PendingIcon`).
+                            ProgressView().controlSize(.small).environment(\.colorScheme, .light)
                         }
                     }
                     .frame(width: 140, height: 140)
@@ -866,7 +867,8 @@ private struct QuickConnectStep: View {
                     .transition(.opacity)
                     .accessibilityLabel(FirstRunPresentation.qrCodeLabel)
             } else {
-                ProgressView().controlSize(.small).tint(.black).transition(.opacity)
+                // On white, where the dark window's own spinner is white too (`PendingIcon`).
+                ProgressView().controlSize(.small).environment(\.colorScheme, .light).transition(.opacity)
             }
         }
         .frame(width: 168, height: 168)
