@@ -191,6 +191,13 @@ private func server(_ name: String, profiles: [String] = ["HD-1080p"]) -> SeerrQ
         // The approval wait has the Requests tile's name.
         let waiting = RequestPagePresentation(title: upcoming.with(status: .needsApproval), choices: [], options: nil, canRequest: false, now: now)
         #expect(waiting.status?.headline == "Requested" && waiting.status?.detail == "Needs Approval")
+        #expect(waiting.statusSymbol == "clock")
+        // There: the way to its own page, by what it is.
+        let there = RequestPagePresentation(
+            title: upcoming.with(status: .available), choices: [], options: nil, canRequest: false, now: now)
+        #expect(there.status?.headline == "In Library" && there.statusSymbol == "checkmark")
+        #expect(RequestPagePresentation.way(to: upcoming).title == "Go to Movie")
+        #expect(RequestPagePresentation.way(to: title("Signal Hill", .tv)).title == "Go to Show")
     }
 
     /// A title not in the library shows its ratings as a library title does (owner, 2026-12-17): the Tomatometer

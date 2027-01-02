@@ -945,6 +945,24 @@ private func seerrTitle(_ id: Int, _ name: String, _ status: SeerrStatus, type: 
     await waitUntil { page.title.status == .notRequested }
 }
 
+/// Arrived while its request page was open: the way to its own page comes first, as under the page's status.
+@MainActor @Test func anArrivedTitleOpensFromItsRequestPagesRows() async throws {
+    let folder = try scratchFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let (app, library) = try await signedIn(folder)
+    _ = await withSeerr(library)
+    library.path = [.request(seerrTitle(1001, "The Long Voyage", .available))]
+    let rows = CommandBarModel(library: library, app: app).here.shown
+    #expect(rows.first?.title == "Go to Movie")
+    rows.first?.run()
+    await waitUntil { library.path.count == 2 }
+    guard case .item(let item)? = library.path.last else {
+        Issue.record("no library page")
+        return
+    }
+    #expect(item.title == "The Long Voyage")
+}
+
 /// Every item in the menu bar's File, View, Go and Help menus and on a request page has a row in ⌘K, found by typing
 /// its name (owner, 2026-12-06: "should be able to do everything in the app with just command bar"). Read from the
 /// sources, so a menu item added without a row fails here. The Playback and Title menus are tables, checked entry by

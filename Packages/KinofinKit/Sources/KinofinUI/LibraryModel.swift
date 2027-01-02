@@ -461,6 +461,13 @@ import SwiftUI
             } else {
                 open(found)
             }
+        } else if case .request(let page)? = path.last, page.id == title.id {
+            // Go to Movie on that very page: a second one over it didn't say that nothing was found.
+            cards.show(
+                CornerCard(
+                    symbol: "exclamationmark.triangle.fill", symbolColor: Palette.red,
+                    title: "Can’t Open \(title.title)",
+                    detail: "It isn’t on a server you’re signed in to, or Kinofin can’t reach the server."))
         } else {
             path.append(.request(title))
         }
