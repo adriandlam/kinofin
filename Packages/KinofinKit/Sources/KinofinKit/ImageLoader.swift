@@ -11,7 +11,7 @@ public actor ImageLoader {
     public static let downloadsAtOnce = 6
     /// The most that waits for later: a fling down a long grid leaves rows behind it, and past this many the oldest
     /// asked for is let go rather than fetched for nobody.
-    public static let laterAtOnce = 80
+    static let laterAtOnce = 80
 
     /// The file the phone keeps a picture under: its address, hashed (the token goes in a header, never in the name). A
     /// tagged one goes by its title and tag alone: a server has another address away from home, where what was seen at
