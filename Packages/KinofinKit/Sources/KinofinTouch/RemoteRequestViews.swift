@@ -17,6 +17,8 @@ private struct RemoteRequestPageContent: View {
     let page: RequestPageModel
     let initialTitle: SeerrTitle
     @Environment(TraktModel.self) private var trakt: TraktModel?
+    @Environment(\.inFront) private var inFront
+    @State private var arrived: SeerrTitle?
 
     var body: some View {
         RequestPageView(values: RequestPagePresentation(title: page.title, choices: page.choices, options: page.options, canRequest: page.canRequest,
@@ -30,10 +32,13 @@ private struct RemoteRequestPageContent: View {
             cancel: { await page.cancel() },
             load: { if !page.loaded || page.failed { await page.load() } }, options: page.options, profilesSettled: page.profilesSettled, loaded: page.loaded,
             failed: page.failed, failureMessage: page.loadFailure?.message,
-            retry: { await page.load() }, retryOptions: { await page.retryOptions() }, initialTitle: initialTitle,
+            retry: { await page.load() }, retryOptions: { await page.retryOptions() },
+            openInLibrary: { arrived = page.title }, initialTitle: initialTitle,
             related: AnyView(RemoteRequestRecommendations(title: initialTitle)))
-            .modifier(LibraryDestinationToolbar())
-            .task { await page.load() }
+        .modifier(LibraryDestinationToolbar())
+        .navigationDestination(item: $arrived) { LibraryDestinationView(destination: .request($0)) }
+        .task { await page.load() }
+        .task(id: inFront) { if inFront { await page.follow() } }
     }
 }
 

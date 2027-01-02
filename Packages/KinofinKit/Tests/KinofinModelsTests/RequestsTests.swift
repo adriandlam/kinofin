@@ -835,6 +835,39 @@ private final class Hits: @unchecked Sendable {
         #expect(page.canCancel && page.loadFailure == nil)
     }
 
+    /// How much of it had arrived and the time left stood still for as long as its page was open.
+    @Test func anOpenPageFollowsItsDownload() async {
+        let media = Locked(#""status":2"#)
+        let transport = FakeTransport { request in
+            if request.url!.path.hasSuffix("/auth/me") { return (200, Data(#"{"id":9,"permissions":2}"#.utf8)) }
+            if request.url!.path.contains("/service/") { return (200, Data("[]".utf8)) }
+            let info = media.value
+            let answer = #"{"id":603,"title":"The Paper Fleet","mediaInfo":{\#(info)}}"#
+            return info.isEmpty ? (503, Data()) : (200, Data(answer.utf8))
+        }
+        let client = SeerrClient(
+            baseURL: URL(string: "https://seerr.example.com")!, credential: .apiKey("key"), transport: transport)
+        let seerr = SeerrModel(client: { client })
+        let page = seerr.page(title(603, "The Paper Fleet", .requested))
+        func asks() -> Int { transport.requests.count { $0.url!.path.hasSuffix("/movie/603") } }
+        await page.load()
+        let open = Task { await page.follow(every: .milliseconds(20)) }
+        defer { open.cancel() }
+        media.value = #""status":3,"downloadStatus":[{"size":8,"sizeLeft":2}]"#
+        await waitUntil { page.title.download?.fraction == 0.75 }
+        // Seerr is away for a moment: what the page shows stays, without an error nobody asked for.
+        media.value = ""
+        let before = asks()
+        await waitUntil { asks() > before + 1 }
+        #expect(page.title.download?.fraction == 0.75 && !page.failed)
+        media.value = #""status":5"#
+        await waitUntil { page.title.status == .available }
+        // It is here: nothing left to ask about.
+        let last = asks()
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(asks() == last)
+    }
+
     @Test func bothQualitiesWhere4KIsRefusedKeep1080pAsRequested() async {
         let refusing = FakeTransport { request in
             guard request.httpMethod == "POST" else { return (503, Data()) }

@@ -556,6 +556,7 @@ public struct RequestRefusal: Equatable, Sendable {
     public var refusal: RequestRefusal?
     @ObservationIgnored private weak var seerr: SeerrModel?
     @ObservationIgnored private var pageLoad = UUID()
+    @ObservationIgnored private var asked = ContinuousClock.now
     /// An empty set tracks a movie copy until its quality status changes.
     @ObservationIgnored private var pendingSeasons: [Bool: Set<Int>] = [:]
     private var cancelling = false
@@ -610,11 +611,33 @@ public struct RequestRefusal: Equatable, Sendable {
     /// A show's Request asks which seasons first.
     public var asksSeasons: Bool { title.mediaType == .tv }
 
+    /// On its way here: what Seerr says of it changes by itself.
+    private var underWay: Bool {
+        switch title.status {
+        case .requested, .needsApproval, .searching, .downloading: true
+        case .notRequested, .declined, .comingSoon, .available: false
+        }
+    }
+
+    /// While the page is in front: how much has arrived and the time left stood still until it was opened again. Each
+    /// minute, as often as Seerr asks Radarr and Sonarr, and at once after a longer time away.
+    public func follow(every pause: Duration = .seconds(60)) async {
+        while true {
+            do { try await Task.sleep(until: asked + pause, clock: .continuous) } catch { return }
+            // Asked meanwhile, as the page opened or for what was done on it.
+            guard asked + pause <= .now else { continue }
+            asked = .now
+            if underWay, !requesting, !cancelling { await load(quietly: true) }
+        }
+    }
+
     /// The full page, fetched each time it opens so its state is Seerr's latest; what Request may ask for alongside.
-    public func load() async {
+    /// `quietly`: nobody asked, so without an answer the page stays as it is.
+    public func load(quietly: Bool = false) async {
         let ticket = UUID(); pageLoad = ticket
+        asked = .now
         guard let seerr, let client = await seerr.client() else {
-            guard pageLoad == ticket else { return }
+            guard pageLoad == ticket, !quietly else { return }
             (loadFailure, loaded) = (.unreachable, true)
             return
         }
@@ -662,7 +685,7 @@ public struct RequestRefusal: Equatable, Sendable {
             let mark = seerr.watchlistStatuses[full.id]
             if mark != full.status, mark != nil || seerr.canCancel(full) { seerr.outdateRequests() }
         } catch {
-            guard pageLoad == ticket else { return }
+            guard pageLoad == ticket, !quietly else { return }
             loadFailure = error as? SeerrError ?? .unreachable
         }
         // Not once Radarr and Sonarr have answered too: only Request's menu needs them, and waits by itself

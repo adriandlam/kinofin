@@ -9,6 +9,7 @@ struct RequestPage: View {
     let model: RequestPageModel
     @Environment(LibraryModel.self) private var library
     @Environment(\.openURL) private var openURL
+    @Environment(\.appearsActive) private var appearsActive
     /// Request's choices are open.
     @State private var choosing = false
     @State private var confirmingCancel = false
@@ -43,6 +44,7 @@ struct RequestPage: View {
         .ignoresSafeArea(edges: .top)
         .background(Palette.window)
         .task { await model.load() }
+        .task(id: appearsActive) { if appearsActive { await model.follow() } }
         .navigationTitle(title.title)
         .toolbar(removing: .title)
     }

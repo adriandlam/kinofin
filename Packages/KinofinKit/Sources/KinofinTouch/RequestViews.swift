@@ -386,6 +386,8 @@ struct RequestPageView: View {
     var retry: @MainActor () async -> Void = {}
     /// Request's menu: the profiles asked for again after they failed to load.
     var retryOptions: (@MainActor () async -> Void)? = nil
+    /// Its own page, with Play, once it has arrived.
+    var openInLibrary: @MainActor () -> Void = {}
     var initialTitle: SeerrTitle? = nil
     var related: AnyView? = nil
     var requestOverlay: AnyView? = nil
@@ -594,6 +596,13 @@ struct RequestPageView: View {
     /// Under how far a download is: another quality while one is open (4K after 1080p), Seerr's page, Cancel Request.
     @ViewBuilder private var statusEntries: some View {
         Section {
+            if SeerrInLibrary.looks(values.title) {
+                let movie = values.title.mediaType == .movie
+                Button(
+                    movie ? "Go to Movie" : TouchItemMenu.title(.goToShow),
+                    systemImage: movie ? TouchItemMenu.openSymbol : TouchItemMenu.symbol(.goToShow),
+                    action: openInLibrary)
+            }
             if values.canRequest && !failed { selection.item(choose: { choose($0, target: $1) }) }
             openInSeerr
         } header: {
