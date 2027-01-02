@@ -61,7 +61,6 @@ private struct RemoteTitleContent: View {
     @State private var relatedTo: [String] = []
     /// More Like This's place has been in view: its searches run from then on, not on every page opened.
     @State private var relatedWanted = false
-    @State private var warmedSeason = false
     @State private var question: DestructiveQuestion?
 
     init(model: TitlePageModel, partialShow: SeerrTitle?, from: MergedItem?, server: String?) {
@@ -124,7 +123,6 @@ private struct RemoteTitleContent: View {
                 elsewhere: remote.destinationDevice != nil)
         }
         let values = page.playing(tracks?.copy)
-        let firstSeasonArtwork = firstSeasonArtwork(in: values)
         let visibleRelated = browsePreferences?.visibility.items(related) ?? related
         let matchedDownloads = downloads.forTitle(model.merged, prefer: downloadServerID)
         let active = downloads.titleProgress(matchedDownloads, isShow: model.item.type == .series)
@@ -229,12 +227,6 @@ private struct RemoteTitleContent: View {
                 guard let playingCopy, downloads.local(playingCopy) == nil else { return }
                 await playing?.wakeDisk(of: playingCopy, servers: home.servers)
             }
-            .task(id: firstSeasonArtwork, priority: .utility) {
-                let requests = firstSeasonArtwork
-                guard !requests.isEmpty, !warmedSeason, !Task.isCancelled else { return }
-                warmedSeason = true
-                await TouchPrefetch.shared.pictures(requests)
-            }
             // Once the page knows its copies: Trakt's scores while signed in there, then, for a movie or show with no
             // Tomatometer yet, Seerr's, once a session. Nothing waits on them; the badges land in the ratings row the page
             // already keeps.
@@ -282,10 +274,6 @@ private struct RemoteTitleContent: View {
         picture.frame.size =
             UIDevice.current.userInterfaceIdiom == .phone
             ? CGSize(width: max(size.width, size.height), height: min(size.width, size.height)) : size
-    }
-    private func firstSeasonArtwork(in values: PagePresentation) -> [URLRequest] {
-        guard TouchPrefetch.shared.allowed, model.loaded else { return [] }
-        return Array(values.episodes.lazy.compactMap(\.row.picture).prefix(ImageLoader.laterAtOnce))
     }
 
     /// More's entries, by the rule every tile's menu follows.

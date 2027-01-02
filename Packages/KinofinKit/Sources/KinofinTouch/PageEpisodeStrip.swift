@@ -26,7 +26,7 @@ struct PageEpisodeStrip: View {
         let saved = downloads?.savedIDs ?? []
         ScrollView(.horizontal) {
             LazyHStack(alignment: .top, spacing: 16) {
-                ForEach(rows) { episode in
+                ForEach(rows.enumerated(), id: \.element.id) { index, episode in
                     let downloaded = episode.merged.copies.contains {
                         saved.contains(Download.id(serverID: $0.serverID, itemID: $0.item.id))
                     }
@@ -37,6 +37,10 @@ struct PageEpisodeStrip: View {
                     }
                     .buttonStyle(TilePress()).hoverEffect(.lift, isEnabled: !episode.dimmed).id(episode.id)
                     .disabled(episode.dimmed)
+                    // The next few, as in Home's rows. The page asked for the season's first eighty, wherever it stood.
+                    .prefetchArtwork(
+                        in: rows, after: index, count: 4, enabled: true, landscape: true, request: \.row.picture
+                    )
                     .accessibilityElement(children: .ignore).accessibilityLabel(
                         episode.accessibilityLabel + (downloaded ? ", Downloaded" : "")
                     )
