@@ -181,8 +181,14 @@ private final class CountingDefaults: TestDefaults {
         }
     }
 
-    func activate() async {
+    /// Each session opens its socket in a task of its own: on a busy machine only after the first lists are in.
+    func start() async {
         await model.setActive(true)
+        await waitUntil { sockets.opened.count { !$0.isClosed } == model.servers.count }
+    }
+
+    func activate() async {
+        await start()
         model.select(.target(deviceID: "mac"))
     }
 
@@ -1308,7 +1314,7 @@ private func movie(_ id: String = "movie", name: String = "Movie") -> MergedItem
         web["Client"] = "Jellyfin Web"
         web["DeviceName"] = "Browser"
         let h = try Harness(first: [web])
-        await h.model.setActive(true)
+        await h.start()
         h.model.select(.target(deviceID: "web"))
         h.model.command(.setVolume(60))
         await waitUntil { h.sleeps.waits.contains(.seconds(4)) }
@@ -1837,7 +1843,7 @@ private func movie(_ id: String = "movie", name: String = "Movie") -> MergedItem
         #expect(h.sockets.opened.allSatisfy { $0.isClosed && $0.sent.last == #"{"MessageType":"SessionsStop"}"# })
         #expect(h.model.state == state && h.model.destination == .target(deviceID: "mac"))
         try h.backend.set("s1", sessions: [session(volume: 70)])
-        await h.model.setActive(true)
+        await h.start()
         #expect(h.model.state?.volume.value == 70)
         #expect(h.sockets.opened.count == 4 && h.model.destination == .target(deviceID: "mac"))
         await h.finish()
