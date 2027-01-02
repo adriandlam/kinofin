@@ -1776,7 +1776,12 @@ import SwiftUI
     /// asked as the Mac woke behind another app got no answer: the network wasn't up yet.
     func becameActive() async {
         async let page: Void = loadShownPage()
+        // Beside Home, as on iPhone and iPad: an open Favorites waited for all of Home and for the playlists. Not with
+        // a mark still to be sent: Home does that first, and the list would come without it.
+        async let grid: Void = waiting.isEmpty ? loadShownGrid() : ()
         await refreshHome(unlessFresh: true)
+        await grid
+        // Lost as the network woke, its question is asked again. A list that came is fresh, and nothing is asked.
         await loadShownGrid()
         await page
     }

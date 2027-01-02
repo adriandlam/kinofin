@@ -1007,6 +1007,58 @@ private func found(_ id: String, _ name: String, _ type: String = "Movie") -> Me
     #expect(lists("Movie") > movies && lists("Series") == shows)
 }
 
+/// An open Favorites is asked for beside Home: what was marked on another device came into it only after all of Home
+/// and the playlists.
+@MainActor @Test func activationRenewsAnOpenGridBesideHome() async throws {
+    let folder = try scratchFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let (library, gate, server) = await gatedLibrary(folder)
+    func lists() -> Int { server.requests.count { $0.url?.query()?.contains("IsFavorite") == true } }
+    library.sidebar = .favorites
+    await library.load(library.grid(.favorites))
+    let asked = lists()
+    let then = Date()
+    library.now = { then.addingTimeInterval(GridRules.freshFor + 1) }
+    gate.hold { $0.url?.path == "/Items/Latest" }
+    let active = Task { await library.becameActive() }
+    await gate.untilHeld()
+    await waitUntil { lists() > asked }
+    // Home gives a held question up after ten seconds: then the grid was asked for too.
+    #expect(library.homeModel.isRefreshing)
+    gate.open()
+    await active.value
+    #expect(asked > 0 && lists() == asked + 1)
+}
+
+/// Home sends a favourite that waited for its server. Asked for before that, the list would come without it, and stand
+/// so for five minutes.
+@MainActor @Test func aWaitingFavouriteIsSentBeforeItsGridIsAskedFor() async throws {
+    let folder = try scratchFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let offline = Locked(false)
+    let server = FakeTransport { request in
+        if offline.value { throw JellyfinError.unreachable }
+        return request.url?.path == "/System/Info/Public"
+            ? (200, Fixture.data("public-info.json")) : try homeServer.handle(request)
+    }
+    let (_, library) = try await signedIn(folder, server: server)
+    library.sidebar = .favorites
+    await library.load(library.grid(.favorites))
+    let movie = try #require(library.home?.recentMovies.first { !$0.isFavorite })
+    offline.value = true
+    await library.setFavorite(movie, true)
+    offline.value = false
+    try #require(library.waiting.count == 1)
+    let before = server.requests.count
+    let then = Date()
+    library.now = { then.addingTimeInterval(GridRules.freshFor + 1) }
+    await library.becameActive()
+    let asked = server.requests.dropFirst(before)
+    let sent = try #require(asked.firstIndex { $0.httpMethod == "POST" && $0.url?.path.contains("Favorite") == true })
+    let listed = try #require(asked.firstIndex { $0.url?.query()?.contains("IsFavorite") == true })
+    #expect(sent < listed)
+}
+
 /// Asleep, a Mac isn't told what was watched elsewhere, or added: Play on a show's open page started the episode
 /// already seen on the TV. Awake it asks again for the page on screen, and for a grid that has gone stale.
 @MainActor @Test func awakeAgainWhatIsOnScreenIsAskedFor() async throws {
