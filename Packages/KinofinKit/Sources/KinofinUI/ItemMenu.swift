@@ -89,6 +89,24 @@ extension ItemMenu {
         }
     }
 
+    /// Rate's list: stars out of five as on iPhone, half a star a point, with Trakt's own words. The rating given has
+    /// the check, and Remove Rating comes last.
+    @MainActor static func ratings(_ mine: Int?, rate: @escaping @MainActor (Int?) -> Void) -> [CommandAction] {
+        let ratings = (1...10).reversed().map { n in
+            CommandAction(
+                id: "\(n)", title: "\(TraktRules.stars(forRating: n).formatted())  \(TraktRating.word(n))", symbol: "",
+                checked: mine == n
+            ) { rate(n) }
+        }
+        let remove = CommandAction(id: "remove-rating", title: "Remove Rating", symbol: "star.slash") { rate(nil) }
+        return mine == nil ? ratings : ratings + [remove]
+    }
+
+    /// The same for a title that isn't in the library: its request page's.
+    @MainActor static func ratings(_ title: TraktTitle, library: LibraryModel) -> [CommandAction] {
+        ratings(library.trakt.rating(title)) { n in Task { await library.rateOnTrakt(title, n) } }
+    }
+
     /// An entry's own list, for its submenu and its page in the bar: Play From's copies, Open With's apps (each app's
     /// path its id), Add to Playlist's New Playlist… then playlists, Rate on Trakt's 10 to 1 then Remove Rating, and
     /// Download's copies. Empty for the rest.
@@ -118,13 +136,7 @@ extension ItemMenu {
                 CommandAction(id: playlist.playlistID, title: playlist.title, symbol: "") { Task { await library.add(item, to: playlist) } }
             }
         case .rateOnTrakt:
-            // Stars out of five as on iPhone, half a star a point, with Trakt's own words; the rating given has the check.
-            let mine = library.trakt.rating(item)
-            let ratings = (1...10).reversed().map { n in
-                CommandAction(id: "\(n)", title: "\(TraktRules.stars(forRating: n).formatted())  \(TraktRating.word(n))", symbol: "", checked: mine == n) { Task { await library.rateOnTrakt(item, n) } }
-            }
-            guard mine != nil else { return ratings }
-            return ratings + [CommandAction(id: "remove-rating", title: "Remove Rating", symbol: "star.slash") { Task { await library.rateOnTrakt(item, nil) } }]
+            return ratings(library.trakt.rating(item)) { n in Task { await library.rateOnTrakt(item, n) } }
         case .download(let copies):
             return downloadCopies(item, copies: copies, library: library).map { copy in
                 CommandAction(
@@ -207,19 +219,15 @@ struct ItemMenuContent: View {
     @ViewBuilder private func entry(for entry: ItemMenuEntry) -> some View {
         let title = ItemMenuRule.title(entry)
         switch entry {
-        case .playFrom, .addToPlaylist, .rateOnTrakt:
+        case .playFrom, .addToPlaylist:
             Menu(title) {
                 ForEach(ItemMenu.choices(entry, item: item, copies: copies, library: library)) { choice in
-                    // New Playlist… and Remove Rating stand apart from the list they change.
-                    if choice.id == "remove-rating" { Divider() }
-                    if entry == .rateOnTrakt, choice.id != "remove-rating" {
-                        Toggle(choice.title, isOn: Binding(get: { choice.checked }, set: { _ in choice.run() }))
-                    } else {
-                        Button(choice.title) { choice.run() }
-                        if choice.id == "new-playlist" { Divider() }
-                    }
+                    Button(choice.title) { choice.run() }
+                    // New Playlist… stands apart from the list it changes.
+                    if choice.id == "new-playlist" { Divider() }
                 }
             }
+        case .rateOnTrakt: RatingMenu(ratings: ItemMenu.choices(entry, item: item, copies: copies, library: library))
         // Every app that plays movies, opening the file straight from the server (Plezy's external player).
         case .openWith:
             Menu(title) {
@@ -275,4 +283,22 @@ extension EnvironmentValues {
     @Entry var playlistEntry: PlaylistEntryAction? = nil
     /// The Downloads page: a menu's Play there is of the file.
     @Entry var playsDownloads = false
+}
+
+/// Rate and its list. Remove Rating stands apart from the ratings.
+struct RatingMenu: View {
+    let ratings: [CommandAction]
+
+    var body: some View {
+        Menu(ItemMenuRule.title(.rateOnTrakt)) {
+            ForEach(ratings) { rating in
+                if rating.id == "remove-rating" {
+                    Divider()
+                    Button(rating.title) { rating.run() }
+                } else {
+                    Toggle(rating.title, isOn: Binding(get: { rating.checked }, set: { _ in rating.run() }))
+                }
+            }
+        }
+    }
 }

@@ -200,6 +200,49 @@ private func seerrClient(_ transport: any HTTPTransport) -> SeerrClient {
     #expect(trakt.rating(show) == nil)
 }
 
+/// A title no server has goes on the Watchlist and is rated from its request page, as on the iPhone: in its … menu and
+/// in the command bar. Signed out of Trakt neither is there.
+@MainActor @Test func aRequestPageListsAndRatesOnTrakt() async throws {
+    let folder = try scratchFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let world = TraktTestServer()
+    let library = await setUp(world, folder: folder)
+    await library.useSeerr(seerrClient(FakeTransport { _ in (404, Data()) }))
+    let title = TraktTitle(kind: .movie, title: "Far Shore", year: 2027, ids: TraktIDs(tmdb: 6001))
+    let page = library.seerr.page(try #require(title.seerrTitle))
+    library.path = [.request(page.title)]
+    /// The … menu, as a right click opens it.
+    func menu() throws -> NSMenu {
+        let rows = Color.clear.contentShape(.rect).contextMenu { RequestMoreRows(model: page) }.environment(library)
+        let (host, window) = offscreen(rows, size: CGSize(width: 100, height: 100))
+        host.layoutSubtreeIfNeeded()
+        return try #require(host.menu(for: try mouse(.rightMouseDown, at: NSPoint(x: 50, y: 50), in: window)))
+    }
+    func bar(_ typed: String) -> [CommandAction] {
+        let bar = CommandBarModel(library: library)
+        bar.query = typed
+        return bar.rows.compactMap { if case .action(let action) = $0 { action } else { nil } }
+    }
+    #expect(try menu().items.allSatisfy { !["Add to Watchlist", "Rate"].contains($0.title) })
+    _ = await library.trakt.signIn(authenticate: approveTraktSignIn)
+    await waitUntil { library.trakt.onWatchlist(title) == false }
+    world.trakt.withLock { $0["/sync/watchlist"] = (201, #"{"added":{"movies":1}}"#) }
+
+    let opened = try menu()
+    #expect(opened.items.map(\.title).starts(with: ["Add to Watchlist", "Rate"]))
+    opened.performActionForItem(at: 0)
+    await waitUntil { library.cards.cards.last?.title == "Added to Watchlist" }
+    #expect(try menu().items.first?.title == "Remove from Watchlist")
+    let ratings = try #require(opened.items[1].submenu)
+    ratings.performActionForItem(at: 0)
+    await waitUntil { library.trakt.rating(title) == 10 }
+
+    #expect(bar("watchlist").contains { $0.title == "Remove from Watchlist" })
+    let rate = try #require(bar("rate").first { $0.title == "Rate" }?.list)
+    try #require(rate.rows().first { $0.title == "Remove Rating" }).run()
+    await waitUntil { library.trakt.rating(title) == nil }
+}
+
 @MainActor @Test func signOutRevokesAndForgets() async throws {
     let folder = try scratchFolder()
     defer { try? FileManager.default.removeItem(at: folder) }

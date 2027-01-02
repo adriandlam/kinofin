@@ -726,6 +726,10 @@ import SwiftUI
         if let failure = await trakt.rate(item, rating) { showTraktFailure(failure) }
     }
 
+    func rateOnTrakt(_ title: TraktTitle, _ rating: Int?) async {
+        if let failure = await trakt.rate(title, rating) { showTraktFailure(failure) }
+    }
+
     private func showTraktFailure(_ failure: TraktChangeFailure) {
         cards.show(CornerCard(symbol: "exclamationmark.triangle.fill", symbolColor: Palette.red,
             title: TraktChangeFailure.title, detail: failure.message))
