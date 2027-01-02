@@ -153,7 +153,7 @@ struct RequestPage: View {
 
     private var menu: some View {
         Menu {
-            OpenInSeerr(model: model)
+            RequestMoreRows(model: model)
         } label: {
             Image(systemName: "ellipsis")
         }
@@ -212,6 +212,28 @@ struct RequestPage: View {
             }
             .transition(.opacity.animation(Motion.easeOut(Motion.fade)))
         }
+    }
+}
+
+/// What … opens: Trakt's Watchlist and Rate, as on the iPhone, then Seerr's page.
+struct RequestMoreRows: View {
+    let model: RequestPageModel
+    @Environment(LibraryModel.self) private var library
+
+    var body: some View {
+        let title = TraktRules.title(model.title)
+        let entries = TraktRules.requestEntries(watchlisted: library.trakt.onWatchlist(title))
+        ForEach(entries, id: \.self) { entry in
+            if entry == .rateOnTrakt {
+                RatingMenu(ratings: ItemMenu.ratings(title, library: library))
+            } else {
+                Button(ItemMenuRule.title(entry)) {
+                    Task { await library.setTraktWatchlist(title, entry == .addToWatchlist) }
+                }
+            }
+        }
+        if !entries.isEmpty { Divider() }
+        OpenInSeerr(model: model)
     }
 }
 

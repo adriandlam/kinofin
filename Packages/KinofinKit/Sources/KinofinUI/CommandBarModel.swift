@@ -746,8 +746,8 @@ struct CommandSection: Identifiable {
         pick.profileID == nil ? pick.detail : [pick.group ?? pick.quality.title, pick.detail].compactMap { $0 }.joined(separator: ", ")
     }
 
-    /// A request page's own: Request in the quality chosen, the trailer, Seerr's page, and Cancel Request, which
-    /// asks first.
+    /// A request page's own: Request in the quality chosen, the trailer, Trakt's Watchlist and Rate, Seerr's page, and
+    /// Cancel Request, which asks first.
     private func requestActions(_ page: RequestPageModel) -> [CommandAction] {
         let library = library
         var rows: [CommandAction] = []
@@ -771,6 +771,17 @@ struct CommandSection: Identifiable {
         }
         if let trailer = title.trailerURL {
             rows.append(CommandAction(id: "trailer", title: "Watch Trailer", symbol: "film", keywords: ["preview", "teaser"]) { NSWorkspace.shared.open(trailer) })
+        }
+        let onTrakt = TraktRules.title(title)
+        for entry in TraktRules.requestEntries(watchlisted: library.trakt.onWatchlist(onTrakt)) {
+            var row = CommandAction(
+                id: "\(entry.base)", title: ItemMenuRule.title(entry), symbol: TouchItemMenu.symbol(entry),
+                keywords: ["trakt"]
+            ) { Task { await library.setTraktWatchlist(onTrakt, entry == .addToWatchlist) } }
+            if entry == .rateOnTrakt {
+                row.list = CommandList(title: row.title) { ItemMenu.ratings(onTrakt, library: library) }
+            }
+            rows.append(row)
         }
         if let url = page.seerrURL {
             rows.append(CommandAction(id: "open-in-seerr", title: "Open in Seerr", symbol: "arrow.up.forward.square", keywords: ["web", "browser"]) { NSWorkspace.shared.open(url) })
