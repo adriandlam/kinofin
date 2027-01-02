@@ -310,7 +310,15 @@ import UIKit
                     for: next, explicit: nil, setting: playFrom ?? CopyRule.playFrom(prefs), down: down)
                 let details = await PageBuilder.details(next, servers: servers, skipping: down, until: enough)
                 if testsSpeed {
-                    self.serverSpeed?.start(Self.speedClients(servers, answering: Set(details.map(\.serverID))))
+                    let clients = Self.speedClients(servers, answering: Set(details.map(\.serverID)))
+                    let copies = PageRules.copies(details, names: [:])
+                    // Nothing to choose between, and it starts untested: every card had loaded 1.5 MB for it.
+                    let carried =
+                        copies.count == 1 && self.saved(next).isEmpty
+                        && clients[copies[0].serverID].map {
+                            self.serverSpeed?.carries(copies[0].source.bitrate, from: copies[0].serverID, $0) == true
+                        } == true
+                    if !carried { self.serverSpeed?.start(clients) }
                 }
                 return (next, details, servers)
             }
