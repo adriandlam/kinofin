@@ -2203,10 +2203,11 @@ import VideoToolbox
             return
         }
         if !isLive {
-            tasks.append(
-                Task { [weak session, client, itemID = copy.itemID] in
-                    await session?.loadSegments(from: client, itemID: itemID)
-                })
+            let segments: Task<Void, Never> = Task { [weak session, client, itemID = copy.itemID] in
+                await session?.loadSegments(from: client, itemID: itemID)
+            }
+            tasks.append(segments)
+            extras.load(for: session, of: item, after: segments)
         }
         #if os(iOS)
         tasks.append(Task { [weak self] in
@@ -2216,7 +2217,6 @@ import VideoToolbox
         })
         #endif
         if item.seriesID != nil { tasks.append(Task { [weak self] in await self?.loadEpisodes() }) }
-        if !isLive { extras.load(for: session) }
     }
 
     private func isPGS(_ index: Int?) -> Bool {

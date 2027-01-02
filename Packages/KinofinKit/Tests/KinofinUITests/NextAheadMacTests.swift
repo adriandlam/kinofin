@@ -63,6 +63,10 @@ import Testing
         static func film(_ id: String) -> BaseItem {
             var item = BaseItem(id: id, name: "Film \(id)", serverID: "s1", type: .movie)
             item.runTimeTicks = 3_000 * PlaybackClock.tick
+            item.chapters = [
+                Chapter(startPositionTicks: 0, name: "Low Tide"),
+                Chapter(startPositionTicks: PlaybackClock.ticks(600), name: "The Harbour"),
+            ]
             item.mediaSources = [MediaSource(id: id, container: "mkv", supportsDirectPlay: true)]
             return item
         }
@@ -108,6 +112,14 @@ import Testing
         func reports(_ id: String) -> Int {
             ["", "/Progress", "/Stopped"].map { asked("/Sessions/Playing\($0)", id).count }.reduce(0, +)
         }
+    }
+
+    /// Its server was asked for the whole film twice: for Play, and a moment later for its chapters and scene previews.
+    @Test func aStartReadsItsTitleOnce() async throws {
+        let stage = try await Stage()
+        let model = try await stage.play(to: 10)
+        await stage.waits { !model.extras.chapters.isEmpty }
+        #expect(stage.transport.requests.count { $0.url?.path == "/Items/a" } == 1)
     }
 
     /// Opened at the switch, the picture was gone for as long as the next file took to open. Its card is up for seconds

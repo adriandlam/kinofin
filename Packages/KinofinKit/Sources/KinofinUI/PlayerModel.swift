@@ -1044,11 +1044,11 @@ import VideoToolbox
             if let segments = saved.segments { session.use(segments) }
         }
         if !isLive {
-            // For a download too: its server, when it is there, has the scene thumbnails, which aren't saved.
-            extras.load(for: session)
-            Task { [weak session, client, itemID = copy.itemID] in
+            let segments: Task<Void, Never> = Task { [weak session, client, itemID = copy.itemID] in
                 await session?.loadSegments(from: client, itemID: itemID)
             }
+            // For a download too: its server, when it is there, has the scene thumbnails, which aren't saved.
+            extras.load(for: session, of: item, after: segments)
             loadEpisodes()
         }
         begin(opened)

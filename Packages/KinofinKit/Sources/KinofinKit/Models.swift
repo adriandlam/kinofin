@@ -140,6 +140,9 @@ public struct BaseItem: Codable, Hashable, Identifiable, Sendable {
     public var recursiveItemCount: Int?
     /// Where chapters start, for the player's timeline ticks; only `/Items/{id}` sends them.
     public var chapters: [Chapter]?
+    /// Its scene thumbnails; only `/Items/{id}` sends them (`WholeItem`). Nil where nobody has said whether it has any,
+    /// as in a list. Never kept on disk: a server makes them long after the title came.
+    public var previews: ScenePreviews?
     /// Trailers on the web (YouTube and the like), for Watch Trailer.
     public var remoteTrailers: [RemoteTrailer]?
     /// How many trailers of its own and special features the server has for it; only `/Items/{id}` says.

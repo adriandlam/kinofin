@@ -171,11 +171,13 @@ import Testing
         #expect(first.facts.map(\.label) == ["Director", "Audio", "Subtitles"])
         #expect(page.copies(names: [:]).isEmpty && page.answeringServers.isEmpty && page.failed.isEmpty)
         #expect(first.sources.count == 1 && first.infoCopies.isEmpty)
-        // The same answer changes nothing of it.
+        // The same answer changes nothing of it: it only says now that there are no scene thumbnails.
         try shelf.answer()
         await page.load(servers: shelf.servers, down: [])
         let then = shelf.values(page, down: [])
-        #expect(page.loaded && page.item == Shelf.full() && then.canPlay)
+        var answered = page.item
+        answered.previews = nil
+        #expect(page.loaded && page.item.previews != nil && answered == Shelf.full() && then.canPlay)
         #expect(
             (then.cast, then.metadata, then.facts, then.backdrop) == (
                 first.cast, first.metadata, first.facts, first.backdrop

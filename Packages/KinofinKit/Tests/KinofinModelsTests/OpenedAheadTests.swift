@@ -89,6 +89,10 @@ private final class CountedLine: BitrateTestTransport {
         ) -> BaseItem {
             var item = BaseItem(id: id, name: id, serverID: "s", type: "Movie")
             item.runTimeTicks = 3_000 * PlaybackClock.tick
+            item.chapters = [
+                Chapter(startPositionTicks: 0, name: "Low Tide"),
+                Chapter(startPositionTicks: PlaybackClock.ticks(600), name: "The Harbour"),
+            ]
             let hdr = MediaStream(type: .video, index: 0, codec: "hevc", videoRange: "HDR", videoRangeType: "HDR10")
             item.mediaSources = [
                 MediaSource(
@@ -173,6 +177,15 @@ private final class CountedLine: BitrateTestTransport {
         let stopped = try #require(stage.asked("/Sessions/Playing/Stopped", "a").first)
         let started = try #require(stage.asked("/Sessions/Playing", "b").first)
         #expect(stopped < started, "or the end of the one would end the other")
+        await stage.playback.close()
+    }
+
+    /// Its server was asked for the whole film twice: for Play, and a moment later for its chapters and scene previews.
+    @Test func aStartReadsItsTitleOnce() async throws {
+        let stage = try Stage()
+        let model = try await stage.play()
+        await waitUntil { !model.extras.chapters.isEmpty }
+        #expect(stage.transport.requests.count { $0.url?.path == "/Items/a" } == 1)
         await stage.playback.close()
     }
 

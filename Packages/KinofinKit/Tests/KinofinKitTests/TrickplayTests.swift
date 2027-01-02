@@ -5,7 +5,7 @@ import KinofinTestSupport
 import Testing
 
 private let item = """
-    {"Id":"m1","Name":"Night Ferry","Type":"Movie","Trickplay":{"m1":{
+    {"Id":"m1","ServerId":"s","Name":"Night Ferry","Type":"Movie","Trickplay":{"m1":{
       "320":{"Width":320,"Height":180,"TileWidth":10,"TileHeight":10,"ThumbnailCount":642,"Interval":10000,"Bandwidth":1},
       "480":{"Width":480,"Height":270,"TileWidth":10,"TileHeight":10,"ThumbnailCount":642,"Interval":10000,"Bandwidth":1}}}}
     """
@@ -27,4 +27,21 @@ private let item = """
     // Past the last thumbnail, the last one.
     #expect(trickplay.frame(at: 999_999)?.sheet == 6)
     #expect(try await client.trickplay(itemID: "m1", sourceID: "other") == nil)
+}
+
+/// A title asked for by itself brings its thumbnails along. A list of them that can't be read doesn't cost the title,
+/// and on disk they aren't kept with it.
+@Test func aWholeTitleBringsItsThumbnails() async throws {
+    let odd = item.replacing(#""Width":320"#, with: #""Width":"wide""#)
+    let client = JellyfinClient(
+        baseURL: URL(string: "https://jellyfin.example.com")!,
+        identity: ClientIdentity(deviceID: "D", deviceName: "Mac"), token: "T", userID: "u1",
+        transport: FakeTransport { (200, Data(($0.url?.path == "/Items/m1" ? item : odd).utf8)) })
+    let whole = try await client.item(id: "m1")
+    #expect(whole.name == "Night Ferry" && whole.previews?.copy("m1")?.width == 320)
+    #expect(whole.previews?.copy("other") == nil)
+    let unread = try await client.item(id: "m2")
+    #expect(unread.name == "Night Ferry" && unread.previews == nil)
+    let saved = try JSONDecoder().decode(BaseItem.self, from: JSONEncoder().encode(whole))
+    #expect(saved.name == "Night Ferry" && saved.previews == nil)
 }
