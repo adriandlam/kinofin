@@ -98,6 +98,34 @@ func addServerSheetRenders(_ step: FirstRunModel.Step) async throws {
     try await settledCapture(view, size: nil, name: "add-server-\(step)")
 }
 
+/// Quick Connect's white card shows that its code is on the way, on first run's page and on the Add Server sheet: the
+/// dark windows' own spinner was white on it, and the card only empty.
+@MainActor @Test(arguments: [false, true]) func theWhiteCardShowsItsSpinner(sheet: Bool) async throws {
+    let folder = try scratchFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let gate = GatedTransport(server(standardRoutes))
+    gate.hold { $0.url?.path == "/QuickConnect/Initiate" }
+    defer { gate.open() }
+    let app = makeApp(gate, folder: folder)
+    await app.start()
+    let model = try #require(app.firstRun)
+    model.go(to: .enterAddress)
+    model.address = "jellyfin.example.com"
+    await model.next()
+    model.go(to: .quickConnect)
+    let size = CGSize(width: 900, height: 800)
+    let view = FirstRunView(model: model, cancel: sheet ? {} : nil).frame(width: size.width, height: size.height)
+    let window = farWindow(view, size: size)
+    defer { window.orderOut(nil) }
+    // The other one stands beside "Waiting", on the page itself.
+    func spinners() -> [NSAppearance.Name?] {
+        descendants(of: window.contentView ?? NSView()).filter { $0 is NSProgressIndicator }
+            .map { $0.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) }
+    }
+    await waitUntil { spinners().count == 2 }
+    #expect(model.quickConnectCode == nil && spinners().count { $0 == .aqua } == 1)
+}
+
 /// A provider's sign-in that fails says why on the page its button is on: the sign-in window only closes.
 @MainActor @Test func aFailedProviderSignInShowsOnItsPage() async throws {
     let folder = try scratchFolder()
