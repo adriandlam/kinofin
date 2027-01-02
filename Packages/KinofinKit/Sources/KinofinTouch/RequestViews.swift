@@ -597,11 +597,8 @@ struct RequestPageView: View {
     @ViewBuilder private var statusEntries: some View {
         Section {
             if SeerrInLibrary.looks(values.title) {
-                let movie = values.title.mediaType == .movie
-                Button(
-                    movie ? "Go to Movie" : TouchItemMenu.title(.goToShow),
-                    systemImage: movie ? TouchItemMenu.openSymbol : TouchItemMenu.symbol(.goToShow),
-                    action: openInLibrary)
+                let way = RequestPagePresentation.way(to: values.title)
+                Button(way.title, systemImage: way.symbol, action: openInLibrary)
             }
             if values.canRequest && !failed { selection.item(choose: { choose($0, target: $1) }) }
             openInSeerr
@@ -687,7 +684,7 @@ struct RequestPageView: View {
                 DownloadProgressRing(progress: max(0.04, bar)).padding(1.25)
                     .frame(width: statusRing * 1.2, height: statusRing)
             } else {
-                Image(systemName: statusSymbol)
+                Image(systemName: status == nil ? "plus" : values.statusSymbol)
                     .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
                     // VoiceOver took the checkmark to mean that the button is selected.
                     .accessibilityHidden(true)
@@ -711,15 +708,6 @@ struct RequestPageView: View {
 
     @ScaledMetric(relativeTo: .body) private var actionMinWidth: CGFloat = 120
     @ScaledMetric(relativeTo: .body) private var statusRing: CGFloat = 20
-
-    private var statusSymbol: String {
-        guard values.status != nil else { return "plus" }
-        switch values.title.status {
-        case .needsApproval, .comingSoon: return "clock"
-        case .declined: return "xmark"
-        default: return "checkmark"
-        }
-    }
 
     private var information: some View {
         let first = initialTitle ?? values.title

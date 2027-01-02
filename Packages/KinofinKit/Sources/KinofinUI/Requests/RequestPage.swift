@@ -2,9 +2,8 @@ import KinofinKit
 import KinofinModels
 import SwiftUI
 
-/// A title not in the library (boards `Request`, `Request-Downloading`): the movie page's layout from Seerr's data.
-/// Request opens its choices, the qualities Seerr has (`RequestChoices`); once asked for, it reads Requested and the
-/// download's line and bar sit under the actions.
+/// A title not in the library (board `Request`): the movie page's layout from Seerr's data. Request opens its choices,
+/// the qualities Seerr has (`RequestChoices`); once asked for, its status stands there.
 struct RequestPage: View {
     let model: RequestPageModel
     @Environment(LibraryModel.self) private var library
@@ -12,7 +11,14 @@ struct RequestPage: View {
     @Environment(\.appearsActive) private var appearsActive
     /// Request's choices are open.
     @State private var choosing = false
+    /// A click waits for Seerr's choices, or for the title to be found in the library.
+    @State private var waiting = false
     @State private var confirmingCancel = false
+
+    /// The iPhone's words for the status.
+    private var values: RequestPagePresentation {
+        RequestPagePresentation(title: model.title, choices: [], options: nil, canRequest: model.canRequest)
+    }
 
     var body: some View {
         let title = model.title
@@ -31,9 +37,16 @@ struct RequestPage: View {
                         menu
                     }
                     .padding(.top, 12)
+                    .animation(Motion.easeOut(Motion.fade), value: values.status?.headline)
+                    // On the row: the status that asked is gone once the answer is yes.
+                    .confirms($confirmingCancel, words: .cancelRequest(title.title), cancel: "Keep Request") {
+                        Task { await library.cancelRequest(model) }
+                    }
                     if let failure = model.loadFailure { DownLine(text: failure.message) { await model.load() } }
-                    StatusLine(title: title)
-                        .animation(Motion.easeOut(Motion.fade), value: title.status)
+                    // Request stands there again, and nothing else says why.
+                    if title.status == .declined {
+                        Text("Declined").font(.system(size: 13, weight: .semibold)).padding(.top, 16)
+                    }
                 }
                 about(title).padding(.horizontal, 40)
                 cast(title)
@@ -61,52 +74,86 @@ struct RequestPage: View {
             mine: library.trakt.rating(TraktRules.title(title)))
     }
 
-    @ViewBuilder private var requestButton: some View {
-        if model.failed {
-            EmptyView()
-        } else if model.canRequest {
-            Button { Task { choosing = await library.beginRequest(model) } } label: {
-                HStack(spacing: 5) { Image(systemName: "plus"); Text("Request") }
+    /// Request until it is asked for and Seerr has said yes, then how far it is: a click on that opens what can be done
+    /// about it, as on the iPhone (owner, 2027-01-01).
+    private var requestButton: some View {
+        let busy = waiting || model.requesting
+        return Group {
+            if let status = values.status {
+                Menu {
+                    RequestStatusRows(
+                        model: model, amount: values.amount, open: { wait { await library.openSeerr(model.title) } },
+                        request: ask, cancel: { confirmingCancel = true })
+                } label: {
+                    HStack(spacing: 6) {
+                        if let bar = status.bar, !busy {
+                            DownloadRing(fraction: max(0.04, bar), size: 13)
+                        } else {
+                            PendingIcon(systemName: values.statusSymbol, pending: busy)
+                                .font(.system(size: 12, weight: .semibold))
+                                // VoiceOver takes a checkmark to mean that the button is selected.
+                                .accessibilityHidden(true)
+                        }
+                        Text(status.headline)
+                        // As Resume has its time left.
+                        if let detail = status.detail {
+                            Text(detail).fontWeight(.regular).opacity(0.7).monospacedDigit()
+                        }
+                        Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
+                    }
+                    .frame(minWidth: Self.width)
+                }
+                .menuIndicator(.hidden)
+                .menuStyle(.button)
+                .buttonStyle(GlassCapsuleStyle())
+                .fixedSize()
+                .accessibilityLabel(status.headline)
+                .accessibilityValue(status.detail ?? "")
+                .transition(.opacity)
+            } else if !model.failed {
+                Button(action: ask) {
+                    HStack(spacing: 5) {
+                        PendingIcon(systemName: "plus", pending: busy, onWhite: true)
+                        Text("Request")
+                    }
+                    .frame(minWidth: Self.width)
                     .padding(.horizontal, 20).frame(height: 36)
                     .modifier(HalfHover())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.defaultAction)
+                .fixedSize()
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Palette.buttonPrimaryLabel)
+                .background(Palette.buttonPrimary, in: .capsule)
+                .clipShape(.capsule)
+                .help("Choose what to request")
+                .transition(.opacity)
             }
-            .buttonStyle(.plain)
-            .keyboardShortcut(.defaultAction)
-            .fixedSize()
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(Palette.buttonPrimaryLabel)
-            .background(Palette.buttonPrimary, in: .capsule)
-            .clipShape(.capsule)
-            .opacity(model.requesting ? 0.5 : 1)
-            .disabled(model.requesting)
-            .help("Choose what to request")
-            .popover(isPresented: $choosing, arrowEdge: .bottom) {
-                RequestChoices(model: model) { pick in Task { await library.askForRequest(model, pick: pick) } }
-            }
-            .transition(.opacity)
-        } else {
-            // A status on glass, the tile's green check and grey word at the page's size: not a button, so it
-            // neither dims as a disabled one nor answers the pointer.
-            HStack(spacing: 6) {
-                Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(.green)
-                Text("Requested").foregroundStyle(Palette.onMediaSecondary)
-            }
-            .font(.system(size: 14, weight: .medium))
-            .padding(.horizontal, 20)
-            .frame(height: 36)
-            .glassEffect(.regular, in: .capsule)
-            .accessibilityElement(children: .combine)
-            .transition(.opacity)
+        }
+        .popover(isPresented: $choosing, arrowEdge: .bottom) {
+            RequestChoices(model: model) { pick in Task { await library.askForRequest(model, pick: pick) } }
+        }
+    }
+
+    /// Room for Requested, so Trailer and More hold still as Request turns into it.
+    private static let width: CGFloat = 108
+
+    private func ask() { wait { choosing = await library.beginRequest(model) } }
+
+    /// The menu an entry was chosen in has closed: the button it came from shows that it is at work.
+    private func wait(_ action: @escaping () async -> Void) {
+        guard !waiting, !model.requesting else { return }
+        waiting = true
+        Task.immediate {
+            await action()
+            waiting = false
         }
     }
 
     private var menu: some View {
         Menu {
-            if let url = model.seerrURL { Button("Open in Seerr") { openURL(url) } }
-            if model.canCancel {
-                Divider()
-                Button("Cancel Request", role: .destructive) { confirmingCancel = true }
-            }
+            OpenInSeerr(model: model)
         } label: {
             Image(systemName: "ellipsis")
         }
@@ -115,9 +162,6 @@ struct RequestPage: View {
         .buttonStyle(GlassCapsuleStyle(circle: true))
         .help("More")
         .accessibilityLabel("More")
-        .confirms($confirmingCancel, words: .cancelRequest(model.title.title), cancel: "Keep Request") {
-            Task { await library.cancelRequest(model) }
-        }
     }
 
     private func about(_ title: SeerrTitle) -> some View {
@@ -171,30 +215,41 @@ struct RequestPage: View {
     }
 }
 
-/// Under the actions once asked for: what's happening on the left, when it's ready on the right, and the download's
-/// accent bar (the watch bar's twin).
-struct StatusLine: View {
-    let title: SeerrTitle
+/// What a click on a request's status opens: the iPhone's entries, in its order.
+struct RequestStatusRows: View {
+    let model: RequestPageModel
+    /// How much of it has come, over the entries: "2.3 of 7.8 GB".
+    var amount: String?
+    let open: () -> Void
+    let request: () -> Void
+    let cancel: () -> Void
 
     var body: some View {
-        if let label = Self.label(title.status) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text(label).fontWeight(.semibold).foregroundStyle(Palette.onMedia)
-                    Spacer(minLength: 12)
-                    let line = RequestsRules.line(title)
-                    if line != label { Text(line).monospacedDigit().foregroundStyle(Palette.onMediaSecondary) }
-                }
-                .font(.system(size: 13))
-                if let bar = RequestsRules.bar(title) {
-                    ProgressBar(fraction: bar, fill: .accentColor, spoken: "downloaded")
-                }
-            }
-            .frame(width: 300)
-            .padding(.top, 16)
-            .transition(.opacity)
+        if let amount { Section(amount) { entries } } else { entries }
+        if model.canCancel {
+            Divider()
+            Button("Cancel Request", role: .destructive, action: cancel)
         }
     }
 
-    static func label(_ status: SeerrStatus) -> String? { RequestRules.statusLabel(status) }
+    @ViewBuilder private var entries: some View {
+        if SeerrInLibrary.looks(model.title) {
+            Button(RequestPagePresentation.way(to: model.title).title, action: open)
+        }
+        // Beside one asked for already it says which: 4K after 1080p.
+        if model.canRequest {
+            let quality = model.asksSeasons ? nil : model.directQuality
+            Button(quality.map { "Request in \($0.title)" } ?? "Request…", action: request)
+        }
+        OpenInSeerr(model: model)
+    }
+}
+
+private struct OpenInSeerr: View {
+    let model: RequestPageModel
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        if let url = model.seerrURL { Button("Open in Seerr") { openURL(url) } }
+    }
 }

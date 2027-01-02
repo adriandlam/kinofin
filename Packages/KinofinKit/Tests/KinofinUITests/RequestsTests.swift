@@ -135,6 +135,113 @@ private final class Posts: @unchecked Sendable {
     #expect(page.title.status == .notRequested && library.cards.cards.last?.title == "Request Cancelled")
 }
 
+/// A click on a request's status opens what can be done about it, as on the iPhone (owner, 2027-01-01): Cancel Request
+/// was in …, and a film that had arrived said Requested, with no way to it.
+@MainActor
+@Test(arguments: [
+    (
+        #""status":3,"downloadStatus":[{"size":7800000000,"sizeLeft":5500000000}]"#, 2,
+        ["2.3 of 7.8 GB", "Request in 4K", "Open in Seerr", "Cancel Request"]
+    ),
+    (#""status":5"#, 5, ["Go to Movie", "Request in 4K", "Open in Seerr"]),
+])
+func aRequestsStatusOpensWhatFitsIt(media: String, request: Int, rows: [String]) async throws {
+    let folder = try scratchFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let (_, library) = try await signedIn(folder)
+    await library.useSeerr(
+        SeerrClient(
+            baseURL: URL(string: "https://seerr.example.com")!, credential: .apiKey("K"),
+            transport: FakeTransport { asked in
+                let path = asked.url!.path
+                // May ask for 4K too, and choose no profile: each quality is one click.
+                if path.hasSuffix("/auth/me") { return (200, Data(#"{"permissions":1056,"id":9}"#.utf8)) }
+                if path.hasSuffix("/movie/603") {
+                    let mine = #"{"id":7,"status":\#(request),"requestedBy":{"id":9}}"#
+                    let info = #"{\#(media),"requests":[\#(mine)]}"#
+                    return (200, Data(#"{"id":603,"title":"The Paper Fleet","mediaInfo":\#(info)}"#.utf8))
+                }
+                return Fixture.seerrServices(asked) ?? (404, Data())
+            }))
+    let page = library.seerr.page(title(603, "The Paper Fleet", .requested))
+    await page.load()
+    await library.seerr.loadRequestOptions()
+    var chosen: [String] = []
+    let amount = RequestPagePresentation(title: page.title, choices: [], options: nil, canRequest: false).amount
+    let status = RequestStatusRows(
+        model: page, amount: amount, open: { chosen.append("open") }, request: { chosen.append("request") },
+        cancel: { chosen.append("cancel") })
+    let (host, window) = offscreen(
+        Color.clear.contentShape(.rect).contextMenu { status }, size: CGSize(width: 100, height: 100))
+    host.layoutSubtreeIfNeeded()
+    let menu = try #require(host.menu(for: try mouse(.rightMouseDown, at: NSPoint(x: 50, y: 50), in: window)))
+    #expect(menu.items.filter { !$0.isSeparatorItem && !$0.title.isEmpty }.map(\.title) == rows)
+    for name in ["Go to Movie", "Request in 4K", "Cancel Request"] {
+        if let index = menu.items.firstIndex(where: { $0.title == name }) { menu.performActionForItem(at: index) }
+    }
+    await waitUntil { chosen.count == rows.count - 2 || chosen.count == 2 }
+    #expect(chosen == (rows[0] == "Go to Movie" ? ["open", "request"] : ["request", "cancel"]))
+}
+
+/// On its way to Seerr it stays Request, with a spinner for its plus: it said Requested before Seerr had answered, and
+/// Request once more where Seerr said no.
+@MainActor @Test func aRequestOnItsWayIsntRequestedYet() async throws {
+    let folder = try scratchFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let (_, library) = try await signedIn(folder)
+    let gate = GatedTransport(
+        FakeTransport { asked in
+            if asked.httpMethod == "POST" { return (201, Data("{}".utf8)) }
+            guard asked.url?.path.hasSuffix("/movie/603") == true else { return (404, Data()) }
+            return (200, Data(#"{"id":603,"title":"The Paper Fleet"}"#.utf8))
+        })
+    gate.hold { $0.httpMethod == "POST" }
+    await library.useSeerr(
+        SeerrClient(baseURL: URL(string: "https://seerr.example.com")!, credential: .apiKey("K"), transport: gate))
+    let page = library.seerr.page(title(603, "The Paper Fleet", .notRequested))
+    let window = farWindow(
+        RequestPage(model: page).environment(library), size: CGSize(width: 1000, height: 800))
+    defer { window.orderOut(nil) }
+    /// Whether the white button stands on the page: nothing else there is white for 60 points in a row.
+    func offersRequest() -> Bool {
+        guard let view = window.contentView?.superview, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+        else { return false }
+        view.layoutSubtreeIfNeeded()
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let scale = rep.pixelsWide / Int(view.bounds.width)
+        for y in stride(from: 0, to: rep.pixelsHigh, by: 12 * scale) {
+            var run = 0
+            for x in 0..<(200 * scale) {
+                let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)
+                let white = color.map { min($0.redComponent, $0.greenComponent, $0.blueComponent) > 0.9 }
+                run = white == true ? run + 1 : 0
+                if run >= 60 * scale { return true }
+            }
+        }
+        return false
+    }
+    await waitUntil { page.loaded && offersRequest() }
+    let sending = Task { await library.sendRequest(page, quality: .hd) }
+    await gate.untilHeld()
+    // Time for the page to say something else.
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(page.requesting && library.cards.cards.isEmpty && offersRequest())
+    gate.open()
+    await sending.value
+    #expect(page.title.status == .requested && library.cards.cards.last?.title == "Requested")
+    await waitUntil { !offersRequest() }
+}
+
+/// Go to Movie where no server here has it after all: a card says so, and the page isn't opened a second time.
+@MainActor @Test func aTitleNoServerHasSaysSo() async throws {
+    let folder = try scratchFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let (_, library) = try await signedIn(folder)
+    library.path = [.request(title(4242, "Not Here", .requested))]
+    await library.openSeerr(title(4242, "Not Here", .available))
+    #expect(library.path.count == 1 && library.cards.cards.last?.title == "Can’t Open Not Here")
+}
+
 /// A Seerr title that's in the library opens the library's page, with Play.
 @MainActor @Test func availableBecomesLibraryPage() async throws {
     let folder = try scratchFolder()

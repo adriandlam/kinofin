@@ -161,6 +161,19 @@ public struct RequestPagePresentation: Equatable, Sendable {
         guard title.status == .downloading, let download = title.download, let size = download.size else { return nil }
         return DownloadRules.progressSize(Int64(size * download.fraction), of: Int64(size))
     }
+    /// Before the status' words, where a download has its ring.
+    public var statusSymbol: String {
+        switch title.status {
+        case .needsApproval, .comingSoon: "clock"
+        default: "checkmark"
+        }
+    }
+    /// What leads from a title that has arrived to its own page, with Play.
+    public static func way(to title: SeerrTitle) -> (title: String, symbol: String) {
+        title.mediaType == .movie
+            ? ("Go to Movie", TouchItemMenu.openSymbol)
+            : (TouchItemMenu.title(.goToShow), TouchItemMenu.symbol(.goToShow))
+    }
     public let canRequest: Bool
     public let choices: [RequestChoiceRow]
     public let accessibilityLabel: String

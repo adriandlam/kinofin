@@ -719,7 +719,7 @@ struct CommandSection: Identifiable {
             id: "seerr-\(title.id)", title: title.title, symbol: title.mediaType == .movie ? "film" : "tv", art: title.stillURL ?? title.posterURL,
             run: open.run)
         guard [.notRequested, .declined].contains(title.status) else {
-            row.detail = StatusLine.label(title.status) ?? "Requested"
+            row.detail = RequestRules.statusLabel(title.status) ?? "Requested"
             return row
         }
         row.detail = title.year.map(String.init)
@@ -752,6 +752,13 @@ struct CommandSection: Identifiable {
         let library = library
         var rows: [CommandAction] = []
         let title = page.title
+        if SeerrInLibrary.looks(title) {
+            let way = RequestPagePresentation.way(to: title)
+            rows.append(
+                CommandAction(id: "go-to-title", title: way.title, symbol: way.symbol, keywords: ["play", "library"]) {
+                    Task { await library.openSeerr(title) }
+                })
+        }
         if page.canRequest {
             rows.append(
                 Self.choosing(

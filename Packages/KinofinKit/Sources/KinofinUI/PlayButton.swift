@@ -2,7 +2,7 @@ import KinofinKit
 import KinofinModels
 import SwiftUI
 
-/// "Play", or "Resume" with its time left inside the button at weight 400 and 70 %.
+/// "Play", or "Resume" with its time left inside the button at weight 400 and 70 %. For a white button.
 struct PlayLabel: View {
     let title: String
     var timeLeft: String?
@@ -10,7 +10,7 @@ struct PlayLabel: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            PendingIcon(systemName: "play.fill", pending: pending).font(.system(size: 12))
+            PendingIcon(systemName: "play.fill", pending: pending, onWhite: true).font(.system(size: 12))
             Text(title)
             if let timeLeft {
                 Text(timeLeft).fontWeight(.regular).opacity(0.7).monospacedDigit().padding(.leading, 2)
@@ -124,16 +124,20 @@ struct TryAgainButton: View {
     }
 }
 
-/// A symbol, or a spinner in its place: nothing around it moves.
+/// A symbol, or a spinner in its place: nothing around it moves. `onWhite`: on a white button, where the dark windows'
+/// own spinner is as white as the button.
 struct PendingIcon: View {
     let systemName: String
     let pending: Bool
+    var onWhite = false
 
     var body: some View {
         Image(systemName: systemName)
             .opacity(pending ? 0 : 1)
             .overlay {
-                if pending { ProgressView().controlSize(.mini) }
+                if pending {
+                    ProgressView().controlSize(.mini).environment(\.colorScheme, onWhite ? .light : .dark)
+                }
             }
     }
 }
