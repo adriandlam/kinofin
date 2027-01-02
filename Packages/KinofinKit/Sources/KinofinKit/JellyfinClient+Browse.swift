@@ -255,7 +255,9 @@ extension JellyfinClient {
     }
 
     public func item(id: String) async throws -> BaseItem {
-        try await send("GET", "/Items/\(segment(id))", query: [URLQueryItem(name: "userId", value: userID)])
+        let whole: WholeItem = try await send(
+            "GET", "/Items/\(segment(id))", query: [URLQueryItem(name: "userId", value: userID)])
+        return whole.item
     }
 
     public func seasons(seriesID: String) async throws -> [BaseItem] {

@@ -256,7 +256,8 @@ import Testing
         await playback.close()
     }
 
-    /// Chapters, the segments they name and the scene previews: one answer holds them, and it was asked for twice.
+    /// Chapters, the segments they name and the scene previews: one answer holds them, and it was asked for twice. Play
+    /// has it already, and doesn't ask for it again.
     @Test func chaptersAndPreviewsComeFromOneAnswer() async throws {
         let transport = FakeTransport { _ in
             (200, Data(#"""
@@ -267,12 +268,28 @@ import Testing
         }
         let client = JellyfinClient(baseURL: URL(string: "https://bristol.example.com")!,
             identity: ClientIdentity(deviceID: "p", deviceName: "Phone"), token: "t", userID: "alex", transport: transport)
-        let extras = PlayerExtras(client: client, copy: PlayableCopy(serverID: "s", serverName: "Bristol", itemID: "film", source: MediaSource(id: "src", container: "mkv")))
-        extras.load(for: PlaybackSession(prefs: Preferences(defaults: testDefaults(suiteName: "play-from-page-\(UUID())")!), sleep: { _ in }))
+        let copy = PlayableCopy(
+            serverID: "s", serverName: "Bristol", itemID: "film", source: MediaSource(id: "src", container: "mkv"))
+        let session = PlaybackSession(
+            prefs: Preferences(defaults: testDefaults(suiteName: "play-from-page-\(UUID())")!), sleep: { _ in })
+        let extras = PlayerExtras(client: client, copy: copy)
+        extras.load(for: session)
         await waitUntil { extras.trickplay != nil && !extras.chapters.isEmpty }
         for _ in 0..<50 { await Task.yield() }
         #expect(transport.requests.map { $0.url!.path } == ["/Items/film"])
         #expect(extras.chapters.map(\.name) == ["Opening", "The Harbour"] && extras.trickplay?.thumbnailCount == 20)
+
+        let opened = PlayerExtras(client: client, copy: copy)
+        opened.load(for: session, of: try await client.item(id: "film"))
+        await waitUntil { opened.trickplay != nil }
+        #expect(opened.chapters.map(\.name) == ["Opening", "The Harbour"] && transport.requests.count == 2)
+        // Another copy's answer says nothing of this one.
+        var other = try await client.item(id: "film")
+        other.serverID = "edinburgh"
+        let second = PlayerExtras(client: client, copy: copy)
+        second.load(for: session, of: other)
+        await waitUntil { second.trickplay != nil }
+        #expect(transport.requests.count == 4)
     }
 }
 

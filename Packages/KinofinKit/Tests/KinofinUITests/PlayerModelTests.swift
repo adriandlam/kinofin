@@ -1293,6 +1293,8 @@ private struct HangingProgress: HTTPTransport {
     #expect(played.media.first?.url.isFileURL == true && played.media.first?.sidecars.keys.sorted() == [2])
     #expect(!played.transport.requests.contains { $0.url?.path.hasSuffix("/PlaybackInfo") == true })
     #expect(model.extras.chapters.map(\.name) == ["One", "Two"])
+    // The scene thumbnails aren't saved with it: its server is asked for them.
+    await waitUntil { played.transport.requests.contains { $0.url?.path == "/Items/i1" } }
     // A disk's speed isn't its server's, and there is no lighter copy to choose.
     model.noteRate()
     played.engine?.observedBitrate = 900_000_000

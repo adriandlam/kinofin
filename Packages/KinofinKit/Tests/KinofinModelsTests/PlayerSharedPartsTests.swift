@@ -558,6 +558,37 @@ import Testing
         #expect(extras.sheets.keys.sorted() == [7, 8, 9, 10])
     }
 
+    /// An episode's chapter names stand in for segments its server hasn't found. With the chapters there from the start
+    /// they would come before its answer, and skip what its own segments don't.
+    @Test(arguments: [false, true]) func chapterNamesWaitForTheServersOwnSegments(serverHasSome: Bool) async throws {
+        let credits = serverHasSome ? #"{"Type":"Outro","StartTicks":28000000000,"EndTicks":29000000000}"# : ""
+        let gate = GatedTransport(FakeTransport { _ in (200, Data(#"{"Items":[\#(credits)]}"#.utf8)) })
+        gate.hold { _ in true }
+        let client = client(gate)
+        let extras = PlayerExtras(client: client, copy: copy)
+        var episode = BaseItem(id: copy.itemID, name: "Low Tide", serverID: copy.serverID, type: "Episode")
+        episode.chapters = [
+            Chapter(startPositionTicks: 0, name: "Intro"), Chapter(startPositionTicks: PlaybackClock.ticks(60)),
+        ]
+        episode.previews = try JSONDecoder().decode(ScenePreviews.self, from: Data("{}".utf8))
+        let session = session()
+        session.position = { (5, 3_000) }
+        var skips: [Double] = []
+        session.seek = { skips.append($0) }
+        let segments = Task { await session.loadSegments(from: client, itemID: "film") }
+        extras.load(for: session, of: episode, after: segments)
+        await gate.untilHeld()
+        await waitUntil { !extras.chapters.isEmpty }
+        for _ in 0..<50 { await Task.yield() }
+        session.tick(held: false, speed: 1)
+        #expect(skips.isEmpty)
+        gate.open()
+        await segments.value
+        for _ in 0..<50 { await Task.yield() }
+        session.tick(held: false, speed: 1)
+        #expect(skips == (serverHasSome ? [] : [60]))
+    }
+
     /// The sheets a quick drag has passed would share the line with the one it stops on. One beside it stays, and one let
     /// go is asked for again when the finger is back.
     @Test func theSheetsADragHasPassedAreLetGo() async {

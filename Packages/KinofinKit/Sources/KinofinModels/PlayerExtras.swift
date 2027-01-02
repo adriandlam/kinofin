@@ -52,14 +52,23 @@ import Observation
     }
 
     /// Chapters (and the segments they name) and the thumbnails' layout; a timeline without them is fine if this fails.
-    package func load(for session: PlaybackSession) {
-        loads.append(Task { [weak self, weak session, client, copy] in
-            let found = try? await client.itemWithTrickplay(id: copy.itemID, sourceID: PlayerPolicy.sourceID(copy))
-            guard let found, !Task.isCancelled else { return }
-            self?.chapters = PlayerPolicy.chapters(found.item.chapters ?? [])
-            self?.trickplay = found.trickplay
-            session?.useNamedSegments(for: found.item)
-        })
+    /// `item`: the title as it was opened. Its server has just sent all of that with it, and was asked for the whole
+    /// title once more at every start. `segments`: the question for the server's own, which the names stand in for.
+    package func load(
+        for session: PlaybackSession, of item: BaseItem? = nil, after segments: Task<Void, Never>? = nil
+    ) {
+        loads.append(
+            Task { [weak self, weak session, client, copy] in
+                var found = item.flatMap {
+                    $0.previews != nil && $0.id == copy.itemID && $0.serverID == copy.serverID ? $0 : nil
+                }
+                if found == nil { found = try? await client.item(id: copy.itemID) }
+                guard let found, !Task.isCancelled else { return }
+                self?.chapters = PlayerPolicy.chapters(found.chapters ?? [])
+                self?.trickplay = found.previews?.copy(PlayerPolicy.sourceID(copy))
+                await segments?.value
+                if !Task.isCancelled { session?.useNamedSegments(for: found) }
+            })
     }
 
     /// Fetches a sheet of scene thumbnails, the first time the timeline reaches it, and lets go of those a drag has
