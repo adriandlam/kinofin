@@ -169,8 +169,7 @@ import Observation
         guard seededFor == accounts else { return }
         let base = query
         let held = loadedFor == base && loadedAccounts == accounts
-        if !force, loaded, !failed, held, failing == loadedWithout, let loadedAt,
-            now().timeIntervalSince(loadedAt) < GridRules.freshFor { return }
+        if !force, isFresh(servers: servers, failing: failing) { return }
         if let named, held, let savedAt, now().timeIntervalSince(savedAt) < 86_400, holds(named) { return }
         if let running, running.query == base, running.accounts == accounts {
             let asked = generation
@@ -198,6 +197,13 @@ import Observation
         running = (base, accounts, failing, task)
         await task.value
         if generation == ticket { running = nil; loading = false }
+    }
+    /// Its list is these servers' own, whole and a moment old: nothing is asked for.
+    public func isFresh(servers: [SignedInServer], failing: Set<String>) -> Bool {
+        guard loaded, !failed, loadedFor == query, loadedAccounts == GridRules.accountIDs(servers),
+            failing == loadedWithout, let loadedAt
+        else { return false }
+        return now().timeIntervalSince(loadedAt) < GridRules.freshFor
     }
     private func show(_ saved: GridSnapshot, changed: Date?, for accounts: [String]) {
         guard saved.servers == accounts, saved.sort == choice.sort, saved.ascending == choice.ascending else { return }

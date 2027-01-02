@@ -485,6 +485,56 @@ private func download(_ item: String, total: Int64, bytes: Int64, state: Downloa
     #expect(library.savedUnderWay.first?.resumeTicks == 70 * minute)
 }
 
+/// Home's server until it is switched off: it takes a request then, and says nothing. Edinburgh's has no titles.
+private struct SwitchedOff: HTTPTransport {
+    let isOff = Locked(false)
+    let silent = SilentTransport(for: .seconds(30))
+    private let edinburgh = FakeTransport { request in
+        (200, Data((request.url?.path == "/Items/Latest" ? "[]" : #"{"Items":[],"TotalRecordCount":0}"#).utf8))
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if request.url?.host() == "edinburgh.example.com" { return try await edinburgh.send(request) }
+        return isOff.value ? try await silent.send(request) : try await homeServer.send(request)
+    }
+}
+
+/// A show with an episode on this Mac, its server just switched off: Play and Shuffle waited ten seconds for the
+/// show's page and three more for the episode. `alone`: with no other server, which doesn't have the show.
+@MainActor @Test(arguments: [true, false]) func aDownloadedShowPlaysWithoutItsServer(alone: Bool) async throws {
+    let folder = try scratchFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let transport = SwitchedOff()
+    let app = makeApp(transport, folder: folder)
+    for (id, name) in [("s1", "home"), ("s2", "edinburgh")].prefix(alone ? 1 : 2) {
+        await app.accounts.add(
+            Account(
+                serverID: id, serverName: name, baseURL: URL(string: "https://\(name).example.com")!, userID: "u1",
+                userName: "alex", primaryImageTag: nil), token: "T")
+    }
+    await app.start()
+    let library = try #require(app.library)
+    await library.refreshHome()
+    var saved = episode("h4e8", show: "Harbour Lights", season: 4, number: 8, minutes: 50)
+    saved.seriesID = "t1"
+    saved.mediaSources = [MediaSource(id: "ms-h4e8", container: "mkv", supportsDirectPlay: true)]
+    try downloaded(library, saved, series: fullItem("t1"))
+    library.downloads = Downloader(
+        store: library.downloadStore, configuration: StubServer.configuration, client: { _ in nil })
+    let show = try #require(library.home?.recentShows.first { $0.title == "Harbour Lights" })
+    #expect(library.failingIDs.isEmpty)
+    transport.isOff.value = true
+    for shuffled in [false, true] {
+        library.playing = nil
+        await Waits.$pace.withValue(0.1) {
+            if shuffled { await library.shuffle(show) } else { await library.play(show) }
+        }
+        #expect(library.playing?.item.id == "h4e8" && library.playingFile != nil)
+    }
+    // Asked for the show, and not once more for its episode.
+    #expect(transport.silent.waitedOut == 0 && !transport.silent.paths.contains("/Items/h4e8"))
+}
+
 /// A quit, or a server going away, just after Download: what didn't come is asked for again, the subtitles inside the
 /// film too, and where it was left meanwhile stays.
 @MainActor @Test func savedDetailsAreAskedForAgain() async throws {

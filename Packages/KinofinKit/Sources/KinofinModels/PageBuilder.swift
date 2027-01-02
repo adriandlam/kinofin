@@ -22,7 +22,7 @@ import KinofinKit
     var finished: Set<String> { Download.savedIDs(downloads()) }
 
     /// Whether an episode of the show is here, to play without its servers.
-    func holds(_ show: MergedItem) -> Bool {
+    public func holds(_ show: MergedItem) -> Bool {
         downloads().contains { download in
             download.state == .done
                 && show.copies.contains {
@@ -141,6 +141,8 @@ public struct LoadedTitle: Sendable {
     public var episodes: [MergedItem]
     /// A show whose every episode request failed: its episodes are unknown, not none.
     public var episodesFailed: Bool
+    /// No server gave any of it: what there is, is on this device.
+    public var isHere: Bool { answering.isEmpty && listing.isEmpty }
 }
 
 /// A show's next episode: `unknown` when its episodes couldn't be asked for, which is never "the show is finished".
@@ -380,7 +382,7 @@ public enum PageBuilder {
         let changes = before + pending()
         let episodes = title.episodes.map { PageRules.applying(changes, to: $0).overlaying(changes) }
         if let next = PageRules.next(in: episodes) {
-            return title.answering.isEmpty && title.listing.isEmpty ? .here(next) : .episode(next)
+            return title.isHere ? .here(next) : .episode(next)
         }
         return title.episodesFailed ? .unknown : .none
     }
@@ -390,9 +392,11 @@ public enum PageBuilder {
     /// left out and what was marked here on them. nil when there are none and a server that may have some didn't answer.
     /// Once a server has given a title Play can start with (`enough`), the others get `showPatience`, as for a show: the
     /// first title may be theirs, but one that is off held Play up for ten seconds, a slow one for up to a minute.
-    @MainActor static func titles(in list: MergedItem, servers: [SignedInServer], down: Set<String>,
+    @MainActor public static func titles(
+        in list: MergedItem, servers: [SignedInServer], down: Set<String>,
         until enough: @Sendable (MergedItem) -> Bool = { _ in true },
-        shown: @escaping @MainActor ([MergedItem]) -> [MergedItem]) async -> [MergedItem]? {
+        shown: @escaping @MainActor ([MergedItem]) -> [MergedItem]
+    ) async -> [MergedItem]? {
         let servers = servers.filter { server in
             !down.contains(server.id) && list.copies.contains { $0.serverID == server.id }
         }
